@@ -564,7 +564,7 @@ public func npgo_ios_restore_identity_cookies(_ snapshotPtr: UnsafePointer<CChar
                 .expires: Date(timeIntervalSinceNow: 7_776_000),
             ]
             if #available(iOS 13.0, *) {
-                props[.sameSitePolicy] = HTTPCookieStringPolicy.sameSiteNone
+                props[.sameSitePolicy] = HTTPCookieStringPolicy(rawValue: "None")
             }
             if let cookie = HTTPCookie(properties: props) {
                 toSet.append(cookie)
