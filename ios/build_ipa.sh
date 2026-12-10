@@ -25,7 +25,7 @@ rustup target add aarch64-apple-ios
 
 echo "==> Building Rust static library (aarch64-apple-ios, release)..."
 cd "$ROOT_DIR"
-cargo build --release --target aarch64-apple-ios -p apprewrite-app
+cargo rustc --release --target aarch64-apple-ios -p apprewrite-app --crate-type staticlib
 
 echo "==> Generating Xcode project via XcodeGen..."
 cd "$IOS_DIR"
