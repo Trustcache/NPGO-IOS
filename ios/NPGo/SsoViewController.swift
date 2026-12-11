@@ -98,30 +98,36 @@ private func isNpgoLoginUrl(_ urlString: String?) -> Bool {
 
 private func fetchNpgoCookiesAsync(_ completion: @escaping (String) -> Void) {
     WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
+        // Keep the shared snapshot current: Rust reads it (without waiting) when it
+        // saves the account's Microsoft sign-in cookies right after this hand-off.
+        CookieJarCache.shared.replace(with: cookies)
         completion(formatNpgoCookieHeader(from: cookies))
     }
 }
 
 private func clearNpgoAuthCookiesAsync(_ completion: @escaping () -> Void) {
-    let store = WKWebsiteDataStore.default().httpCookieStore
-    let authNames = Set(["nr1users", "nr2users", "asp.net_sessionid", "users.sid"])
-    store.getAllCookies { cookies in
-        let targets = cookies.filter { c in
-            let d = c.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
-            let hostMatch = d == SsoScripts.siteHost || SsoScripts.siteHost.hasSuffix("." + d)
-            return hostMatch && authNames.contains(c.name.lowercased())
+    CookieJarCache.shared.mutate { store, done in
+        let authNames = Set(["nr1users", "nr2users", "asp.net_sessionid", "users.sid"])
+        store.getAllCookies { cookies in
+            let targets = cookies.filter { c in
+                let d = c.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                let hostMatch = d == SsoScripts.siteHost || SsoScripts.siteHost.hasSuffix("." + d)
+                return hostMatch && authNames.contains(c.name.lowercased())
+            }
+            guard !targets.isEmpty else {
+                done()
+                return
+            }
+            let group = DispatchGroup()
+            for c in targets {
+                group.enter()
+                store.delete(c) { group.leave() }
+            }
+            group.notify(queue: .main) { done() }
         }
-        guard !targets.isEmpty else {
-            completion()
-            return
-        }
-        let group = DispatchGroup()
-        for c in targets {
-            group.enter()
-            store.delete(c) { group.leave() }
-        }
-        group.notify(queue: .main) { completion() }
     }
+    // Load only once this clear AND any queued cookie restore have landed.
+    CookieJarCache.shared.whenSettled(completion)
 }
 
 // MARK: - Visible SsoViewController
@@ -254,7 +260,8 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         if clearNpgo {
             clearNpgoAuthCookiesAsync(startLoad)
         } else {
-            startLoad()
+            // A restored Microsoft identity may still be landing in the cookie jar.
+            CookieJarCache.shared.whenSettled(startLoad)
         }
     }
 

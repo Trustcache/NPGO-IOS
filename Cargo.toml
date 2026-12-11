@@ -11,6 +11,7 @@ members = [
     "crates/apprewrite-app",
 ]
 resolver = "3"
+exclude = ["vendor"]
 
 [workspace.package]
 version = "2.6.1"
@@ -31,3 +32,10 @@ log = "0.4"
 base64 = "0.22"
 egui = { version = "0.37", default-features = false, features = ["default_fonts"] }
 egui_extras = { version = "0.37", default-features = false, features = ["image"] }
+
+# NPGo iOS: eframe/egui-wgpu 0.37.0 with the wgpu surface sized from `outer_size()` on
+# iOS instead of winit's safe-area `inner_size()` (fixes the stretched UI and offset
+# touches). Everything else is unmodified upstream source; see vendor/README.md.
+[patch.crates-io]
+eframe = { path = "vendor/eframe" }
+egui-wgpu = { path = "vendor/egui-wgpu" }

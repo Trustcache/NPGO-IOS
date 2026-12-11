@@ -106,50 +106,126 @@ private func onMainSync<T>(_ work: () -> T) -> T {
     return DispatchQueue.main.sync(execute: work)
 }
 
-private func fetchCookiesSync(timeoutSeconds: TimeInterval = 5.0) -> [HTTPCookie] {
+// MARK: - Cookie jar access
+//
+// WKHTTPCookieStore is asynchronous and main-thread only. The Rust UI (egui) runs ON the
+// main thread inside winit's event callback, so nothing reachable from Rust may wait for
+// the jar there: spinning the run loop (or blocking) re-enters winit and crashes the app.
+// Main-thread callers therefore get a cached snapshot and fire-and-forget mutations;
+// background threads may wait, but only for a bounded time.
+
+private func runOnMain(_ work: @escaping () -> Void) {
     if Thread.isMainThread {
-        var result: [HTTPCookie]?
-        WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
-            result = cookies
-        }
-        let deadline = Date().addingTimeInterval(timeoutSeconds)
-        while result == nil && Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
-        }
-        return result ?? []
+        work()
     } else {
-        let sem = DispatchSemaphore(value: 0)
-        var result: [HTTPCookie] = []
-        DispatchQueue.main.async {
-            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
-                result = cookies
-                sem.signal()
-            }
-        }
-        _ = sem.wait(timeout: .now() + timeoutSeconds)
-        return result
+        DispatchQueue.main.async(execute: work)
     }
 }
 
-private func runCookieStoreMutationsSync(_ work: @escaping (WKHTTPCookieStore, @escaping () -> Void) -> Void) {
-    if Thread.isMainThread {
-        var done = false
-        work(WKWebsiteDataStore.default().httpCookieStore) {
-            done = true
-        }
-        let deadline = Date().addingTimeInterval(3.0)
-        while !done && Date() < deadline {
-            RunLoop.current.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
-        }
-    } else {
-        let sem = DispatchSemaphore(value: 0)
-        DispatchQueue.main.async {
-            work(WKWebsiteDataStore.default().httpCookieStore) {
-                sem.signal()
+final class CookieJarCache {
+    static let shared = CookieJarCache()
+
+    private let lock = NSLock()
+    private var cookies: [HTTPCookie] = []
+
+    // Main thread only.
+    private var observing = false
+    private var pendingMutations = 0
+    private var idleWaiters: [() -> Void] = []
+
+    func snapshot() -> [HTTPCookie] {
+        lock.lock()
+        defer { lock.unlock() }
+        return cookies
+    }
+
+    func replace(with new: [HTTPCookie]) {
+        lock.lock()
+        cookies = new
+        lock.unlock()
+    }
+
+    /// Re-read the jar asynchronously. Safe from any thread and never blocks.
+    func refresh(_ completion: (([HTTPCookie]) -> Void)? = nil) {
+        runOnMain { [weak self] in
+            WKWebsiteDataStore.default().httpCookieStore.getAllCookies { all in
+                self?.replace(with: all)
+                completion?(all)
             }
         }
-        _ = sem.wait(timeout: .now() + 3.0)
     }
+
+    /// Keep the cache warm: read it now and whenever the app becomes active.
+    func startObserving() {
+        runOnMain { [weak self] in
+            guard let self, !self.observing else { return }
+            self.observing = true
+            NotificationCenter.default.addObserver(
+                forName: UIApplication.didBecomeActiveNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.refresh()
+            }
+            self.refresh()
+        }
+    }
+
+    /// Run jar changes without blocking. `work` must call `done` once, on the main
+    /// thread; a watchdog completes the change anyway if WebKit never answers.
+    func mutate(_ work: @escaping (WKHTTPCookieStore, @escaping () -> Void) -> Void) {
+        runOnMain { [weak self] in
+            guard let self else { return }
+            self.pendingMutations += 1
+            var finished = false
+            let finish: () -> Void = { [weak self] in
+                guard let self, !finished else { return }
+                finished = true
+                self.pendingMutations = max(0, self.pendingMutations - 1)
+                self.refresh()
+                if self.pendingMutations == 0 {
+                    let waiters = self.idleWaiters
+                    self.idleWaiters = []
+                    waiters.forEach { $0() }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5.0, execute: finish)
+            work(WKWebsiteDataStore.default().httpCookieStore, finish)
+        }
+    }
+
+    /// Run `block` on the main thread once every queued jar change has landed, so a
+    /// page load never races a cookie restore/clear. Falls back after 2 seconds.
+    func whenSettled(_ block: @escaping () -> Void) {
+        runOnMain { [weak self] in
+            var ran = false
+            let once: () -> Void = {
+                guard !ran else { return }
+                ran = true
+                block()
+            }
+            guard let self, self.pendingMutations > 0 else {
+                once()
+                return
+            }
+            self.idleWaiters.append(once)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0, execute: once)
+        }
+    }
+}
+
+/// Read the jar. Main thread: cached snapshot (a refresh is started for the next call).
+/// Other threads: waits up to `timeoutSeconds` for a fresh read.
+private func fetchCookiesSync(timeoutSeconds: TimeInterval = 5.0) -> [HTTPCookie] {
+    let cache = CookieJarCache.shared
+    if Thread.isMainThread {
+        cache.refresh()
+        return cache.snapshot()
+    }
+    let sem = DispatchSemaphore(value: 0)
+    cache.refresh { _ in sem.signal() }
+    _ = sem.wait(timeout: .now() + timeoutSeconds)
+    return cache.snapshot()
 }
 
 private func domainMatches(_ cookieDomain: String, host: String) -> Bool {
@@ -312,6 +388,7 @@ public func npgo_ios_window_insets(
 ) {
     onMainSync {
         KeyboardTracker.shared.ensureInstalled()
+        CookieJarCache.shared.startObserving()
         let window = activeKeyWindow()
         let insets = window?.safeAreaInsets ?? .zero
         let scale = window?.screen.scale ?? UIScreen.main.scale
@@ -461,21 +538,25 @@ public func npgo_ios_stored_npgo_cookies() -> UnsafeMutablePointer<CChar>? {
 
 @_cdecl("npgo_ios_clear_npgo_session_cookies")
 public func npgo_ios_clear_npgo_session_cookies() -> Bool {
-    let all = fetchCookiesSync()
-    let targets = all.filter { cookie in
-        domainMatches(cookie.domain, host: NpgoConstants.npgoHost)
-            && NpgoConstants.authCookieNames.contains(where: { $0.caseInsensitiveCompare(cookie.name) == .orderedSame })
-    }
-    guard !targets.isEmpty else { return true }
-    runCookieStoreMutationsSync { store, done in
-        let group = DispatchGroup()
-        for cookie in targets {
-            group.enter()
-            store.delete(cookie) {
-                group.leave()
+    // Asynchronous by design (see the cookie jar note above); later page loads wait
+    // for it through `whenSettled`.
+    CookieJarCache.shared.mutate { store, done in
+        store.getAllCookies { all in
+            let targets = all.filter { cookie in
+                domainMatches(cookie.domain, host: NpgoConstants.npgoHost)
+                    && NpgoConstants.authCookieNames.contains(where: { $0.caseInsensitiveCompare(cookie.name) == .orderedSame })
             }
+            guard !targets.isEmpty else {
+                done()
+                return
+            }
+            let group = DispatchGroup()
+            for cookie in targets {
+                group.enter()
+                store.delete(cookie) { group.leave() }
+            }
+            group.notify(queue: .main) { done() }
         }
-        group.notify(queue: .main) { done() }
     }
     return true
 }
@@ -493,7 +574,7 @@ public func npgo_ios_restore_npgo_session_cookies(_ headerPtr: UnsafePointer<CCh
         guard NpgoConstants.authCookieNames.contains(where: { $0.caseInsensitiveCompare(name) == .orderedSame }) else {
             continue
         }
-        var props: [HTTPCookiePropertyKey: Any] = [
+        let props: [HTTPCookiePropertyKey: Any] = [
             .name: name,
             .value: value,
             .domain: NpgoConstants.npgoHost,
@@ -504,12 +585,12 @@ public func npgo_ios_restore_npgo_session_cookies(_ headerPtr: UnsafePointer<CCh
         if let cookie = HTTPCookie(properties: props) {
             toSet.append(cookie)
         }
-        props.removeAll()
     }
     guard !toSet.isEmpty else { return false }
-    runCookieStoreMutationsSync { store, done in
+    let cookies = toSet
+    CookieJarCache.shared.mutate { store, done in
         let group = DispatchGroup()
-        for cookie in toSet {
+        for cookie in cookies {
             group.enter()
             store.setCookie(cookie) { group.leave() }
         }
@@ -540,10 +621,6 @@ public func npgo_ios_export_identity_cookies() -> UnsafeMutablePointer<CChar>? {
 @_cdecl("npgo_ios_restore_identity_cookies")
 public func npgo_ios_restore_identity_cookies(_ snapshotPtr: UnsafePointer<CChar>?) -> Bool {
     let snapshot = snapshotPtr.map { String(cString: $0) } ?? ""
-    let existing = fetchCookiesSync()
-    let toDelete = existing.filter { cookie in
-        NpgoConstants.identityHosts.contains(where: { domainMatches(cookie.domain, host: $0.1) })
-    }
     var toSet: [HTTPCookie] = []
     for line in snapshot.split(separator: "\n") {
         guard let tab = line.firstIndex(of: "\t") else { continue }
@@ -571,19 +648,25 @@ public func npgo_ios_restore_identity_cookies(_ snapshotPtr: UnsafePointer<CChar
             }
         }
     }
-    runCookieStoreMutationsSync { store, done in
-        let group = DispatchGroup()
-        for cookie in toDelete {
-            group.enter()
-            store.delete(cookie) { group.leave() }
-        }
-        group.notify(queue: .main) {
-            let setGroup = DispatchGroup()
-            for cookie in toSet {
-                setGroup.enter()
-                store.setCookie(cookie) { setGroup.leave() }
+    let replacements = toSet
+    CookieJarCache.shared.mutate { store, done in
+        store.getAllCookies { existing in
+            let toDelete = existing.filter { cookie in
+                NpgoConstants.identityHosts.contains(where: { domainMatches(cookie.domain, host: $0.1) })
             }
-            setGroup.notify(queue: .main) { done() }
+            let deleteGroup = DispatchGroup()
+            for cookie in toDelete {
+                deleteGroup.enter()
+                store.delete(cookie) { deleteGroup.leave() }
+            }
+            deleteGroup.notify(queue: .main) {
+                let setGroup = DispatchGroup()
+                for cookie in replacements {
+                    setGroup.enter()
+                    store.setCookie(cookie) { setGroup.leave() }
+                }
+                setGroup.notify(queue: .main) { done() }
+            }
         }
     }
     return !toSet.isEmpty

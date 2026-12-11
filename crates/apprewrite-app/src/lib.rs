@@ -152,6 +152,21 @@ mod ios_entry {
             if log::set_boxed_logger(Box::new(IosLogger)).is_ok() {
                 log::set_max_level(log::LevelFilter::Debug);
             }
+            // A panic on iOS otherwise aborts with no message. Record it through the
+            // same os_log path so Console.app / Xcode show what failed and where.
+            std::panic::set_hook(Box::new(|info| {
+                let place = info
+                    .location()
+                    .map(|l| format!("{}:{}", l.file(), l.line()))
+                    .unwrap_or_else(|| "unknown location".to_owned());
+                let payload = info.payload();
+                let message = payload
+                    .downcast_ref::<&str>()
+                    .map(|m| (*m).to_owned())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "non-string panic payload".to_owned());
+                log::error!("PANIC at {place}: {message}");
+            }));
         });
     }
 
