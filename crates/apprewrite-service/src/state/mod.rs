@@ -969,6 +969,17 @@ impl AppState {
         }
     }
 
+    /// Switch to a top-level tab (the tab bar): the tabs are peers, so no history is kept
+    /// behind them and back-swipe stays off until a page is opened inside one.
+    pub fn switch_tab(&mut self, screen: Screen) {
+        if self.screen != screen && !self.mc.writing() {
+            self.leave_screen(&screen);
+            self.history.clear();
+            self.screen = screen;
+            self.timetable_selected = None;
+        }
+    }
+
     pub fn back(&mut self) {
         if self.mc.writing() {
             return;
@@ -2418,31 +2429,14 @@ impl AppState {
         );
     }
 
-    /// Only the week the board is showing can duplicate a panel row. The live
-    /// schedule is semester-wide, so using every class would hide next week's
-    /// CT/exam behind a class that is not visible yet.
+    /// The CT & Exam list shows every test, including the ones that also sit on the visible
+    /// week of the board: hiding those made this week's CTs and exams vanish from the list
+    /// that is meant to hold them all.
     fn visible_board_slots(&self) -> HashSet<apprewrite_api::model::BoardSlot> {
-        let today = Local::now().date_naive();
-        let weekday = today.weekday().num_days_from_monday();
-        let projection = if weekday >= 5 {
-            today + chrono::Duration::days(i64::from(7 - weekday))
-        } else {
-            today
-        };
-        let monday = projection
-            - chrono::Duration::days(i64::from(projection.weekday().num_days_from_monday()));
-        let friday = monday + chrono::Duration::days(4);
-        self.view
-            .classes
-            .iter()
-            .filter(|class| class.date >= monday && class.date <= friday)
-            .map(|class| class.board_slot())
-            .collect()
+        HashSet::new()
     }
 
-    /// Drop panel rows whose key now appears on the main week board. The
-    /// board always wins, including when a schedule reply arrives after the
-    /// tests reply.
+    /// Kept for the reply paths: with no board rows excluded this leaves the list unchanged.
     fn remove_panel_board_duplicates(&mut self) {
         let board_keys = self.visible_board_slots();
         if let Some(tests) = self.timetable_tests.as_mut() {
@@ -7202,7 +7196,7 @@ mod tests {
     }
 
     #[test]
-    fn timetable_tests_drop_rows_that_later_appear_on_the_board() {
+    fn timetable_tests_keep_rows_that_also_appear_on_the_board() {
         use apprewrite_core::model::{CLASS_TYPE_CT, StudentTests};
 
         let mut state = live_state();
@@ -7233,10 +7227,11 @@ mod tests {
         );
         assert_eq!(state.timetable_tests.as_ref().unwrap().tests.len(), 1);
 
-        // The board arrived after the panel: it keeps the only copy.
+        // The board arrived after the panel: the CT & Exam list still holds every test,
+        // including this week's, so a CT or exam on the board is never missing from it.
         state.apply_typed("Home schedule", TypedValue::UserSchedule(vec![ct]));
         assert_eq!(state.view.classes.len(), 1);
-        assert!(state.timetable_tests.as_ref().unwrap().tests.is_empty());
+        assert_eq!(state.timetable_tests.as_ref().unwrap().tests.len(), 1);
     }
 
     #[test]

@@ -58,6 +58,10 @@ final class GlassSegmentLayer {
     }
 
     private var views: [UInt32: GlassSegmentedView] = [:]
+    private var lastSpecs: [Spec] = []
+    private var lastAccent: UIColor?
+    private var lastDark: Bool?
+    private weak var lastHost: UIView?
 
     func apply(_ specs: [Spec], accent: UIColor, dark: Bool) {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
@@ -65,8 +69,20 @@ final class GlassSegmentLayer {
             for view in views.values {
                 view.isHidden = true
             }
+            lastSpecs = []
+            lastHost = nil
             return
         }
+        // egui reports the same controls every frame; only real changes touch the views.
+        // A control being dragged is skipped below, so never mark such a frame as applied.
+        let dragging = views.values.contains { $0.isDragging }
+        if !dragging, specs == lastSpecs, accent == lastAccent, dark == lastDark, host === lastHost {
+            return
+        }
+        lastSpecs = dragging ? [] : specs
+        lastAccent = accent
+        lastDark = dark
+        lastHost = host
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
         for id in stale {

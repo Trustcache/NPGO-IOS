@@ -358,8 +358,10 @@ pub fn map_timetable_tests(
 ) -> TimetableTests {
     let mut rows = extra_classes(&tests.ct_list, ClassKind::CommonTest);
     rows.extend(extra_classes(&tests.exam_list, ClassKind::Exam));
+    // The same server key can carry several tests (a module's CT and its exam), so a row is
+    // a duplicate only when key, date and start all match.
     let mut seen = HashSet::new();
-    rows.retain(|class| seen.insert(class.key.clone()));
+    rows.retain(|class| seen.insert((class.key.clone(), class.date, class.start.clone())));
     rows.sort_by_key(|class| (class.date, clock_minutes(&class.start).unwrap_or(u32::MAX)));
     let mut mapped = TimetableTests {
         tests: rows,
@@ -1044,16 +1046,16 @@ mod tests {
         assert!(mapped.exam_released);
         assert!(!mapped.is_empty());
 
-        // One unified list: CT and exam are interleaved by date/time, the
-        // shared key appears once (first CT copy wins), and the board
-        // duplicate plus the unparseable row are absent.
+        // One unified list: CT and exam are interleaved by date/time, a key shared by a CT
+        // and an exam at different times keeps both rows, and the board duplicate plus the
+        // unparseable row are absent.
         assert_eq!(
             mapped
                 .tests
                 .iter()
                 .map(|class| class.key.as_str())
                 .collect::<Vec<_>>(),
-            vec!["ct-early", "ct-late", "exam-1", "exam-2", "shared"]
+            vec!["ct-early", "ct-late", "exam-1", "exam-2", "shared", "shared"]
         );
         assert_eq!(mapped.tests[0].kind, ClassKind::CommonTest);
         assert_eq!(mapped.tests[0].seat, "C1", "fallback kind keeps the row");

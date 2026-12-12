@@ -87,15 +87,16 @@ pub struct NpgoApp {
     motion: PageMotion,
 }
 
-/// What kind of change brought the current screen in.
+/// What kind of change brought the current screen in. Switching between the tab-bar pages
+/// has no motion at all: the page simply appears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MotionKind {
-    /// Opened from another screen: slides in from the right.
+    /// Opened from a page: slides in from the right.
     Push,
     /// Went back by a button: the earlier screen eases in from the left.
     Pop,
-    /// A top-level switch (tab bar, sign-in): a quick fade, like iOS tabs.
-    Tab,
+    /// The notifications popup: rises from the bottom like a sheet.
+    Sheet,
 }
 
 /// A finished or cancelled edge swipe finding its resting place.
@@ -122,7 +123,7 @@ struct PageMotion {
 
 const PUSH_SECONDS: f64 = 0.38;
 const POP_SECONDS: f64 = 0.34;
-const TAB_SECONDS: f64 = 0.22;
+const SHEET_SECONDS: f64 = 0.46;
 
 fn ease_out(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
@@ -158,9 +159,10 @@ impl NpgoApp {
 
     /// Advance the page transition and the edge-swipe gesture. Returns the page's horizontal
     /// offset in points and its opacity for this frame.
-    fn drive_page_motion(&mut self, ctx: &egui::Context, width: f32) -> (f32, f32) {
+    fn drive_page_motion(&mut self, ctx: &egui::Context, size: egui::Vec2) -> (egui::Vec2, f32) {
         let now = ctx.input(|input| input.time);
-        let width = width.max(1.0);
+        let width = size.x.max(1.0);
+        let height = size.y.max(1.0);
 
         for event in apprewrite_platform::take_swipe_back_events() {
             match event.phase {
@@ -201,6 +203,7 @@ impl NpgoApp {
         }
 
         let mut offset = 0.0_f32;
+        let mut offset_y = 0.0_f32;
         let mut opacity = 1.0_f32;
         let mut animating = false;
 
@@ -233,13 +236,22 @@ impl NpgoApp {
             && self.motion.drag.is_none()
             && self.motion.settle.is_none()
         {
-            self.motion.kind = Some(if depth > *seen_depth {
-                MotionKind::Push
+            let from_top = widgets::is_top_level(seen_screen);
+            let to_top = widgets::is_top_level(&screen);
+            self.motion.kind = if from_top && to_top {
+                // Tab-bar pages are peers: no motion.
+                None
+            } else if screen == apprewrite_api::Screen::Notifications && depth > *seen_depth {
+                Some(MotionKind::Sheet)
+            } else if *seen_screen == apprewrite_api::Screen::Notifications {
+                None
+            } else if depth > *seen_depth {
+                Some(MotionKind::Push)
             } else if depth < *seen_depth {
-                MotionKind::Pop
+                Some(MotionKind::Pop)
             } else {
-                MotionKind::Tab
-            });
+                None
+            };
             self.motion.started = now;
         }
         self.motion.seen = Some((screen, depth));
@@ -248,7 +260,7 @@ impl NpgoApp {
             let seconds = match kind {
                 MotionKind::Push => PUSH_SECONDS,
                 MotionKind::Pop => POP_SECONDS,
-                MotionKind::Tab => TAB_SECONDS,
+                MotionKind::Sheet => SHEET_SECONDS,
             };
             let t = (now - self.motion.started) / seconds;
             if t >= 1.0 {
@@ -261,14 +273,17 @@ impl NpgoApp {
                         offset = -(1.0 - eased) * width * 0.25;
                         opacity = 0.5 + 0.5 * eased;
                     }
-                    MotionKind::Tab => opacity = 0.35 + 0.65 * eased,
+                    MotionKind::Sheet => offset_y = (1.0 - eased) * height,
                 }
                 animating = true;
             }
         }
 
         // Arm the native edge swipe only when there is a screen to go back to.
-        let armed = !self.state.history().is_empty();
+        let current = self.state.screen();
+        let armed = !self.state.history().is_empty()
+            && !widgets::is_top_level(current)
+            && *current != apprewrite_api::Screen::Notifications;
         if self.motion.swipe_armed != Some(armed) {
             self.motion.swipe_armed = Some(armed);
             apprewrite_platform::set_swipe_back_enabled(armed);
@@ -277,7 +292,7 @@ impl NpgoApp {
         if animating {
             ctx.request_repaint();
         }
-        (offset, opacity)
+        (egui::vec2(offset, offset_y), opacity)
     }
 
     /// The soft edge a page casts on what is behind it while it slides.
@@ -728,7 +743,7 @@ impl NpgoApp {
         // Taps on the native bottom bar arrive as a tab index.
         if let Some(index) = apprewrite_platform::take_native_nav_tap() {
             match widgets::nav_action_for_index(index) {
-                Some(widgets::NavAction::Screen(screen)) => self.state.navigate(screen),
+                Some(widgets::NavAction::Screen(screen)) => self.state.switch_tab(screen),
                 Some(widgets::NavAction::ScanAttendance) => {
                     screens::scan_attendance(&mut self.state)
                 }
@@ -777,6 +792,10 @@ impl NpgoApp {
 impl eframe::App for NpgoApp {
     /// What shows behind a sliding page: the app background, never the default gray.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if *self.state.screen() == apprewrite_api::Screen::Notifications {
+            // Behind the notifications sheet.
+            return egui::Color32::BLACK.to_normalized_gamma_f32();
+        }
         theme::background().to_normalized_gamma_f32()
     }
 
@@ -837,6 +856,18 @@ impl eframe::App for NpgoApp {
         // With the native glass bar the scroll area runs to the bottom edge (under the bar
         // and the home indicator) instead of stopping at the safe area.
         let native_nav = self.glass_on() && !wide;
+        // Notifications open as a popup sheet: rounded top corners under a small gap.
+        let sheet = !wide && *self.state.screen() == apprewrite_api::Screen::Notifications;
+        if sheet {
+            panel_frame.outer_margin.top = self.safe_area.top.saturating_add(8);
+            panel_frame.inner_margin.top = 16;
+            panel_frame.corner_radius = egui::CornerRadius {
+                nw: 28,
+                ne: 28,
+                sw: 0,
+                se: 0,
+            };
+        }
         let safe_bottom = f32::from(self.safe_area.bottom);
         if native_nav {
             panel_frame.inner_margin.bottom = 0;
@@ -846,10 +877,12 @@ impl eframe::App for NpgoApp {
             self.nav_clearance = 0.0;
         }
         // iOS-style page motion: the whole page slides or fades as one layer.
-        let (page_dx, page_opacity) = self.drive_page_motion(ui.ctx(), ui.available_width());
+        let (page_offset, page_opacity) =
+            self.drive_page_motion(ui.ctx(), ui.max_rect().size());
+        let page_dx = page_offset.x;
         ui.ctx().set_transform_layer(
             ui.layer_id(),
-            egui::emath::TSTransform::from_translation(egui::vec2(page_dx, 0.0)),
+            egui::emath::TSTransform::from_translation(page_offset),
         );
         Self::paint_page_edge(ui.ctx(), ui.max_rect(), page_dx);
         egui::CentralPanel::default()
@@ -939,6 +972,12 @@ impl eframe::App for NpgoApp {
         // bar, so the bar is always the topmost native view.
         widgets::glass_end_frame(theme::is_dark(), self.state.glass_refraction());
         // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
+        // A dialog covers the whole app, tab bar included: the native bar steps aside.
+        let native_nav_state = if sheet || widgets::modal_open(ui.ctx()) {
+            None
+        } else {
+            native_nav_state
+        };
         apprewrite_platform::set_native_nav(native_nav_state);
 
         if pull_refresh && !self.state.has_pending_work() {

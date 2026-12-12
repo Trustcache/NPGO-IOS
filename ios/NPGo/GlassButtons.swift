@@ -53,6 +53,9 @@ final class GlassButtonLayer {
     }
 
     private var views: [UInt32: GlassCircleButton] = [:]
+    private var lastSpecs: [Spec] = []
+    private var lastDark: Bool?
+    private weak var lastHost: UIView?
 
     func apply(_ specs: [Spec], dark: Bool) {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
@@ -60,8 +63,17 @@ final class GlassButtonLayer {
             for view in views.values {
                 view.isHidden = true
             }
+            lastSpecs = []
+            lastHost = nil
             return
         }
+        // egui reports the same buttons every frame; only real changes touch the views.
+        if specs == lastSpecs, dark == lastDark, host === lastHost {
+            return
+        }
+        lastSpecs = specs
+        lastDark = dark
+        lastHost = host
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
         for id in stale {

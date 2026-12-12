@@ -841,15 +841,42 @@ fn glass_to_screen(ui: &egui::Ui, rect: Rect) -> Rect {
     }
 }
 
-/// True when a dialog, menu or similar floating layer sits over `rect`, so the control must
-/// stay an ordinary egui widget underneath it (tooltips never count).
+/// True while an egui modal dialog (Add class, Export, ...) is open.
+pub fn modal_open(ctx: &egui::Context) -> bool {
+    ctx.memory(|memory| memory.top_modal_layer().is_some())
+}
+
+/// Screens that are peers in the tab bar. They never slide in and never swipe back.
+pub fn is_top_level(screen: &Screen) -> bool {
+    matches!(
+        screen,
+        Screen::Home | Screen::Timetable | Screen::Modules | Screen::More | Screen::Attendance
+    )
+}
+
+/// True when a dialog, menu or similar floating layer sits over any part of `rect`, so the
+/// control must stay an ordinary egui widget underneath it (tooltips never count). The native
+/// control floats above all egui drawing, so even a partial overlap has to hand over.
 fn glass_covered(ui: &egui::Ui, rect: Rect) -> bool {
+    if modal_open(ui.ctx()) {
+        return true;
+    }
+    let inset = 3.0_f32.min(rect.width() / 4.0).min(rect.height() / 4.0);
+    let points = [
+        rect.center(),
+        rect.left_top() + Vec2::new(inset, inset),
+        rect.right_top() + Vec2::new(-inset, inset),
+        rect.left_bottom() + Vec2::new(inset, -inset),
+        rect.right_bottom() + Vec2::new(-inset, -inset),
+    ];
     // The page itself (the root layer and the layer this widget is drawn in) never counts as
     // covering: only a floating layer above it, such as a dialog or a popup menu, does.
-    ui.ctx().layer_id_at(rect.center()).is_some_and(|layer| {
-        layer != ui.layer_id()
-            && layer.order != egui::Order::Tooltip
-            && layer.order != egui::Order::Background
+    points.iter().any(|point| {
+        ui.ctx().layer_id_at(*point).is_some_and(|layer| {
+            layer != ui.layer_id()
+                && layer.order != egui::Order::Tooltip
+                && layer.order != egui::Order::Background
+        })
     })
 }
 
@@ -1014,19 +1041,33 @@ pub fn header_bell(
         ui.add_space(14.0);
         return (HeaderAction::None, tapped);
     }
+    let bell_corner = CornerRadius::same(if theme::glass_skin() {
+        theme::RADIUS_PILL
+    } else {
+        theme::RADIUS_CONTROL
+    });
     ui.painter().rect_filled(
         rect,
-        CornerRadius::same(theme::RADIUS_CONTROL),
+        bell_corner,
         if response.hovered() {
             theme::primary_tint()
+        } else if theme::glass_skin() {
+            theme::glass_fill()
         } else {
             theme::surface()
         },
     );
     ui.painter().rect_stroke(
         rect,
-        CornerRadius::same(theme::RADIUS_CONTROL),
-        Stroke::new(1.0, theme::divider()),
+        bell_corner,
+        Stroke::new(
+            1.0,
+            if theme::glass_skin() {
+                theme::glass_rim()
+            } else {
+                theme::divider()
+            },
+        ),
         StrokeKind::Inside,
     );
     paint_icon(
@@ -2207,6 +2248,11 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], selected: usize) -> Option<
         ui.allocate_exact_size(Vec2::new(width, theme::TOUCH), Sense::hover());
         return pick;
     }
+    if theme::glass_skin() {
+        // A native glass control is covered (a dialog or menu is open over it): keep the glass
+        // look with an egui-drawn capsule track instead of falling back to the filled pills.
+        return glass_look_segmented(ui, labels, selected, width);
+    }
     let slot =
         ((width - gap * (labels.len().saturating_sub(1) as f32)) / labels.len() as f32).max(44.0);
     let mut picked = None;
@@ -2259,6 +2305,63 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], selected: usize) -> Option<
             }
         }
     });
+    picked
+}
+
+/// The glass segmented track drawn by egui, used while a native one cannot be shown.
+fn glass_look_segmented(
+    ui: &mut egui::Ui,
+    labels: &[&str],
+    selected: usize,
+    width: f32,
+) -> Option<usize> {
+    let inset = 3.0;
+    let (track, _) = ui.allocate_exact_size(Vec2::new(width, theme::TOUCH), Sense::hover());
+    let pill = CornerRadius::same(theme::RADIUS_PILL);
+    ui.painter().rect_filled(track, pill, theme::glass_fill());
+    ui.painter().rect_stroke(
+        track,
+        pill,
+        Stroke::new(1.0, theme::glass_rim()),
+        StrokeKind::Inside,
+    );
+    let inner = track.shrink(inset);
+    let slot = inner.width() / labels.len() as f32;
+    let dark = theme::is_dark();
+    let lens = if dark {
+        egui::Color32::from_white_alpha(38)
+    } else {
+        egui::Color32::from_black_alpha(20)
+    };
+    let mut picked = None;
+    for (index, label) in labels.iter().enumerate() {
+        let rect = Rect::from_min_size(
+            egui::pos2(inner.left() + slot * index as f32, inner.top()),
+            Vec2::new(slot, inner.height()),
+        );
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("glass_look_segment", index, *label)),
+            Sense::click(),
+        );
+        let active = index == selected;
+        if active {
+            ui.painter().rect_filled(rect, pill, lens);
+        }
+        let color = if active {
+            theme::text_strong()
+        } else {
+            theme::muted()
+        };
+        let galley = ui
+            .painter()
+            .layout_no_wrap((*label).to_owned(), theme::font_semi(13.0), color);
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, color);
+        if response.clicked() {
+            picked = Some(index);
+        }
+    }
     picked
 }
 
