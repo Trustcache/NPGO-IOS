@@ -758,7 +758,17 @@ pub fn glass_begin_frame(enabled: bool) {
 }
 
 /// End of a frame: publish the buttons this frame registered (none removes them all).
-pub fn glass_end_frame(dark: bool) {
+pub fn glass_end_frame(dark: bool, refraction: u8) {
+    // Only a changed value crosses into the native layer.
+    thread_local! {
+        static SENT_REFRACTION: std::cell::Cell<Option<u8>> = const { std::cell::Cell::new(None) };
+    }
+    SENT_REFRACTION.with(|sent| {
+        if sent.get() != Some(refraction) {
+            sent.set(Some(refraction));
+            apprewrite_platform::set_glass_refraction(refraction);
+        }
+    });
     let (buttons, segments) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         (
@@ -790,11 +800,13 @@ fn glass_button(
         if !glass.enabled {
             return None;
         }
+        // Fade out while the header scrolls under the edge of its scroll area.
+        let alpha = glass_visible_fraction(ui, rect);
+        // A sliding page carries its native controls with it.
+        let rect = glass_to_screen(ui, rect);
         if glass_covered(ui, rect) {
             return None;
         }
-        // Fade out while the header scrolls under the edge of its scroll area.
-        let alpha = glass_visible_fraction(ui, rect);
         if alpha <= 0.01 {
             return Some(false);
         }
@@ -821,12 +833,24 @@ fn glass_button(
     })
 }
 
+/// `rect` in screen coordinates: the page layer may be shifted by a transition or a swipe.
+fn glass_to_screen(ui: &egui::Ui, rect: Rect) -> Rect {
+    match ui.ctx().layer_transform_to_global(ui.layer_id()) {
+        Some(transform) => transform * rect,
+        None => rect,
+    }
+}
+
 /// True when a dialog, menu or similar floating layer sits over `rect`, so the control must
 /// stay an ordinary egui widget underneath it (tooltips never count).
 fn glass_covered(ui: &egui::Ui, rect: Rect) -> bool {
-    ui.ctx()
-        .layer_id_at(rect.center())
-        .is_some_and(|layer| layer.order != egui::Order::Tooltip)
+    // The page itself (the root layer and the layer this widget is drawn in) never counts as
+    // covering: only a floating layer above it, such as a dialog or a popup menu, does.
+    ui.ctx().layer_id_at(rect.center()).is_some_and(|layer| {
+        layer != ui.layer_id()
+            && layer.order != egui::Order::Tooltip
+            && layer.order != egui::Order::Background
+    })
 }
 
 /// Share of `rect` that is visible inside the current clip rect (1.0 = fully).
@@ -854,10 +878,11 @@ fn glass_segmented(
         if !glass.enabled || labels.len() < 2 {
             return None;
         }
+        let alpha = glass_visible_fraction(ui, rect);
+        let rect = glass_to_screen(ui, rect);
         if glass_covered(ui, rect) {
             return None;
         }
-        let alpha = glass_visible_fraction(ui, rect);
         if alpha <= 0.01 {
             return Some(None);
         }

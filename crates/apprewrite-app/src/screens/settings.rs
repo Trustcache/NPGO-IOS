@@ -43,9 +43,25 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
             ui.add_space(4.0);
             widgets::caption(
                 ui,
-                "Liquid Glass uses the system glass for the tab bar and header buttons. \
-                 Classic keeps the original in-app controls.",
+                "Liquid Glass uses the system glass for the tab bar, header buttons and \
+                 segmented controls. Classic keeps the original in-app controls.",
             );
+            if state.liquid_glass() {
+                ui.add_space(12.0);
+                let default = f32::from(apprewrite_service::state::DEFAULT_GLASS_REFRACTION);
+                let mut refraction = f32::from(state.glass_refraction());
+                let changed = (refraction - default).abs() >= 0.5;
+                if slider_field(ui, "Refraction", &mut refraction, 0.0..=100.0, changed) {
+                    refraction = default;
+                }
+                state.set_glass_refraction(refraction.round().clamp(0.0, 100.0) as u8);
+                ui.add_space(2.0);
+                widgets::caption(
+                    ui,
+                    "How strongly the glass bubble bends and magnifies what is under it \
+                     when you press and hold the tab bar or a segmented control.",
+                );
+            }
         }
         ui.add_space(14.0);
         field_label(ui, "Color");

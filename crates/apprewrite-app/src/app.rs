@@ -83,6 +83,50 @@ pub struct NpgoApp {
     update_checked_this_run: bool,
     /// Bottom space the scroll body leaves free for the native bar (0 = egui nav).
     nav_clearance: f32,
+    /// iOS-style page transitions and the interactive edge-swipe back.
+    motion: PageMotion,
+}
+
+/// What kind of change brought the current screen in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MotionKind {
+    /// Opened from another screen: slides in from the right.
+    Push,
+    /// Went back by a button: the earlier screen eases in from the left.
+    Pop,
+    /// A top-level switch (tab bar, sign-in): a quick fade, like iOS tabs.
+    Tab,
+}
+
+/// A finished or cancelled edge swipe finding its resting place.
+#[derive(Debug, Clone, Copy)]
+struct Settle {
+    from: f32,
+    to: f32,
+    started: f64,
+    duration: f64,
+    commit: bool,
+}
+
+#[derive(Debug, Default)]
+struct PageMotion {
+    seen: Option<(apprewrite_api::Screen, usize)>,
+    kind: Option<MotionKind>,
+    started: f64,
+    /// Finger progress (fraction of the width) while an edge swipe is in progress.
+    drag: Option<f32>,
+    settle: Option<Settle>,
+    /// Last state sent to the native edge-swipe recogniser.
+    swipe_armed: Option<bool>,
+}
+
+const PUSH_SECONDS: f64 = 0.38;
+const POP_SECONDS: f64 = 0.34;
+const TAB_SECONDS: f64 = 0.22;
+
+fn ease_out(t: f64) -> f64 {
+    let t = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - t).powi(3)
 }
 
 impl NpgoApp {
@@ -108,6 +152,156 @@ impl NpgoApp {
             update_modal_open: false,
             update_checked_this_run: false,
             nav_clearance: 0.0,
+            motion: PageMotion::default(),
+        }
+    }
+
+    /// Advance the page transition and the edge-swipe gesture. Returns the page's horizontal
+    /// offset in points and its opacity for this frame.
+    fn drive_page_motion(&mut self, ctx: &egui::Context, width: f32) -> (f32, f32) {
+        let now = ctx.input(|input| input.time);
+        let width = width.max(1.0);
+
+        for event in apprewrite_platform::take_swipe_back_events() {
+            match event.phase {
+                apprewrite_platform::SwipePhase::Began => {
+                    self.motion.settle = None;
+                    self.motion.kind = None;
+                    self.motion.drag = Some(0.0);
+                }
+                apprewrite_platform::SwipePhase::Moved => {
+                    if self.motion.drag.is_some() {
+                        self.motion.drag = Some(event.progress);
+                    }
+                }
+                apprewrite_platform::SwipePhase::Committed => {
+                    if self.motion.drag.take().is_some() {
+                        let from = event.progress;
+                        self.motion.settle = Some(Settle {
+                            from,
+                            to: 1.0,
+                            started: now,
+                            duration: (0.34 * f64::from(1.0 - from)).clamp(0.14, 0.34),
+                            commit: true,
+                        });
+                    }
+                }
+                apprewrite_platform::SwipePhase::Cancelled => {
+                    if let Some(from) = self.motion.drag.take() {
+                        self.motion.settle = Some(Settle {
+                            from,
+                            to: 0.0,
+                            started: now,
+                            duration: (0.3 * f64::from(from)).clamp(0.1, 0.3),
+                            commit: false,
+                        });
+                    }
+                }
+            }
+        }
+
+        let mut offset = 0.0_f32;
+        let mut opacity = 1.0_f32;
+        let mut animating = false;
+
+        if let Some(progress) = self.motion.drag {
+            offset = progress.clamp(0.0, 1.0) * width;
+            animating = true;
+        } else if let Some(settle) = self.motion.settle {
+            let t = ((now - settle.started) / settle.duration).clamp(0.0, 1.0);
+            let eased = ease_out(t) as f32;
+            let progress = settle.from + (settle.to - settle.from) * eased;
+            if t >= 1.0 {
+                self.motion.settle = None;
+                if settle.commit {
+                    self.state.handle_back();
+                    // The screen the swipe revealed appears in place; no entrance of its own.
+                    self.motion.seen = Some((self.state.screen().clone(), self.state.history().len()));
+                    self.motion.kind = None;
+                }
+            } else {
+                offset = progress * width;
+                animating = true;
+            }
+        }
+
+        // A change of screen that did not come from the swipe starts its own transition.
+        let screen = self.state.screen().clone();
+        let depth = self.state.history().len();
+        if let Some((seen_screen, seen_depth)) = &self.motion.seen
+            && *seen_screen != screen
+            && self.motion.drag.is_none()
+            && self.motion.settle.is_none()
+        {
+            self.motion.kind = Some(if depth > *seen_depth {
+                MotionKind::Push
+            } else if depth < *seen_depth {
+                MotionKind::Pop
+            } else {
+                MotionKind::Tab
+            });
+            self.motion.started = now;
+        }
+        self.motion.seen = Some((screen, depth));
+
+        if !animating && let Some(kind) = self.motion.kind {
+            let seconds = match kind {
+                MotionKind::Push => PUSH_SECONDS,
+                MotionKind::Pop => POP_SECONDS,
+                MotionKind::Tab => TAB_SECONDS,
+            };
+            let t = (now - self.motion.started) / seconds;
+            if t >= 1.0 {
+                self.motion.kind = None;
+            } else {
+                let eased = ease_out(t) as f32;
+                match kind {
+                    MotionKind::Push => offset = (1.0 - eased) * width,
+                    MotionKind::Pop => {
+                        offset = -(1.0 - eased) * width * 0.25;
+                        opacity = 0.5 + 0.5 * eased;
+                    }
+                    MotionKind::Tab => opacity = 0.35 + 0.65 * eased,
+                }
+                animating = true;
+            }
+        }
+
+        // Arm the native edge swipe only when there is a screen to go back to.
+        let armed = !self.state.history().is_empty();
+        if self.motion.swipe_armed != Some(armed) {
+            self.motion.swipe_armed = Some(armed);
+            apprewrite_platform::set_swipe_back_enabled(armed);
+        }
+
+        if animating {
+            ctx.request_repaint();
+        }
+        (offset, opacity)
+    }
+
+    /// The soft edge a page casts on what is behind it while it slides.
+    #[allow(deprecated)]
+    fn paint_page_edge(ctx: &egui::Context, screen: egui::Rect, offset: f32) {
+        if offset <= 0.5 {
+            return;
+        }
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Middle,
+            egui::Id::new("page_edge_shadow"),
+        ));
+        let dark = theme::is_dark();
+        let strips = 8;
+        let reach = 26.0;
+        for step in 0..strips {
+            let t = step as f32 / strips as f32;
+            let alpha = ((1.0 - t) * (1.0 - t) * if dark { 110.0 } else { 46.0 }) as u8;
+            let right = offset - reach * t;
+            let rect = egui::Rect::from_min_max(
+                egui::pos2(right - reach / strips as f32, screen.top()),
+                egui::pos2(right, screen.bottom()),
+            );
+            painter.rect_filled(rect, 0.0, egui::Color32::from_black_alpha(alpha));
         }
     }
 
@@ -581,6 +775,11 @@ impl NpgoApp {
 }
 
 impl eframe::App for NpgoApp {
+    /// What shows behind a sliding page: the app background, never the default gray.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        theme::background().to_normalized_gamma_f32()
+    }
+
     /// eframe 0.37's pre-UI logic hook (the `update` point for this version).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.update();
@@ -646,9 +845,19 @@ impl eframe::App for NpgoApp {
         if !native_nav {
             self.nav_clearance = 0.0;
         }
+        // iOS-style page motion: the whole page slides or fades as one layer.
+        let (page_dx, page_opacity) = self.drive_page_motion(ui.ctx(), ui.available_width());
+        ui.ctx().set_transform_layer(
+            ui.layer_id(),
+            egui::emath::TSTransform::from_translation(egui::vec2(page_dx, 0.0)),
+        );
+        Self::paint_page_edge(ui.ctx(), ui.max_rect(), page_dx);
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ui, |ui| {
+                if page_opacity < 0.999 {
+                    ui.set_opacity(page_opacity);
+                }
                 let full_width = ui.available_width();
                 let full_height = ui.available_height();
                 let content_width = full_width.min(theme::MAX_CONTENT_WIDTH);
@@ -728,7 +937,7 @@ impl eframe::App for NpgoApp {
 
         // Publish this frame's glass controls (none when the style is off) before the tab
         // bar, so the bar is always the topmost native view.
-        widgets::glass_end_frame(theme::is_dark());
+        widgets::glass_end_frame(theme::is_dark(), self.state.glass_refraction());
         // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
         apprewrite_platform::set_native_nav(native_nav_state);
 

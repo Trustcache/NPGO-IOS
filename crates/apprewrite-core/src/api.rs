@@ -1043,11 +1043,27 @@ impl ApiClient {
     /// `ActionSyncStudentTests` → release flags plus the CT and exam lists.
     /// The screen that calls this action is `MainFlow.Timetable`.
     pub async fn student_tests(&self) -> Result<StudentTests> {
-        if let Err(error) = self.prime_timetable_screen().await {
-            log::info!("npgo: timetable screen prime failed: {error}");
+        // Two attempts: the first can lose to a slow or half-warm connection (the screen
+        // prime and the action are separate requests), and a second, freshly primed call
+        // succeeds without the user having to leave the panel and come back.
+        let mut last_error = None;
+        for attempt in 1..=2 {
+            if let Err(error) = self.prime_timetable_screen().await {
+                log::info!("npgo: timetable screen prime failed: {error}");
+            }
+            let outcome = match self.server_action(SYNC_STUDENT_TESTS, json!({})).await {
+                Ok(data) => parse_unverified(data, "student_tests"),
+                Err(error) => Err(error),
+            };
+            match outcome {
+                Ok(tests) => return Ok(tests),
+                Err(error) => {
+                    log::info!("npgo: student tests attempt {attempt} failed: {error}");
+                    last_error = Some(error);
+                }
+            }
         }
-        let data = self.server_action(SYNC_STUDENT_TESTS, json!({})).await?;
-        parse_unverified(data, "student_tests")
+        Err(last_error.unwrap_or_else(|| Error::Other("student tests were not read".into())))
     }
 
     /// `ActionSyncModuleList_PL` → `Modules: ModuleList2List`.

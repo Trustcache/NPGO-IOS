@@ -142,7 +142,7 @@ private final class GlassSegmentedView: GlassTrackView {
 private final class GlassSegmentItem: GlassTrackItem {
     private let label = UILabel()
 
-    override var magnifiedScale: CGFloat { 1.06 }
+    override var magnifiedScale: CGFloat { 1.02 + 0.10 * GlassRefraction.strength }
 
     init(title: String) {
         super.init(frame: .zero)

@@ -14,7 +14,7 @@ class GlassTrackItem: UIControl {
     func apply(selected: Bool, accent: UIColor) {}
 
     /// How much the item grows while the popped lens is over it.
-    var magnifiedScale: CGFloat { 1.14 }
+    var magnifiedScale: CGFloat { GlassRefraction.itemScale }
 
     func setMagnified(_ magnified: Bool) {
         UIView.animate(
@@ -43,6 +43,8 @@ class GlassTrackView: UIView {
     private let popLens: UIVisualEffectView
     private let popHasGlass: Bool
     private var popNativeCorners = false
+    private let magnifier = GlassMagnifier()
+    private var displayLink: CADisplayLink?
     private var lensTint: UIColor?
     private(set) var items: [GlassTrackItem] = []
     private(set) var selected = -1
@@ -106,6 +108,7 @@ class GlassTrackView: UIView {
         // The popped lens: real glass, above the items so it refracts them.
         configurePopLens()
         addSubview(popLens)
+        insertSubview(magnifier, belowSubview: popLens)
 
         let press = UILongPressGestureRecognizer(target: self, action: #selector(handlePress(_:)))
         press.minimumPressDuration = 0.12
@@ -166,7 +169,7 @@ class GlassTrackView: UIView {
         restLens.layer.borderColor = UIColor(white: dark ? 1 : 0, alpha: dark ? 0.22 : 0.10).cgColor
         if accentChanged, popHasGlass, !dragging {
             // Tint the popped glass lightly with the app's accent colour.
-            let tint = accent.withAlphaComponent(0.16)
+            let tint = accent.withAlphaComponent(0.10 + 0.12 * GlassRefraction.strength)
             if let tinted = LiquidGlass.makeEffect(tint: tint) {
                 popLens.effect = tinted
             }
@@ -259,7 +262,11 @@ class GlassTrackView: UIView {
 
     private func poppedLensSize(for index: Int) -> CGSize {
         let rest = restLensRect(for: index).size
-        return CGSize(width: rest.width + lensGrowth.width, height: rest.height + lensGrowth.height)
+        let growth = GlassRefraction.growth
+        return CGSize(
+            width: rest.width + lensGrowth.width * growth,
+            height: rest.height + lensGrowth.height * growth
+        )
     }
 
     private func nearestIndex(forX x: CGFloat) -> Int {
@@ -306,6 +313,44 @@ class GlassTrackView: UIView {
         laidOut = bounds.width > 1
     }
 
+    // MARK: Magnifier
+
+    private func startMagnifying() {
+        stopMagnifying()
+        let link = CADisplayLink(target: self, selector: #selector(magnifyTick))
+        link.preferredFramesPerSecond = 30
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        refreshMagnifier()
+    }
+
+    private func stopMagnifying() {
+        displayLink?.invalidate()
+        displayLink = nil
+    }
+
+    @objc private func magnifyTick() {
+        guard dragging, window != nil else {
+            stopMagnifying()
+            return
+        }
+        refreshMagnifier()
+    }
+
+    /// Re-take the picture the lens magnifies: the live app under the lens, enlarged.
+    private func refreshMagnifier() {
+        guard dragging, !magnifier.isHidden, let host = LiquidGlass.hostView() else { return }
+        let center = convert(popLens.center, to: host)
+        let picture = GlassMagnifier.capture(
+            host: host,
+            center: center,
+            size: magnifier.bounds.size,
+            magnification: GlassRefraction.magnification,
+            hiding: [popLens, magnifier]
+        )
+        magnifier.show(snapshot: picture)
+    }
+
     // MARK: Press and drag
 
     @objc private func handlePress(_ gesture: UILongPressGestureRecognizer) {
@@ -348,6 +393,15 @@ class GlassTrackView: UIView {
         }
         popLens.transform = CGAffineTransform(scaleX: 0.8, y: 0.8)
         bringSubviewToFront(popLens)
+        insertSubview(magnifier, belowSubview: popLens)
+        let magnifies = popHasGlass && GlassRefraction.strength > 0.03
+        magnifier.layer.removeAllAnimations()
+        magnifier.clear()
+        magnifier.bounds = popLens.bounds
+        magnifier.center = popLens.center
+        magnifier.transform = popLens.transform
+        magnifier.isHidden = !magnifies
+        magnifier.alpha = 0
         UIView.animate(
             withDuration: 0.4,
             delay: 0,
@@ -357,9 +411,14 @@ class GlassTrackView: UIView {
         ) {
             self.popLens.alpha = 1
             self.popLens.transform = .identity
+            self.magnifier.alpha = magnifies ? 1 : 0
+            self.magnifier.transform = .identity
             self.restLens.alpha = 0
         }
         previewDragItems()
+        if magnifies {
+            startMagnifying()
+        }
     }
 
     private func updateDrag(at location: CGPoint) {
@@ -378,6 +437,8 @@ class GlassTrackView: UIView {
         // Stretch a little along the direction of travel.
         let stretch = 1 + min(abs(dragVelocity) / 5000, 0.14)
         popLens.transform = CGAffineTransform(scaleX: stretch, y: 1 - (stretch - 1) * 0.5)
+        magnifier.center = popLens.center
+        magnifier.transform = popLens.transform
         let nearest = nearestIndex(forX: x)
         if nearest != dragIndex {
             dragIndex = nearest
@@ -426,6 +487,9 @@ class GlassTrackView: UIView {
             self.popLens.bounds = CGRect(origin: .zero, size: rest.size)
             self.popLens.center = CGPoint(x: rest.midX, y: rest.midY)
             self.popLens.transform = .identity
+            self.magnifier.bounds = CGRect(origin: .zero, size: rest.size)
+            self.magnifier.center = CGPoint(x: rest.midX, y: rest.midY)
+            self.magnifier.transform = .identity
         }
         UIView.animate(
             withDuration: 0.25,
@@ -433,12 +497,16 @@ class GlassTrackView: UIView {
             options: [.beginFromCurrentState]
         ) {
             self.popLens.alpha = 0
+            self.magnifier.alpha = 0
             self.restLens.alpha = 1
         } completion: { _ in
             if !self.dragging {
                 self.popLens.isHidden = true
+                self.magnifier.isHidden = true
+                self.magnifier.clear()
             }
         }
+        stopMagnifying()
 
         guard commit, chosen >= 0 else { return }
         impactHaptic.impactOccurred()

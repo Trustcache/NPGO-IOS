@@ -55,6 +55,8 @@ unsafe extern "C" {
     fn npgo_ios_request_notification_permission() -> bool;
     fn npgo_ios_start_scan(enhanced: bool, speedup_cam: bool) -> bool;
     fn npgo_ios_set_glass_buttons(buttons: *const RawGlassButton, count: i32, dark: bool);
+    fn npgo_ios_set_glass_refraction(percent: i32);
+    fn npgo_ios_set_swipe_back_enabled(enabled: bool);
     fn npgo_ios_set_glass_segments(
         segments: *const RawGlassSegments,
         count: i32,
@@ -722,4 +724,49 @@ pub extern "C" fn npgo_ios_on_glass_segment(id: u32, index: i32) {
         }
         super::wake_ui();
     }
+}
+
+// --- Glass refraction and the edge-swipe back gesture -------------------------------
+
+/// Strength of the glass lens refraction, 0 to 100 percent.
+pub fn set_glass_refraction(percent: u8) {
+    // SAFETY: plain integer argument; Swift applies it on the main thread.
+    unsafe { npgo_ios_set_glass_refraction(i32::from(percent.min(100))) };
+}
+
+/// Arm (or disarm) the native left-edge swipe that goes back one screen.
+pub fn set_swipe_back_enabled(enabled: bool) {
+    // SAFETY: plain boolean argument; Swift applies it on the main thread.
+    unsafe { npgo_ios_set_swipe_back_enabled(enabled) };
+}
+
+static SWIPE_EVENTS: Mutex<Vec<super::SwipeBackEvent>> = Mutex::new(Vec::new());
+
+/// Edge-swipe steps since the last call, oldest first.
+pub fn take_swipe_back_events() -> Vec<super::SwipeBackEvent> {
+    match SWIPE_EVENTS.lock() {
+        Ok(mut events) => std::mem::take(&mut *events),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    }
+}
+
+/// `phase`: 0 began, 1 moved, 2 committed, 3 cancelled.
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_swipe_back(phase: i32, progress: f32, velocity: f32) {
+    let phase = match phase {
+        0 => super::SwipePhase::Began,
+        1 => super::SwipePhase::Moved,
+        2 => super::SwipePhase::Committed,
+        _ => super::SwipePhase::Cancelled,
+    };
+    let event = super::SwipeBackEvent {
+        phase,
+        progress: if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 },
+        velocity: if velocity.is_finite() { velocity } else { 0.0 },
+    };
+    match SWIPE_EVENTS.lock() {
+        Ok(mut events) => events.push(event),
+        Err(poisoned) => poisoned.into_inner().push(event),
+    }
+    super::wake_ui();
 }

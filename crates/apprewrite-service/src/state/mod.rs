@@ -155,6 +155,9 @@ impl std::fmt::Debug for LoginState {
 pub const TIMETABLE_FORMAT: &str = "npgo.timetable";
 pub const TIMETABLE_VERSION: u32 = 1;
 
+/// Default strength of the Liquid Glass lens refraction, in percent.
+pub const DEFAULT_GLASS_REFRACTION: u8 = storage::DEFAULT_GLASS_REFRACTION;
+
 /// Smallest Attendance splash size, as a percent of its fitted size.
 pub const SPLASH_SCALE_MIN: u8 = 30;
 /// Largest Attendance splash size, as a percent of its fitted size. The
@@ -1184,6 +1187,20 @@ impl AppState {
         } else {
             "Classic style on.".to_owned()
         };
+        self.persist_settings();
+    }
+
+    /// Strength of the Liquid Glass lens refraction, 0 to 100 percent.
+    pub fn glass_refraction(&self) -> u8 {
+        self.settings.glass_refraction.min(100)
+    }
+
+    pub fn set_glass_refraction(&mut self, percent: u8) {
+        let percent = percent.min(100);
+        if self.settings.glass_refraction == percent {
+            return;
+        }
+        self.settings.glass_refraction = percent;
         self.persist_settings();
     }
 

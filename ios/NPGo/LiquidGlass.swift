@@ -7,13 +7,18 @@ import UIKit
 
 enum LiquidGlass {
     /// A `UIGlassEffect`, or nil before iOS 26. `tint` colours the glass lightly.
-    static func makeEffect(tint: UIColor? = nil) -> UIVisualEffect? {
+    /// `interactive` asks the system glass to react to touches by itself (the iOS 26 press
+    /// bounce and shimmer).
+    static func makeEffect(tint: UIColor? = nil, interactive: Bool = false) -> UIVisualEffect? {
         guard let type = NSClassFromString("UIGlassEffect") as? NSObject.Type else {
             return nil
         }
         let object = type.init()
         if let tint, object.responds(to: NSSelectorFromString("setTintColor:")) {
             object.setValue(tint, forKey: "tintColor")
+        }
+        if interactive, object.responds(to: NSSelectorFromString("setInteractive:")) {
+            object.setValue(true, forKey: "interactive")
         }
         return object as? UIVisualEffect
     }

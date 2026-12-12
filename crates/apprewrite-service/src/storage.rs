@@ -298,6 +298,9 @@ pub struct TimetableFile {
     pub saved: Vec<SavedTimetable>,
 }
 
+/// Default strength of the Liquid Glass lens refraction, in percent.
+pub const DEFAULT_GLASS_REFRACTION: u8 = 70;
+
 /// Application preferences. Diagnostics default to off so routine progress and
 /// empty-result messages never clutter a normal screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -360,6 +363,9 @@ pub struct SettingsFile {
     /// iOS only: draw the tab bar and header buttons as native Liquid Glass instead of the
     /// classic in-app controls. On by default; ignored on other platforms.
     pub liquid_glass: bool,
+    /// iOS Liquid Glass: how strongly the glass lens bends and magnifies what is under it,
+    /// 0 to 100 percent.
+    pub glass_refraction: u8,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -403,6 +409,7 @@ impl Default for SettingsFile {
             last_update_check: 0,
             access_migrated: false,
             liquid_glass: true,
+            glass_refraction: DEFAULT_GLASS_REFRACTION,
         }
     }
 }
@@ -969,6 +976,7 @@ mod tests {
             last_update_check: 0,
             access_migrated: false,
             liquid_glass: true,
+            glass_refraction: DEFAULT_GLASS_REFRACTION,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1184,6 +1192,7 @@ mod tests {
             last_update_check: 0,
             access_migrated: false,
             liquid_glass: true,
+            glass_refraction: DEFAULT_GLASS_REFRACTION,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1292,6 +1301,7 @@ mod tests {
                 last_update_check: 0,
                 access_migrated: false,
                 liquid_glass: true,
+                glass_refraction: DEFAULT_GLASS_REFRACTION,
             },
         )
         .unwrap();

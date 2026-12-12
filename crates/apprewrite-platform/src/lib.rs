@@ -325,11 +325,46 @@ pub struct GlassSegments {
     pub labels: Vec<String>,
 }
 
+/// Where an interactive edge swipe (back gesture) is in its life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SwipePhase {
+    Began,
+    Moved,
+    /// Released far enough, or fast enough, to go back.
+    Committed,
+    /// Released short of the threshold, or interrupted.
+    Cancelled,
+}
+
+/// One step of the iOS edge-swipe back gesture.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SwipeBackEvent {
+    pub phase: SwipePhase,
+    /// Finger travel as a fraction of the screen width, 0.0..=1.0.
+    pub progress: f32,
+    /// Horizontal velocity in screen widths per second (positive = rightwards).
+    pub velocity: f32,
+}
+
 #[cfg(target_os = "ios")]
 pub use ios::{
-    set_glass_buttons, set_glass_segments, set_native_nav, take_glass_segment_picks,
-    take_glass_taps, take_native_nav_tap,
+    set_glass_buttons, set_glass_refraction, set_glass_segments, set_native_nav,
+    set_swipe_back_enabled, take_glass_segment_picks, take_glass_taps, take_native_nav_tap,
+    take_swipe_back_events,
 };
+
+/// No native glass off iOS.
+#[cfg(not(target_os = "ios"))]
+pub fn set_glass_refraction(_percent: u8) {}
+
+/// No edge-swipe gesture off iOS (Android has the system back gesture).
+#[cfg(not(target_os = "ios"))]
+pub fn set_swipe_back_enabled(_enabled: bool) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn take_swipe_back_events() -> Vec<SwipeBackEvent> {
+    Vec::new()
+}
 
 #[cfg(not(target_os = "ios"))]
 pub fn set_glass_segments(_segments: &[GlassSegments], _accent: [u8; 4], _dark: bool) {}

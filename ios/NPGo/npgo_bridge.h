@@ -40,6 +40,7 @@ void npgo_ios_on_resumed(void);
 void npgo_ios_on_nav_tap(int32_t index);
 void npgo_ios_on_glass_tap(uint32_t id);
 void npgo_ios_on_glass_segment(uint32_t id, int32_t index);
+void npgo_ios_on_swipe_back(int32_t phase, float progress, float velocity);
 void npgo_ios_on_insets_or_theme_changed(void);
 void npgo_ios_on_open_url(const char *uri);
 void npgo_ios_on_sso_callback(const char *uri, const char *cookies);

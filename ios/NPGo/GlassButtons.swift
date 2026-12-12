@@ -100,6 +100,8 @@ private final class GlassCircleButton: UIControl {
     var onTap: ((UInt32) -> Void)?
 
     private let effectView: UIVisualEffectView
+    private let restEffect: UIVisualEffect
+    private let pressedEffect: UIVisualEffect
     private let hasGlass: Bool
     private var nativeCorners = false
     private let iconView = UIImageView()
@@ -109,9 +111,16 @@ private final class GlassCircleButton: UIControl {
 
     init(id: UInt32) {
         self.id = id
-        let glass = LiquidGlass.makeEffect()
+        let glass = LiquidGlass.makeEffect(interactive: true)
         hasGlass = glass != nil
-        effectView = UIVisualEffectView(effect: glass ?? UIBlurEffect(style: .systemThinMaterial))
+        let rest: UIVisualEffect = glass ?? UIBlurEffect(style: .systemThinMaterial)
+        restEffect = rest
+        // Pressed: the glass brightens, like the iOS 26 buttons that bloom under a finger.
+        pressedEffect = LiquidGlass.makeEffect(
+            tint: UIColor.white.withAlphaComponent(0.30),
+            interactive: true
+        ) ?? UIBlurEffect(style: .systemThickMaterial)
+        effectView = UIVisualEffectView(effect: rest)
         super.init(frame: .zero)
         backgroundColor = .clear
 
@@ -190,17 +199,22 @@ private final class GlassCircleButton: UIControl {
         bounds.insetBy(dx: -4, dy: -4).contains(point)
     }
 
+    // Pressing blooms the button: it swells, brightens and settles back with a spring,
+    // as the glass buttons do on iOS 26.
     override var isHighlighted: Bool {
         didSet {
+            guard isHighlighted != oldValue else { return }
+            let pressed = isHighlighted
             UIView.animate(
-                withDuration: 0.25,
+                withDuration: pressed ? 0.38 : 0.55,
                 delay: 0,
-                usingSpringWithDamping: 0.6,
-                initialSpringVelocity: 0.5,
+                usingSpringWithDamping: pressed ? 0.6 : 0.68,
+                initialSpringVelocity: 0.9,
                 options: [.allowUserInteraction, .beginFromCurrentState]
             ) {
-                let scale: CGFloat = self.isHighlighted ? 0.9 : 1.0
+                let scale: CGFloat = pressed ? GlassRefraction.bloomScale : 1.0
                 self.transform = CGAffineTransform(scaleX: scale, y: scale)
+                self.effectView.effect = pressed ? self.pressedEffect : self.restEffect
             }
         }
     }
