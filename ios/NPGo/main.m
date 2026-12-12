@@ -9,6 +9,14 @@
 static BOOL gStatusBarDarkUi = NO;
 static BOOL gStatusBarStyled = NO;
 
+/// Wall-clock time the app last went to the background (0 = not since launch). iOS also
+/// reports "became active" after Control Center, permission prompts, the app switcher
+/// and our own sign-in sheet; none of those should reload the data.
+static CFAbsoluteTime gBackgroundedAt = 0;
+/// A return to the app only refreshes the dashboard after this long away, the same
+/// age the in-app refresh timer already uses.
+static const CFTimeInterval kNpgoResumeRefreshAfterSeconds = 300.0;
+
 static UIStatusBarStyle npgo_preferredStatusBarStyle(id self, SEL _cmd) {
     (void)self;
     (void)_cmd;
@@ -42,9 +50,18 @@ static BOOL npgo_applicationOpenURL(id self, SEL _cmd, UIApplication *app, NSURL
                    name:UIApplicationDidFinishLaunchingNotification
                  object:nil];
     [center addObserver:self
+               selector:@selector(onDidEnterBackground:)
+                   name:UIApplicationDidEnterBackgroundNotification
+                 object:nil];
+    [center addObserver:self
                selector:@selector(onDidBecomeActive:)
                    name:UIApplicationDidBecomeActiveNotification
                  object:nil];
+}
+
++ (void)onDidEnterBackground:(NSNotification *)note {
+    (void)note;
+    gBackgroundedAt = CFAbsoluteTimeGetCurrent();
 }
 
 + (void)onDidFinishLaunching:(NSNotification *)note {
@@ -68,7 +85,15 @@ static BOOL npgo_applicationOpenURL(id self, SEL _cmd, UIApplication *app, NSURL
 
 + (void)onDidBecomeActive:(NSNotification *)note {
     (void)note;
-    npgo_ios_on_resumed();
+    if (gBackgroundedAt <= 0) {
+        // Never backgrounded (cold start, or a system overlay/sheet was dismissed).
+        return;
+    }
+    CFTimeInterval away = CFAbsoluteTimeGetCurrent() - gBackgroundedAt;
+    gBackgroundedAt = 0;
+    if (away >= kNpgoResumeRefreshAfterSeconds) {
+        npgo_ios_on_resumed();
+    }
 }
 
 + (void)installStatusBarDark:(BOOL)dark {

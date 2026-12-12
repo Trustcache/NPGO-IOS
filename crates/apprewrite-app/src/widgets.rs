@@ -1803,6 +1803,30 @@ fn nav_slot_width(available: f32) -> f32 {
     (available / 5.0).max(1.0)
 }
 
+/// Tab order shared by the egui bar and the native (iOS Liquid Glass) bar.
+pub fn nav_action_for_index(index: usize) -> Option<NavAction> {
+    Some(match index {
+        0 => NavAction::Screen(Screen::Home),
+        1 => NavAction::Screen(Screen::Timetable),
+        2 => NavAction::Screen(Screen::Modules),
+        3 => NavAction::ScanAttendance,
+        4 => NavAction::Screen(Screen::More),
+        _ => return None,
+    })
+}
+
+/// Which tab a screen highlights, mirroring [`nav`].
+pub fn nav_selected_index(active: &Screen) -> Option<usize> {
+    match active {
+        Screen::Home => Some(0),
+        Screen::Timetable => Some(1),
+        Screen::Modules | Screen::ModuleClasses(_) => Some(2),
+        Screen::Attendance => Some(3),
+        Screen::More => Some(4),
+        _ => None,
+    }
+}
+
 pub fn nav_height() -> f32 {
     theme::NAV_HEIGHT + 24.0
 }

@@ -659,6 +659,7 @@ fn run(commands: Receiver<Command>, replies: Sender<Reply>) {
                             .await
                             .map_err(LiveError::from_core);
                             let _ = reply_tx.send(Reply { id, label, result });
+                            apprewrite_platform::wake_ui();
                         });
                         None
                     }
@@ -689,15 +690,15 @@ fn run(commands: Receiver<Command>, replies: Sender<Reply>) {
                     }),
                     Ok(Some(c)) => {
                         runtime.spawn(async move {
-                            let mc = label == crate::mc::LABEL;
                             let result = execute_typed(&c, op)
                                 .await
                                 .map(|value| ReplyPayload::Typed(Box::new(value)))
                                 .map_err(LiveError::from_core);
                             let _ = reply_tx.send(Reply { id, label, result });
-                            if mc {
-                                apprewrite_platform::wake_ui();
-                            }
+                            // Wake an idle UI for every reply: a call started during a frame
+                            // schedules no follow-up repaint, so its result would otherwise
+                            // wait for the next touch.
+                            apprewrite_platform::wake_ui();
                         });
                         None
                     }
@@ -804,10 +805,11 @@ fn run(commands: Receiver<Command>, replies: Sender<Reply>) {
                 Some(Reply { id, label, result })
             }
         };
-        if let Some(reply) = reply
-            && replies.send(reply).is_err()
-        {
-            break;
+        if let Some(reply) = reply {
+            if replies.send(reply).is_err() {
+                break;
+            }
+            apprewrite_platform::wake_ui();
         }
     }
 }

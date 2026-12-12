@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::scan::ScanOptions;
-use crate::{Insets, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
+use crate::{Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
 
 unsafe extern "C" {
     fn npgo_ios_log(level: i32, tag: *const c_char, msg: *const c_char);
@@ -54,6 +54,19 @@ unsafe extern "C" {
     fn npgo_ios_clear_ipl_reminders() -> bool;
     fn npgo_ios_request_notification_permission() -> bool;
     fn npgo_ios_start_scan(enhanced: bool, speedup_cam: bool) -> bool;
+    #[allow(clippy::too_many_arguments)]
+    fn npgo_ios_set_native_nav(
+        visible: bool,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        selected: i32,
+        unread: i32,
+        accent: u32,
+        muted: u32,
+        dark: bool,
+    );
 }
 
 static INITIALISED: AtomicBool = AtomicBool::new(false);
@@ -531,5 +544,47 @@ pub extern "C" fn npgo_ios_on_mc_saved(ticket: i64, status: i32) {
             *slot = Some((ticket, result));
         }
     }
+    super::wake_ui();
+}
+
+// --- Native (Liquid Glass) bottom bar -------------------------------------------
+
+/// Tab the user tapped on the native bar, or -1.
+static NAV_TAP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+fn pack_rgba(c: [u8; 4]) -> u32 {
+    (u32::from(c[0]) << 24) | (u32::from(c[1]) << 16) | (u32::from(c[2]) << 8) | u32::from(c[3])
+}
+
+/// Show/update the native bar (`Some`) or hide it (`None`). Call from the UI thread each frame.
+pub fn set_native_nav(state: Option<NativeNav>) {
+    match state {
+        Some(nav) => unsafe {
+            npgo_ios_set_native_nav(
+                true,
+                nav.x,
+                nav.y,
+                nav.width,
+                nav.height,
+                nav.selected.map_or(-1, |i| i as i32),
+                nav.unread.min(i32::MAX as usize) as i32,
+                pack_rgba(nav.accent),
+                pack_rgba(nav.muted),
+                nav.dark,
+            )
+        },
+        None => unsafe { npgo_ios_set_native_nav(false, 0.0, 0.0, 0.0, 0.0, -1, 0, 0, 0, false) },
+    }
+}
+
+/// The tab index tapped on the native bar since the last call.
+pub fn take_native_nav_tap() -> Option<usize> {
+    let tapped = NAV_TAP.swap(-1, Ordering::AcqRel);
+    usize::try_from(tapped).ok()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_nav_tap(index: i32) {
+    NAV_TAP.store(index, Ordering::Release);
     super::wake_ui();
 }

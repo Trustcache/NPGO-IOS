@@ -266,6 +266,39 @@ pub fn cookie_names(header: &str) -> String {
     }
 }
 
+/// Whether the shell draws its bottom navigation natively (iOS Liquid Glass) instead of in egui.
+pub const HAS_NATIVE_NAV: bool = cfg!(target_os = "ios");
+
+/// What the native bottom bar needs each frame. Coordinates are egui points, which are
+/// UIKit points on iOS (origin top-left of the window).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NativeNav {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    /// Selected tab index, if any tab matches the current screen.
+    pub selected: Option<usize>,
+    /// Unread badge for the last tab ("More").
+    pub unread: usize,
+    /// `[r, g, b, a]`
+    pub accent: [u8; 4],
+    pub muted: [u8; 4],
+    pub dark: bool,
+}
+
+#[cfg(target_os = "ios")]
+pub use ios::{set_native_nav, take_native_nav_tap};
+
+/// No native bar off iOS: the egui navigation is used.
+#[cfg(not(target_os = "ios"))]
+pub fn set_native_nav(_state: Option<NativeNav>) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn take_native_nav_tap() -> Option<usize> {
+    None
+}
+
 /// Mobile platforms can refresh a session in a hidden WebView.
 pub const SUPPORTS_BACKGROUND_REFRESH: bool = cfg!(any(target_os = "android", target_os = "ios"));
 

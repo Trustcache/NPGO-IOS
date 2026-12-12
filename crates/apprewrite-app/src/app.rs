@@ -13,6 +13,11 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme::{self as theme, ThemePreference};
 use apprewrite_ui_contract::{OverrideRegistry, UiContext};
 
+/// Native (Liquid Glass) bottom bar geometry, in points.
+const NATIVE_NAV_HEIGHT: f32 = 64.0;
+/// Gap above the bar before scrolled content may rest (so the last row clears it).
+const NATIVE_NAV_CONTENT_GAP: f32 = 16.0;
+
 /// App-owned mapping from the persisted API choice onto the theme boundary.
 fn theme_preference(choice: ThemeChoice) -> ThemePreference {
     match choice {
@@ -76,6 +81,8 @@ pub struct NpgoApp {
     updater: updater::Updater,
     update_modal_open: bool,
     update_checked_this_run: bool,
+    /// Bottom space the scroll body leaves free for the native bar (0 = egui nav).
+    nav_clearance: f32,
 }
 
 impl NpgoApp {
@@ -100,8 +107,7 @@ impl NpgoApp {
             updater: updater::Updater::default(),
             update_modal_open: false,
             update_checked_this_run: false,
-
-
+            nav_clearance: 0.0,
         }
     }
 
@@ -468,6 +474,7 @@ impl NpgoApp {
     ) -> bool {
         let screen = self.state.screen().clone();
         let busy = self.state.has_pending_work();
+        let nav_clearance = self.nav_clearance;
         let Self {
             state,
             overrides,
@@ -491,6 +498,11 @@ impl NpgoApp {
                 overrides.dispatch(&screen, ui, &mut cx, |_screen, ui, cx| {
                     screens::default_ui(ui, cx.service, barcode)
                 });
+                // The native bar floats over the bottom of the scroll area; leave room so
+                // the last row can scroll clear of it.
+                if nav_clearance > 0.0 {
+                    ui.add_space(nav_clearance);
+                }
             },
         );
         triggered
@@ -505,6 +517,16 @@ impl NpgoApp {
         // wait for the user to open Home.
         if apprewrite_platform::take_resumed() {
             self.state.on_app_resume();
+        }
+        // Taps on the native bottom bar arrive as a tab index.
+        if let Some(index) = apprewrite_platform::take_native_nav_tap() {
+            match widgets::nav_action_for_index(index) {
+                Some(widgets::NavAction::Screen(screen)) => self.state.navigate(screen),
+                Some(widgets::NavAction::ScanAttendance) => {
+                    screens::scan_attendance(&mut self.state)
+                }
+                None => {}
+            }
         }
         self.state.poll_web_session();
         self.state.poll_sso_callback();
@@ -600,6 +622,17 @@ impl eframe::App for NpgoApp {
             });
         panel_frame.inner_margin =
             panel_frame.inner_margin + self.safe_area_margin(ui.ctx().pixels_per_point());
+        // With the native glass bar the scroll area runs to the bottom edge (under the bar
+        // and the home indicator) instead of stopping at the safe area.
+        let native_nav = apprewrite_platform::HAS_NATIVE_NAV && !wide;
+        let safe_bottom = f32::from(self.safe_area.bottom);
+        if native_nav {
+            panel_frame.inner_margin.bottom = 0;
+        }
+        let mut native_nav_state: Option<apprewrite_platform::NativeNav> = None;
+        if !native_nav {
+            self.nav_clearance = 0.0;
+        }
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ui, |ui| {
@@ -608,7 +641,32 @@ impl eframe::App for NpgoApp {
                 let content_width = full_width.min(theme::MAX_CONTENT_WIDTH);
                 let side = ((full_width - content_width) / 2.0).max(0.0);
 
-                if !wide {
+                if native_nav {
+                    ui.set_max_width(content_width);
+                    let area = ui.max_rect();
+                    // Rest on the home-indicator line, or a little above the edge on
+                    // devices without one.
+                    let lift = (safe_bottom - 6.0).max(10.0);
+                    let bar = egui::Rect::from_min_size(
+                        egui::pos2(area.left(), area.bottom() - lift - NATIVE_NAV_HEIGHT),
+                        egui::vec2(area.width(), NATIVE_NAV_HEIGHT),
+                    );
+                    let accent = theme::accent();
+                    let muted = theme::muted();
+                    native_nav_state = Some(apprewrite_platform::NativeNav {
+                        x: bar.left(),
+                        y: bar.top(),
+                        width: bar.width(),
+                        height: bar.height(),
+                        selected: widgets::nav_selected_index(self.state.screen()),
+                        unread,
+                        accent: [accent.r(), accent.g(), accent.b(), accent.a()],
+                        muted: [muted.r(), muted.g(), muted.b(), muted.a()],
+                        dark: theme::is_dark(),
+                    });
+                    self.nav_clearance = lift + NATIVE_NAV_HEIGHT + NATIVE_NAV_CONTENT_GAP;
+                    pull_refresh = self.show_scroll_body(ui, &scroll_id, None);
+                } else if !wide {
                     ui.set_max_width(content_width);
                     // A real bottom panel owns the split: the scroll area
                     // receives exactly the remaining height and the navigation
@@ -655,6 +713,9 @@ impl eframe::App for NpgoApp {
                 }
             });
 
+        // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
+        apprewrite_platform::set_native_nav(native_nav_state);
+
         if pull_refresh && !self.state.has_pending_work() {
             self.state.refresh_current_screen();
             if self.state.has_pending_work() {
@@ -669,6 +730,13 @@ impl eframe::App for NpgoApp {
         }
         self.update_prompt(ui.ctx());
         widgets::keep_ime_while_clipped(ui.ctx());
+        // A screen can start a request while it draws (autoloads, a tap), after `logic`
+        // already decided whether to keep painting. Re-check so that result lands without
+        // waiting for the next touch.
+        if self.state.has_pending_work() || self.state.is_warming() {
+            ui.ctx()
+                .request_repaint_after(Duration::from_millis(250));
+        }
     }
 }
 
