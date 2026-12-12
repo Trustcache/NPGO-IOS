@@ -466,6 +466,11 @@ impl NpgoApp {
     /// Scroll body shared by phone and tablet layouts. Renders the current
     /// screen through the override registry; the screen is cloned before
     /// `UiContext` borrows the service mutably.
+    /// Whether the iOS Liquid Glass style is active (native tab bar and header buttons).
+    fn glass_on(&self) -> bool {
+        apprewrite_platform::HAS_NATIVE_NAV && self.state.liquid_glass()
+    }
+
     fn show_scroll_body(
         &mut self,
         ui: &mut egui::Ui,
@@ -518,6 +523,8 @@ impl NpgoApp {
         if apprewrite_platform::take_resumed() {
             self.state.on_app_resume();
         }
+        // Glass header buttons: say whether they are in use and collect their taps.
+        widgets::glass_begin_frame(self.glass_on());
         // Taps on the native bottom bar arrive as a tab index.
         if let Some(index) = apprewrite_platform::take_native_nav_tap() {
             match widgets::nav_action_for_index(index) {
@@ -624,7 +631,7 @@ impl eframe::App for NpgoApp {
             panel_frame.inner_margin + self.safe_area_margin(ui.ctx().pixels_per_point());
         // With the native glass bar the scroll area runs to the bottom edge (under the bar
         // and the home indicator) instead of stopping at the safe area.
-        let native_nav = apprewrite_platform::HAS_NATIVE_NAV && !wide;
+        let native_nav = self.glass_on() && !wide;
         let safe_bottom = f32::from(self.safe_area.bottom);
         if native_nav {
             panel_frame.inner_margin.bottom = 0;
@@ -715,6 +722,8 @@ impl eframe::App for NpgoApp {
 
         // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
         apprewrite_platform::set_native_nav(native_nav_state);
+        // Publish this frame's glass header buttons (none when the style is off).
+        widgets::glass_end_frame(theme::is_dark());
 
         if pull_refresh && !self.state.has_pending_work() {
             self.state.refresh_current_screen();

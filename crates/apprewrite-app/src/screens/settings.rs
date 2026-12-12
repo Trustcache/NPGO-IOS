@@ -32,6 +32,21 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         if let Some(index) = widgets::segmented(ui, &labels, state.theme_choice().index()) {
             state.set_theme(ThemeChoice::from_index(index));
         }
+        if apprewrite_platform::HAS_NATIVE_NAV {
+            ui.add_space(14.0);
+            field_label(ui, "Style");
+            let styles = ["Classic", "Liquid Glass"];
+            if let Some(index) = widgets::segmented(ui, &styles, usize::from(state.liquid_glass())) {
+                state.set_liquid_glass(index == 1);
+                ui.ctx().request_repaint();
+            }
+            ui.add_space(4.0);
+            widgets::caption(
+                ui,
+                "Liquid Glass uses the system glass for the tab bar and header buttons. \
+                 Classic keeps the original in-app controls.",
+            );
+        }
         ui.add_space(14.0);
         field_label(ui, "Color");
         chosen_theme = theme_grid(ui, &current_theme);

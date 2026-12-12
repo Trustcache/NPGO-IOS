@@ -1165,6 +1165,24 @@ impl AppState {
         self.settings.theme_migrated_to_system
     }
 
+    /// Whether the iOS Liquid Glass look is selected (the Classic look when off).
+    pub fn liquid_glass(&self) -> bool {
+        self.settings.liquid_glass
+    }
+
+    pub fn set_liquid_glass(&mut self, on: bool) {
+        if self.settings.liquid_glass == on {
+            return;
+        }
+        self.settings.liquid_glass = on;
+        self.status = if on {
+            "Liquid Glass style on.".to_owned()
+        } else {
+            "Classic style on.".to_owned()
+        };
+        self.persist_settings();
+    }
+
     pub fn set_show_oal(&mut self, visible: bool) {
         if self.settings.show_oal == visible {
             return;
@@ -3917,6 +3935,10 @@ impl AppState {
         // expiry before that proof ends the refresh as inconclusive);
         // ordinary/manual session entry starts a fresh expiry budget.
         let was_refreshing = self.auto_login.refreshing;
+        // Only a refresh of an already-live session keeps the user where they are. A refresh
+        // that starts from a signed-out app (the launch refresh after the stored cookies
+        // are gone) is a sign-in: it must open Home instead of leaving the Login screen.
+        let keeps_route = was_refreshing && self.session.logged_in;
         self.session_explicit =
             !was_refreshing && !self.auto_login.restoring && self.switching_to.is_none();
         if was_refreshing {
@@ -3955,7 +3977,7 @@ impl AppState {
         self.session.logged_in = true;
         self.session.user_name = user_name.to_owned();
         self.session.role = "Student".to_owned();
-        if was_refreshing {
+        if keeps_route {
             // A silent token refresh must not move the user or blank the page.
             // Keep the visible route, history, loaded rows, open timetable
             // panels and the Attendance scan result. The adoption path asks for
@@ -4786,6 +4808,22 @@ mod tests {
         assert_eq!(state.view.student.name, "Live Student");
         assert_eq!(state.attendance.message, "Checked in");
         assert_eq!(state.status, "Session refreshed.");
+    }
+
+    #[test]
+    fn a_launch_refresh_from_signed_out_opens_home() {
+        // Cold start: the stored cookies are gone, so the launch refresh signs in again.
+        // That is a sign-in, not a silent token refresh, so it must leave the Login screen.
+        let mut state = live_state();
+        assert_eq!(state.screen, Screen::Login);
+        assert!(!state.session.logged_in);
+        state.auto_login.refreshing = true;
+
+        state.enter_live("Live Student");
+
+        assert_eq!(state.screen, Screen::Home);
+        assert!(state.session.logged_in);
+        assert!(state.history.is_empty());
     }
 
     #[test]

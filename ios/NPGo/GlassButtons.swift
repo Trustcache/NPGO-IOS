@@ -1,0 +1,225 @@
+import UIKit
+
+// MARK: - Native glass header buttons
+//
+// The circular header buttons (back, refresh, menu, notifications) are real Liquid Glass
+// circles floated over the egui view, positioned by Rust every frame so they follow the
+// page as it scrolls. Taps go back to Rust through `npgo_ios_on_glass_tap`.
+
+@_cdecl("npgo_ios_set_glass_buttons")
+public func npgo_ios_set_glass_buttons(
+    _ buttons: UnsafePointer<NpgoGlassButton>?,
+    _ count: Int32,
+    _ dark: Bool
+) {
+    // Copy everything out now: the buffer is only valid during this call.
+    var specs: [GlassButtonLayer.Spec] = []
+    if let buttons, count > 0 {
+        for index in 0..<Int(count) {
+            let raw = buttons[index]
+            guard let symbol = raw.symbol else { continue }
+            specs.append(
+                GlassButtonLayer.Spec(
+                    id: raw.id,
+                    frame: CGRect(
+                        x: CGFloat(raw.x),
+                        y: CGFloat(raw.y),
+                        width: CGFloat(raw.width),
+                        height: CGFloat(raw.height)
+                    ),
+                    symbol: String(cString: symbol),
+                    badge: Int(raw.badge),
+                    alpha: CGFloat(raw.alpha)
+                )
+            )
+        }
+    }
+    if Thread.isMainThread {
+        GlassButtonLayer.shared.apply(specs, dark: dark)
+    } else {
+        DispatchQueue.main.async { GlassButtonLayer.shared.apply(specs, dark: dark) }
+    }
+}
+
+final class GlassButtonLayer {
+    static let shared = GlassButtonLayer()
+
+    struct Spec: Equatable {
+        let id: UInt32
+        let frame: CGRect
+        let symbol: String
+        let badge: Int
+        let alpha: CGFloat
+    }
+
+    private var views: [UInt32: GlassCircleButton] = [:]
+
+    func apply(_ specs: [Spec], dark: Bool) {
+        guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
+            // Nothing to show, or a full-screen sheet covers the app.
+            for view in views.values {
+                view.isHidden = true
+            }
+            return
+        }
+        let wanted = Set(specs.map { $0.id })
+        let stale = views.keys.filter { !wanted.contains($0) }
+        for id in stale {
+            views[id]?.removeFromSuperview()
+            views[id] = nil
+        }
+        for spec in specs {
+            let view: GlassCircleButton
+            if let existing = views[spec.id] {
+                view = existing
+            } else {
+                view = GlassCircleButton(id: spec.id)
+                view.onTap = { id in
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    npgo_ios_on_glass_tap(id)
+                }
+                views[spec.id] = view
+            }
+            if view.superview !== host {
+                host.addSubview(view)
+            }
+            view.isHidden = false
+            view.alpha = spec.alpha
+            // bounds + center (not frame) so a press-scale transform never skews placement.
+            view.bounds = CGRect(origin: .zero, size: spec.frame.size)
+            view.center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            view.update(symbol: spec.symbol, badge: spec.badge, dark: dark)
+        }
+    }
+}
+
+// MARK: - One circular glass button
+
+private final class GlassCircleButton: UIControl {
+    let id: UInt32
+    var onTap: ((UInt32) -> Void)?
+
+    private let effectView: UIVisualEffectView
+    private let hasGlass: Bool
+    private var nativeCorners = false
+    private let iconView = UIImageView()
+    private let badgeLabel = UILabel()
+    private var symbol = ""
+    private static let symbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+
+    init(id: UInt32) {
+        self.id = id
+        let glass = LiquidGlass.makeEffect()
+        hasGlass = glass != nil
+        effectView = UIVisualEffectView(effect: glass ?? UIBlurEffect(style: .systemThinMaterial))
+        super.init(frame: .zero)
+        backgroundColor = .clear
+
+        effectView.isUserInteractionEnabled = false
+        addSubview(effectView)
+        if hasGlass {
+            nativeCorners = LiquidGlass.applyNativeCapsule(to: effectView)
+        }
+        if !nativeCorners {
+            effectView.clipsToBounds = true
+            effectView.layer.cornerCurve = .continuous
+        }
+        if !hasGlass {
+            effectView.layer.borderWidth = 0.5
+            layer.shadowColor = UIColor.black.cgColor
+            layer.shadowOpacity = 0.14
+            layer.shadowRadius = 8
+            layer.shadowOffset = CGSize(width: 0, height: 3)
+        }
+
+        iconView.contentMode = .center
+        iconView.isUserInteractionEnabled = false
+        addSubview(iconView)
+
+        badgeLabel.font = UIFont.systemFont(ofSize: 9.5, weight: .bold)
+        badgeLabel.textColor = .white
+        badgeLabel.backgroundColor = .systemRed
+        badgeLabel.textAlignment = .center
+        badgeLabel.layer.masksToBounds = true
+        badgeLabel.isHidden = true
+        badgeLabel.isUserInteractionEnabled = false
+        addSubview(badgeLabel)
+
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    @objc private func tapped() {
+        onTap?(id)
+    }
+
+    func update(symbol: String, badge: Int, dark: Bool) {
+        overrideUserInterfaceStyle = dark ? .dark : .light
+        if symbol != self.symbol {
+            self.symbol = symbol
+            iconView.image = UIImage(
+                systemName: symbol,
+                withConfiguration: GlassCircleButton.symbolConfig
+            )
+            accessibilityLabel = GlassCircleButton.label(for: symbol)
+        }
+        iconView.tintColor = .label
+        effectView.layer.borderColor = UIColor.separator.cgColor
+        badgeLabel.isHidden = badge <= 0
+        badgeLabel.text = badge > 9 ? "9+" : "\(badge)"
+        accessibilityValue = badge > 0 ? "\(badge) unread" : nil
+        setNeedsLayout()
+    }
+
+    private static func label(for symbol: String) -> String {
+        switch symbol {
+        case "chevron.left": return "Back"
+        case "arrow.clockwise": return "Refresh"
+        case "bell": return "Notifications"
+        default: return "More"
+        }
+    }
+
+    // A little more reach than the circle itself, matching the 48pt touch square.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -4, dy: -4).contains(point)
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(
+                withDuration: 0.25,
+                delay: 0,
+                usingSpringWithDamping: 0.6,
+                initialSpringVelocity: 0.5,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                let scale: CGFloat = self.isHighlighted ? 0.9 : 1.0
+                self.transform = CGAffineTransform(scaleX: scale, y: scale)
+            }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        effectView.frame = bounds
+        if !nativeCorners {
+            effectView.layer.cornerRadius = min(bounds.width, bounds.height) / 2
+        }
+        if !hasGlass {
+            layer.shadowPath = UIBezierPath(ovalIn: bounds).cgPath
+        }
+        iconView.frame = bounds
+        if !badgeLabel.isHidden {
+            let text = badgeLabel.text ?? ""
+            let width = max(15, CGFloat(text.count) * 6.5 + 8)
+            badgeLabel.frame = CGRect(x: bounds.maxX - width + 3, y: -3, width: width, height: 15)
+            badgeLabel.layer.cornerRadius = 7.5
+        }
+    }
+}

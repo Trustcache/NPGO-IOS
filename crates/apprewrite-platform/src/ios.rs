@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::scan::ScanOptions;
-use crate::{Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
+use crate::{GlassButton, GlassSymbol, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
 
 unsafe extern "C" {
     fn npgo_ios_log(level: i32, tag: *const c_char, msg: *const c_char);
@@ -54,6 +54,7 @@ unsafe extern "C" {
     fn npgo_ios_clear_ipl_reminders() -> bool;
     fn npgo_ios_request_notification_permission() -> bool;
     fn npgo_ios_start_scan(enhanced: bool, speedup_cam: bool) -> bool;
+    fn npgo_ios_set_glass_buttons(buttons: *const RawGlassButton, count: i32, dark: bool);
     #[allow(clippy::too_many_arguments)]
     fn npgo_ios_set_native_nav(
         visible: bool,
@@ -586,5 +587,68 @@ pub fn take_native_nav_tap() -> Option<usize> {
 #[unsafe(no_mangle)]
 pub extern "C" fn npgo_ios_on_nav_tap(index: i32) {
     NAV_TAP.store(index, Ordering::Release);
+    super::wake_ui();
+}
+
+// --- Native glass buttons ----------------------------------------------------------
+
+/// Mirrors `NpgoGlassButton` in `npgo_bridge.h`.
+#[repr(C)]
+struct RawGlassButton {
+    id: u32,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    alpha: f32,
+    badge: i32,
+    symbol: *const std::os::raw::c_char,
+}
+
+fn symbol_name(symbol: GlassSymbol) -> &'static std::ffi::CStr {
+    match symbol {
+        GlassSymbol::Back => c"chevron.left",
+        GlassSymbol::Refresh => c"arrow.clockwise",
+        GlassSymbol::Bell => c"bell",
+        GlassSymbol::More => c"ellipsis",
+    }
+}
+
+/// Replace the set of floating glass buttons (an empty slice removes them all).
+/// Call once per frame from the UI thread.
+pub fn set_glass_buttons(buttons: &[GlassButton], dark: bool) {
+    let raw: Vec<RawGlassButton> = buttons
+        .iter()
+        .map(|b| RawGlassButton {
+            id: b.id,
+            x: b.x,
+            y: b.y,
+            width: b.width,
+            height: b.height,
+            alpha: b.alpha.clamp(0.0, 1.0),
+            badge: b.badge.min(i32::MAX as u32) as i32,
+            symbol: symbol_name(b.symbol).as_ptr(),
+        })
+        .collect();
+    // SAFETY: `raw` and the static symbol names outlive the call; Swift copies what it keeps.
+    unsafe { npgo_ios_set_glass_buttons(raw.as_ptr(), raw.len() as i32, dark) };
+}
+
+static GLASS_TAPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+
+/// Ids of the glass buttons tapped since the last call.
+pub fn take_glass_taps() -> Vec<u32> {
+    match GLASS_TAPS.lock() {
+        Ok(mut taps) => std::mem::take(&mut *taps),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_glass_tap(id: u32) {
+    match GLASS_TAPS.lock() {
+        Ok(mut taps) => taps.push(id),
+        Err(poisoned) => poisoned.into_inner().push(id),
+    }
     super::wake_ui();
 }

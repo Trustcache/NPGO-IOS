@@ -287,8 +287,42 @@ pub struct NativeNav {
     pub dark: bool,
 }
 
+/// Icon of a native glass button (an SF Symbol on iOS).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GlassSymbol {
+    Back,
+    Refresh,
+    Bell,
+    More,
+}
+
+/// A circular native glass button floated over the egui view for one frame. The rect is in
+/// egui points (UIKit points on iOS).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassButton {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub symbol: GlassSymbol,
+    /// 0 = none; otherwise the unread count shown on the button.
+    pub badge: u32,
+    /// 0.0..=1.0, lower while the header scrolls under an edge.
+    pub alpha: f32,
+}
+
 #[cfg(target_os = "ios")]
-pub use ios::{set_native_nav, take_native_nav_tap};
+pub use ios::{set_glass_buttons, set_native_nav, take_glass_taps, take_native_nav_tap};
+
+/// No native glass off iOS: the egui buttons are used.
+#[cfg(not(target_os = "ios"))]
+pub fn set_glass_buttons(_buttons: &[GlassButton], _dark: bool) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn take_glass_taps() -> Vec<u32> {
+    Vec::new()
+}
 
 /// No native bar off iOS: the egui navigation is used.
 #[cfg(not(target_os = "ios"))]

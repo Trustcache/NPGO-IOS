@@ -9,10 +9,23 @@
 extern "C" {
 #endif
 
+/// One floating circular glass button; mirrors `RawGlassButton` in ios.rs.
+typedef struct {
+    uint32_t id;
+    float x;
+    float y;
+    float width;
+    float height;
+    float alpha;
+    int32_t badge;
+    const char *symbol;
+} NpgoGlassButton;
+
 int32_t npgo_ios_main(void);
 
 void npgo_ios_on_resumed(void);
 void npgo_ios_on_nav_tap(int32_t index);
+void npgo_ios_on_glass_tap(uint32_t id);
 void npgo_ios_on_insets_or_theme_changed(void);
 void npgo_ios_on_open_url(const char *uri);
 void npgo_ios_on_sso_callback(const char *uri, const char *cookies);

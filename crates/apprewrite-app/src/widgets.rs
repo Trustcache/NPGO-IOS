@@ -715,6 +715,110 @@ pub fn callout(
     ui.add_space(6.0);
 }
 
+// --- Native Liquid Glass buttons -------------------------------------------------
+//
+// With the Liquid Glass style on iOS the circular header buttons are real glass views
+// floated over the egui surface. A header still reserves the same rect, reports it here,
+// and learns about taps through this per-frame registry.
+
+/// Stable ids for the header buttons (a page shows at most one header at a time).
+const GLASS_BACK: u32 = 1;
+const GLASS_RIGHT: u32 = 2;
+const GLASS_BELL: u32 = 3;
+
+#[derive(Default)]
+struct GlassFrame {
+    enabled: bool,
+    buttons: Vec<apprewrite_platform::GlassButton>,
+    taps: Vec<u32>,
+}
+
+thread_local! {
+    static GLASS: std::cell::RefCell<GlassFrame> = std::cell::RefCell::new(GlassFrame::default());
+}
+
+/// Start of a frame: say whether glass buttons are in use and collect last frame's taps.
+pub fn glass_begin_frame(enabled: bool) {
+    let taps = apprewrite_platform::take_glass_taps();
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        glass.enabled = enabled;
+        glass.buttons.clear();
+        glass.taps.extend(taps);
+        if !enabled {
+            glass.taps.clear();
+        }
+    });
+}
+
+/// End of a frame: publish the buttons this frame registered (none removes them all).
+pub fn glass_end_frame(dark: bool) {
+    let buttons = GLASS.with(|glass| std::mem::take(&mut glass.borrow_mut().buttons));
+    apprewrite_platform::set_glass_buttons(&buttons, dark);
+}
+
+/// Try to present `rect` as a native glass button. `None` means "paint the classic button"
+/// (glass off, or something such as a dialog covers the spot). `Some(tapped)` means the
+/// native button owns the spot, and says whether it was tapped since the last frame.
+fn glass_button(
+    ui: &egui::Ui,
+    id: u32,
+    rect: Rect,
+    symbol: apprewrite_platform::GlassSymbol,
+    badge: usize,
+) -> Option<bool> {
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        if !glass.enabled {
+            return None;
+        }
+        if ui.ctx().layer_id_at(rect.center()).is_some() {
+            return None;
+        }
+        // Fade out while the header scrolls under the edge of its scroll area.
+        let clip = ui.clip_rect();
+        let area = rect.width() * rect.height();
+        let shown = clip.intersect(rect);
+        let alpha = if area > 0.0 && shown.is_positive() {
+            (shown.width() * shown.height() / area).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        if alpha <= 0.01 {
+            return Some(false);
+        }
+        // The control is a 44pt circle centred in the 48pt touch square.
+        let circle = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(44.0)));
+        glass.buttons.retain(|existing| existing.id != id);
+        glass.buttons.push(apprewrite_platform::GlassButton {
+            id,
+            x: circle.left(),
+            y: circle.top(),
+            width: circle.width(),
+            height: circle.height(),
+            symbol,
+            badge: badge as u32,
+            alpha,
+        });
+        Some(match glass.taps.iter().position(|tap| *tap == id) {
+            Some(index) => {
+                glass.taps.remove(index);
+                true
+            }
+            None => false,
+        })
+    })
+}
+
+fn glass_symbol(icon: Icon) -> apprewrite_platform::GlassSymbol {
+    match icon {
+        Icon::Back => apprewrite_platform::GlassSymbol::Back,
+        Icon::Refresh => apprewrite_platform::GlassSymbol::Refresh,
+        Icon::Bell => apprewrite_platform::GlassSymbol::Bell,
+        _ => apprewrite_platform::GlassSymbol::More,
+    }
+}
+
 pub fn header(
     ui: &mut egui::Ui,
     title: &str,
@@ -803,6 +907,16 @@ pub fn header_bell(
         ui.scope_id().with(("header_bell", title)),
         Sense::click(),
     );
+    if let Some(tapped) = glass_button(
+        ui,
+        GLASS_BELL,
+        rect,
+        apprewrite_platform::GlassSymbol::Bell,
+        unread,
+    ) {
+        ui.add_space(14.0);
+        return (HeaderAction::None, tapped);
+    }
     ui.painter().rect_filled(
         rect,
         CornerRadius::same(theme::RADIUS_CONTROL),
@@ -899,14 +1013,23 @@ fn header_impl(
             ui.scope_id().with(("header_back", title)),
             Sense::click(),
         );
-        paint_header_button(
-            ui.painter(),
-            rect,
-            Icon::Back,
-            response.hovered() || response.has_focus(),
-        );
-        if response.on_hover_text("Back").clicked() {
-            action = HeaderAction::Back;
+        match glass_button(ui, GLASS_BACK, rect, glass_symbol(Icon::Back), 0) {
+            Some(tapped) => {
+                if tapped {
+                    action = HeaderAction::Back;
+                }
+            }
+            None => {
+                paint_header_button(
+                    ui.painter(),
+                    rect,
+                    Icon::Back,
+                    response.hovered() || response.has_focus(),
+                );
+                if response.on_hover_text("Back").clicked() {
+                    action = HeaderAction::Back;
+                }
+            }
         }
     }
 
@@ -941,13 +1064,30 @@ fn header_impl(
             ui.scope_id().with(("header_right", title)),
             Sense::click(),
         );
-        paint_header_button(
-            ui.painter(),
-            rect,
-            icon_kind,
-            response.hovered() || response.has_focus(),
-        );
-        right_response = Some(response.on_hover_text(tooltip));
+        match glass_button(ui, GLASS_RIGHT, rect, glass_symbol(icon_kind), 0) {
+            Some(tapped) => {
+                if tapped {
+                    match icon_kind {
+                        Icon::Refresh => action = HeaderAction::Refresh,
+                        // The menu opens like a click on the button would open it.
+                        _ => egui::Popup::toggle_id(
+                            ui.ctx(),
+                            egui::Popup::default_response_id(&response),
+                        ),
+                    }
+                }
+                right_response = Some(response);
+            }
+            None => {
+                paint_header_button(
+                    ui.painter(),
+                    rect,
+                    icon_kind,
+                    response.hovered() || response.has_focus(),
+                );
+                right_response = Some(response.on_hover_text(tooltip));
+            }
+        }
     }
 
     ui.add_space(4.0);

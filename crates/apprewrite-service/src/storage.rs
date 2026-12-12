@@ -357,6 +357,9 @@ pub struct SettingsFile {
     pub last_update_check: i64,
     /// Kept so settings files written by older builds load unchanged.
     pub access_migrated: bool,
+    /// iOS only: draw the tab bar and header buttons as native Liquid Glass instead of the
+    /// classic in-app controls. On by default; ignored on other platforms.
+    pub liquid_glass: bool,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -399,6 +402,7 @@ impl Default for SettingsFile {
             color_theme: "classic".to_owned(),
             last_update_check: 0,
             access_migrated: false,
+            liquid_glass: true,
         }
     }
 }
@@ -964,6 +968,7 @@ mod tests {
             color_theme: "classic".to_owned(),
             last_update_check: 0,
             access_migrated: false,
+            liquid_glass: true,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1178,6 +1183,7 @@ mod tests {
             color_theme: "royal_regalia".to_owned(),
             last_update_check: 0,
             access_migrated: false,
+            liquid_glass: true,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1285,6 +1291,7 @@ mod tests {
                 color_theme: "classic".to_owned(),
                 last_update_check: 0,
                 access_migrated: false,
+                liquid_glass: true,
             },
         )
         .unwrap();
