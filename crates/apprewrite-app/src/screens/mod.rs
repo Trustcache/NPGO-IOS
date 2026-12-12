@@ -61,6 +61,7 @@ pub(crate) fn default_ui(
         Screen::McSubmit => mc::submit(ui, state),
         Screen::More => more::ui(ui, state, barcode),
         Screen::Settings => settings::ui(ui, state),
+        Screen::Colors => settings::colors(ui, state),
         Screen::Diagnostics => diagnostics::ui(ui, state),
     }
 }

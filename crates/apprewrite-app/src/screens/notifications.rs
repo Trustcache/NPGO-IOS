@@ -9,7 +9,12 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
-    widgets::header(ui, "Notifications", "Notices and quick polls", false, false);
+    // A sheet: the X on the right closes it (a pull down on the title does too).
+    if widgets::header_close(ui, "Notifications", "Notices and quick polls") == HeaderAction::Back
+    {
+        state.back();
+        return None;
+    }
     state.auto_load_notifications();
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());

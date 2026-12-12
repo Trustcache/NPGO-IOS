@@ -20,7 +20,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     widgets::error_banner(ui, state.last_error());
 
     let current_theme = state.color_theme().to_owned();
-    let mut chosen_theme = None;
+    let mut open_colors = false;
     let mut barcode_home = state.show_barcode_home();
     let mut barcode_more = state.show_barcode_more();
     group(ui, "Appearance", |ui| {
@@ -43,38 +43,16 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
             ui.add_space(4.0);
             widgets::caption(
                 ui,
-                "Liquid Glass uses the system glass for the tab bar, header buttons and \
-                 segmented controls. Classic keeps the original in-app controls.",
+                "Liquid Glass uses Apple's own glass for the tab bar, switches, header buttons \
+                 and segmented controls. Classic keeps the original in-app controls.",
             );
-            if state.liquid_glass() {
-                ui.add_space(12.0);
-                let default = f32::from(apprewrite_service::state::DEFAULT_GLASS_REFRACTION);
-                let mut refraction = f32::from(state.glass_refraction());
-                let changed = (refraction - default).abs() >= 0.5;
-                if slider_field(ui, "Refraction", &mut refraction, 0.0..=100.0, changed) {
-                    refraction = default;
-                }
-                state.set_glass_refraction(refraction.round().clamp(0.0, 100.0) as u8);
-                ui.add_space(2.0);
-                widgets::caption(
-                    ui,
-                    "How strongly the glass bubble bends and magnifies what is under it \
-                     when you press and hold the tab bar or a segmented control.",
-                );
-            }
         }
-        ui.add_space(14.0);
-        field_label(ui, "Color");
-        chosen_theme = theme_grid(ui, &current_theme);
+        row_divider(ui);
+        open_colors = colour_row(ui, &current_theme);
         row_divider(ui);
         widgets::toggle(ui, "Barcode on Home", &mut barcode_home);
         widgets::toggle(ui, "Barcode on More", &mut barcode_more);
     });
-    if let Some((id, name)) = chosen_theme {
-        state.set_color_theme(id, name);
-        // The palette applies at the start of the next frame, so force that frame even when otherwise idle.
-        ui.ctx().request_repaint();
-    }
     if barcode_home != state.show_barcode_home() {
         state.set_show_barcode_home(barcode_home);
     }
@@ -204,7 +182,64 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         ui.ctx().request_repaint();
     }
     super::status(ui, state);
+    open_colors.then_some(Screen::Colors)
+}
+
+/// The "Colour" page: every colour theme as a tile. Opened from Settings → Appearance.
+pub fn colors(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
+    if widgets::header(ui, "Colour", "", true, false) == HeaderAction::Back {
+        state.back();
+        return None;
+    }
+    super::banner(ui, state);
+    widgets::error_banner(ui, state.last_error());
+    let current_theme = state.color_theme().to_owned();
+    let mut chosen_theme = None;
+    widgets::card(ui, |ui| {
+        chosen_theme = theme_grid(ui, &current_theme);
+    });
+    if let Some((id, name)) = chosen_theme {
+        state.set_color_theme(id, name);
+        // The palette applies at the start of the next frame, so force that frame even when otherwise idle.
+        ui.ctx().request_repaint();
+    }
     None
+}
+
+/// Row that opens the Colour page: the name of the current theme and a chevron.
+fn colour_row(ui: &mut Ui, current: &str) -> bool {
+    let name = crate::color_themes::THEMES
+        .iter()
+        .find(|candidate| candidate.id == current)
+        .map_or("Classic", |candidate| candidate.name);
+    let width = ui.available_width();
+    let (rect, response) =
+        ui.allocate_exact_size(egui::vec2(width, theme::TOUCH), egui::Sense::click());
+    let painter = ui.painter();
+    let label = painter.layout_no_wrap(
+        "Colour".to_owned(),
+        theme::font_semi(13.5),
+        theme::text_strong(),
+    );
+    painter.galley(
+        egui::pos2(rect.left(), rect.center().y - label.size().y / 2.0),
+        label,
+        theme::text_strong(),
+    );
+    let chevron_center = egui::pos2(rect.right() - 8.0, rect.center().y);
+    widgets::paint_chevron(ui.ctx(), ui.painter(), chevron_center, theme::muted());
+    let value = ui
+        .painter()
+        .layout_no_wrap(name.to_owned(), theme::font_body(13.5), theme::muted());
+    let value_left = chevron_center.x - 16.0 - value.size().x;
+    let value_y = rect.center().y - value.size().y / 2.0;
+    ui.painter()
+        .galley(egui::pos2(value_left, value_y), value, theme::muted());
+    ui.painter()
+        .circle_filled(egui::pos2(value_left - 14.0, rect.center().y), 7.0, theme::primary());
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Section label followed by one card holding that section's rows.

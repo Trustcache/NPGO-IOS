@@ -1,6 +1,8 @@
 //! More / profile: links, diagnostics and sign out.
 
-use egui::{Align, CornerRadius, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{
+    Align, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
+};
 
 use crate::widgets::{self, Icon};
 use apprewrite_api::Screen;
@@ -26,65 +28,63 @@ pub fn ui(
     section_label(ui, "FEATURES");
     let unread = super::unread_count(state);
     let mut next = None;
-    if feature_row(
-        ui,
-        Icon::Bell,
-        "Notifications",
-        "Notices and quick polls",
-        unread,
-    ) {
-        next = Some(Screen::Notifications);
-    }
-    ui.add_space(10.0);
-    if feature_row(
-        ui,
-        Icon::Document,
-        "Exam results",
-        "GPA and module grades",
-        0,
-    ) {
-        next = Some(Screen::Exams);
-    }
-    ui.add_space(10.0);
-    if feature_row(
-        ui,
-        Icon::Wallet,
-        "Outstanding balance",
-        "Fees and payment",
-        0,
-    ) {
-        next = Some(Screen::Balance);
-    }
-    ui.add_space(10.0);
-    if feature_row(
-        ui,
-        Icon::Gear,
-        "Settings",
-        "Appearance, sign-in, diagnostics",
-        0,
-    ) {
-        next = Some(Screen::Settings);
-    }
-    ui.add_space(10.0);
-    if feature_row(
-        ui,
-        Icon::Info,
-        "Diagnostics & RE facts",
-        "Network safety, local store, event log",
-        0,
-    ) {
-        next = Some(Screen::Diagnostics);
+    let features = [
+        FeatureRow {
+            symbol: "bell.badge.fill",
+            fallback: Icon::Bell,
+            tint: Color32::from_rgb(255, 59, 48),
+            title: "Notifications",
+            badge: unread,
+            target: Screen::Notifications,
+        },
+        FeatureRow {
+            symbol: "graduationcap.fill",
+            fallback: Icon::Document,
+            tint: Color32::from_rgb(0, 122, 255),
+            title: "Exam results",
+            badge: 0,
+            target: Screen::Exams,
+        },
+        FeatureRow {
+            symbol: "creditcard.fill",
+            fallback: Icon::Wallet,
+            tint: Color32::from_rgb(52, 199, 89),
+            title: "Outstanding balance",
+            badge: 0,
+            target: Screen::Balance,
+        },
+        FeatureRow {
+            symbol: "gearshape.fill",
+            fallback: Icon::Gear,
+            tint: Color32::from_rgb(142, 142, 147),
+            title: "Settings",
+            badge: 0,
+            target: Screen::Settings,
+        },
+        FeatureRow {
+            symbol: "stethoscope",
+            fallback: Icon::Info,
+            tint: Color32::from_rgb(88, 86, 214),
+            title: "Diagnostics & RE facts",
+            badge: 0,
+            target: Screen::Diagnostics,
+        },
+    ];
+    if let Some(index) = grouped_list(ui, &features) {
+        next = Some(features[index].target.clone());
     }
 
     section_label(ui, "EXPERIMENTAL");
-    if feature_row(
-        ui,
-        Icon::Document,
-        "Medical certificates",
-        "View or submit a medical certificate",
-        0,
-    ) {
-        next = Some(Screen::McList);
+    let experimental = [FeatureRow {
+        symbol: "cross.case.fill",
+        fallback: Icon::Document,
+        tint: Color32::from_rgb(255, 149, 0),
+        title: "Medical certificates",
+        badge: 0,
+        target: Screen::McList,
+    }];
+    if let Some(index) = grouped_list(ui, &experimental) {
+        next = Some(experimental[index].target.clone());
     }
 
     ui.add_space(14.0);
@@ -233,100 +233,133 @@ fn profile_detail(ui: &mut Ui, text: &str) {
     );
 }
 
-fn feature_row(
-    ui: &mut Ui,
-    icon_kind: Icon,
-    title_text: &str,
-    subtitle: &str,
+/// One row of an iOS-style grouped list.
+struct FeatureRow {
+    /// SF Symbol drawn white on the coloured tile.
+    symbol: &'static str,
+    /// Vector icon used where SF Symbols are not available.
+    fallback: Icon,
+    tint: Color32,
+    title: &'static str,
     badge: usize,
-) -> bool {
+    target: Screen,
+}
+
+const ROW_HEIGHT: f32 = 52.0;
+const TILE: f32 = 30.0;
+const GROUP_RADIUS: u8 = 24;
+
+/// Rows in one rounded container with hairline separators, like an inset grouped list in
+/// iOS Settings: a coloured tile with a white SF Symbol, the title, an optional red count and
+/// a disclosure chevron. Returns the index of the tapped row.
+fn grouped_list(ui: &mut Ui, rows: &[FeatureRow]) -> Option<usize> {
+    if rows.is_empty() {
+        return None;
+    }
     let width = ui.available_width();
-    let text_x = 16.0 + 44.0 + 14.0;
-    let badge_width = if badge > 0 { 34.0 } else { 0.0 };
-    let text_width = (width - text_x - 40.0 - badge_width).max(40.0);
-    let title = widgets::single_line(
-        ui.painter(),
-        title_text,
-        theme::font_bold(15.0),
-        theme::text_strong(),
-        text_width,
+    let (group, _) = ui.allocate_exact_size(
+        Vec2::new(width, ROW_HEIGHT * rows.len() as f32),
+        Sense::hover(),
     );
-    let subtitle = widgets::wrapped_words(
-        ui.painter(),
-        subtitle,
-        theme::font_body(12.0),
-        theme::muted(),
-        text_width,
-    );
-    let content_height = title.size().y + 2.0 + subtitle.size().y;
-    let height = (content_height + 24.0).max(72.0);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
-    let fill = if response.hovered() {
-        theme::surface_alt()
-    } else {
-        theme::surface()
-    };
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(theme::RADIUS_CARD), fill);
+        .rect_filled(group, CornerRadius::same(GROUP_RADIUS), theme::surface());
     ui.painter().rect_stroke(
-        rect,
-        CornerRadius::same(theme::RADIUS_CARD),
+        group,
+        CornerRadius::same(GROUP_RADIUS),
         Stroke::new(1.0, theme::divider()),
         StrokeKind::Inside,
     );
 
-    let icon_rect = Rect::from_center_size(
-        egui::pos2(rect.left() + 16.0 + 22.0, rect.center().y),
-        Vec2::splat(44.0),
-    );
-    ui.painter()
-        .rect_filled(icon_rect, CornerRadius::same(14), theme::primary_tint());
-    widgets::paint_icon(
-        ui.painter(),
-        icon_rect.shrink(11.0),
-        icon_kind,
-        theme::primary_text(),
-        1.8,
-    );
+    let text_x = 16.0 + TILE + 14.0;
+    let mut picked = None;
+    for (index, row) in rows.iter().enumerate() {
+        let rect = Rect::from_min_size(
+            group.min + Vec2::new(0.0, ROW_HEIGHT * index as f32),
+            Vec2::new(width, ROW_HEIGHT),
+        );
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("feature_row", row.title)),
+            Sense::click(),
+        );
+        if response.is_pointer_button_down_on() {
+            let top = if index == 0 { GROUP_RADIUS } else { 0 };
+            let bottom = if index + 1 == rows.len() { GROUP_RADIUS } else { 0 };
+            ui.painter().rect_filled(
+                rect,
+                CornerRadius {
+                    nw: top,
+                    ne: top,
+                    sw: bottom,
+                    se: bottom,
+                },
+                theme::surface_alt(),
+            );
+        }
 
-    let text_left = rect.left() + text_x;
-    let text_top = rect.center().y - content_height / 2.0;
-    ui.painter()
-        .galley(egui::pos2(text_left, text_top), title, theme::text_strong());
-    ui.painter().galley(
-        egui::pos2(text_left, text_top + content_height - subtitle.size().y),
-        subtitle,
-        theme::muted(),
-    );
-
-    if badge > 0 {
-        let label = if badge > 9 {
-            "9+".to_owned()
-        } else {
-            badge.to_string()
-        };
-        let galley =
-            ui.painter()
-                .layout_no_wrap(label, theme::font_semi(10.0), theme::on_primary());
-        let center = egui::pos2(rect.right() - 43.0, rect.center().y);
-        let radius = (galley.size().x / 2.0 + 5.0).max(8.0);
-        ui.painter().circle_filled(center, radius, theme::danger());
+        let tile = Rect::from_center_size(
+            egui::pos2(rect.left() + 16.0 + TILE / 2.0, rect.center().y),
+            Vec2::splat(TILE),
+        );
         ui.painter()
-            .galley(center - galley.size() / 2.0, galley, theme::on_primary());
+            .rect_filled(tile, CornerRadius::same(8), row.tint);
+        match widgets::sf_symbol(ui.ctx(), row.symbol, 16.0, widgets::SYMBOL_MEDIUM) {
+            Some(texture) => widgets::paint_symbol(ui.painter(), &texture, tile.center(), Color32::WHITE),
+            None => widgets::paint_icon(
+                ui.painter(),
+                tile.shrink(6.0),
+                row.fallback,
+                Color32::WHITE,
+                1.8,
+            ),
+        }
+
+        let title = ui.painter().layout_no_wrap(
+            row.title.to_owned(),
+            theme::font_body(16.5),
+            theme::text_strong(),
+        );
+        ui.painter().galley(
+            egui::pos2(rect.left() + text_x, rect.center().y - title.size().y / 2.0),
+            title,
+            theme::text_strong(),
+        );
+
+        let chevron = egui::pos2(rect.right() - 20.0, rect.center().y);
+        widgets::paint_chevron(ui.ctx(), ui.painter(), chevron, theme::muted());
+        if row.badge > 0 {
+            let label = if row.badge > 9 {
+                "9+".to_owned()
+            } else {
+                row.badge.to_string()
+            };
+            let galley = ui
+                .painter()
+                .layout_no_wrap(label, theme::font_semi(12.0), Color32::WHITE);
+            let radius = (galley.size().x / 2.0 + 6.0).max(10.0);
+            let center = egui::pos2(chevron.x - 22.0, rect.center().y);
+            ui.painter().circle_filled(center, radius, theme::danger());
+            ui.painter()
+                .galley(center - galley.size() / 2.0, galley, Color32::WHITE);
+        }
+
+        if index + 1 < rows.len() {
+            ui.painter().line_segment(
+                [
+                    egui::pos2(rect.left() + text_x, rect.bottom()),
+                    egui::pos2(rect.right(), rect.bottom()),
+                ],
+                Stroke::new(1.0, theme::divider()),
+            );
+        }
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            picked = Some(index);
+        }
     }
-    widgets::paint_icon(
-        ui.painter(),
-        Rect::from_center_size(
-            egui::pos2(rect.right() - 16.0, rect.center().y),
-            Vec2::splat(18.0),
-        ),
-        Icon::ChevronRight,
-        theme::muted(),
-        1.8,
-    );
-    response
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .clicked()
+    picked
 }
 
 fn initials(name: &str) -> Option<String> {

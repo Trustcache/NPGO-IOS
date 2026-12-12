@@ -294,6 +294,7 @@ pub enum GlassSymbol {
     Refresh,
     Bell,
     More,
+    Close,
 }
 
 /// A circular native glass button floated over the egui view for one frame. The rect is in
@@ -325,6 +326,27 @@ pub struct GlassSegments {
     pub labels: Vec<String>,
 }
 
+/// A native on/off switch floated over the egui view for one frame. The rect is the slot the
+/// switch sits in (egui points); the native control keeps its own size inside it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassSwitch {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub alpha: f32,
+    pub on: bool,
+}
+
+/// An SF Symbol rendered by the system: white on transparent, premultiplied RGBA.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SymbolBitmap {
+    pub width: usize,
+    pub height: usize,
+    pub rgba: Vec<u8>,
+}
+
 /// Where an interactive edge swipe (back gesture) is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SwipePhase {
@@ -348,10 +370,38 @@ pub struct SwipeBackEvent {
 
 #[cfg(target_os = "ios")]
 pub use ios::{
-    set_glass_buttons, set_glass_refraction, set_glass_segments, set_native_nav,
-    set_swipe_back_enabled, take_glass_segment_picks, take_glass_taps, take_native_nav_tap,
+    render_symbol, set_glass_buttons, set_glass_refraction, set_glass_segments,
+    set_glass_switches, set_native_nav, set_swipe_back_enabled, system_font,
+    take_glass_segment_picks, take_glass_switch_changes, take_glass_taps, take_native_nav_tap,
     take_swipe_back_events,
 };
+
+/// No native switches off iOS: the egui switch is used.
+#[cfg(not(target_os = "ios"))]
+pub fn set_glass_switches(_switches: &[GlassSwitch], _dark: bool) {}
+
+/// `(switch id, new value)` pairs from native switches.
+#[cfg(not(target_os = "ios"))]
+pub fn take_glass_switch_changes() -> Vec<(u32, bool)> {
+    Vec::new()
+}
+
+/// Only iOS can hand over its system font.
+#[cfg(not(target_os = "ios"))]
+pub fn system_font() -> Option<Vec<u8>> {
+    None
+}
+
+/// Only iOS draws SF Symbols.
+#[cfg(not(target_os = "ios"))]
+pub fn render_symbol(
+    _name: &str,
+    _point_size: f32,
+    _weight: u8,
+    _scale: f32,
+) -> Option<SymbolBitmap> {
+    None
+}
 
 /// No native glass off iOS.
 #[cfg(not(target_os = "ios"))]

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::scan::ScanOptions;
-use crate::{GlassButton, GlassSegments, GlassSymbol, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
+use crate::{GlassButton, GlassSegments, GlassSwitch, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
 
 unsafe extern "C" {
     fn npgo_ios_log(level: i32, tag: *const c_char, msg: *const c_char);
@@ -56,6 +56,19 @@ unsafe extern "C" {
     fn npgo_ios_start_scan(enhanced: bool, speedup_cam: bool) -> bool;
     fn npgo_ios_set_glass_buttons(buttons: *const RawGlassButton, count: i32, dark: bool);
     fn npgo_ios_set_glass_refraction(percent: i32);
+    fn npgo_ios_set_glass_switches(switches: *const RawGlassSwitch, count: i32, dark: bool);
+    fn npgo_ios_system_font(buffer: *mut u8, capacity: usize) -> usize;
+    #[allow(clippy::too_many_arguments)]
+    fn npgo_ios_render_symbol(
+        name: *const c_char,
+        point_size: f32,
+        weight: i32,
+        scale: f32,
+        buffer: *mut u8,
+        capacity: usize,
+        out_width: *mut i32,
+        out_height: *mut i32,
+    ) -> bool;
     fn npgo_ios_set_swipe_back_enabled(enabled: bool);
     fn npgo_ios_set_glass_segments(
         segments: *const RawGlassSegments,
@@ -619,6 +632,7 @@ fn symbol_name(symbol: GlassSymbol) -> &'static std::ffi::CStr {
         GlassSymbol::Refresh => c"arrow.clockwise",
         GlassSymbol::Bell => c"bell",
         GlassSymbol::More => c"ellipsis",
+        GlassSymbol::Close => c"xmark",
     }
 }
 
@@ -769,4 +783,112 @@ pub extern "C" fn npgo_ios_on_swipe_back(phase: i32, progress: f32, velocity: f3
         Err(poisoned) => poisoned.into_inner().push(event),
     }
     super::wake_ui();
+}
+
+// --- Native switches ------------------------------------------------------------------
+
+/// Mirrors `NpgoGlassSwitch` in `npgo_bridge.h`.
+#[repr(C)]
+struct RawGlassSwitch {
+    id: u32,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    alpha: f32,
+    on: i32,
+}
+
+/// Replace the set of native switches (an empty slice removes them all).
+pub fn set_glass_switches(switches: &[GlassSwitch], dark: bool) {
+    let raw: Vec<RawGlassSwitch> = switches
+        .iter()
+        .map(|s| RawGlassSwitch {
+            id: s.id,
+            x: s.x,
+            y: s.y,
+            width: s.width,
+            height: s.height,
+            alpha: s.alpha.clamp(0.0, 1.0),
+            on: i32::from(s.on),
+        })
+        .collect();
+    // SAFETY: `raw` outlives the call; Swift copies what it keeps.
+    unsafe { npgo_ios_set_glass_switches(raw.as_ptr(), raw.len() as i32, dark) };
+}
+
+static GLASS_SWITCHES: Mutex<Vec<(u32, bool)>> = Mutex::new(Vec::new());
+
+/// `(switch id, new value)` since the last call, oldest first.
+pub fn take_glass_switch_changes() -> Vec<(u32, bool)> {
+    match GLASS_SWITCHES.lock() {
+        Ok(mut changes) => std::mem::take(&mut *changes),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_glass_switch(id: u32, on: i32) {
+    match GLASS_SWITCHES.lock() {
+        Ok(mut changes) => changes.push((id, on != 0)),
+        Err(poisoned) => poisoned.into_inner().push((id, on != 0)),
+    }
+    super::wake_ui();
+}
+
+// --- System font and SF Symbols --------------------------------------------------------
+
+/// The San Francisco system font as the bytes of a TrueType file, if iOS hands it over.
+pub fn system_font() -> Option<Vec<u8>> {
+    // SAFETY: a null buffer only asks for the size.
+    let size = unsafe { npgo_ios_system_font(std::ptr::null_mut(), 0) };
+    // A real font is far larger than a few KB and far smaller than 256 MB.
+    if !(4096..=256 * 1024 * 1024).contains(&size) {
+        return None;
+    }
+    let mut bytes = vec![0_u8; size];
+    // SAFETY: `bytes` has exactly `size` writable bytes.
+    let written = unsafe { npgo_ios_system_font(bytes.as_mut_ptr(), bytes.len()) };
+    (written == size).then_some(bytes)
+}
+
+/// An SF Symbol drawn white on transparent, as premultiplied RGBA pixels.
+pub fn render_symbol(name: &str, point_size: f32, weight: u8, scale: f32) -> Option<SymbolBitmap> {
+    let name = CString::new(name).ok()?;
+    let (mut width, mut height) = (0_i32, 0_i32);
+    // SAFETY: a null buffer only asks for the pixel size; the out pointers are valid.
+    let known = unsafe {
+        npgo_ios_render_symbol(
+            name.as_ptr(),
+            point_size,
+            i32::from(weight),
+            scale,
+            std::ptr::null_mut(),
+            0,
+            &mut width,
+            &mut height,
+        )
+    };
+    if !known || width <= 0 || height <= 0 || width > 1024 || height > 1024 {
+        return None;
+    }
+    let mut rgba = vec![0_u8; width as usize * height as usize * 4];
+    // SAFETY: `rgba` has exactly the number of bytes passed as the capacity.
+    let drawn = unsafe {
+        npgo_ios_render_symbol(
+            name.as_ptr(),
+            point_size,
+            i32::from(weight),
+            scale,
+            rgba.as_mut_ptr(),
+            rgba.len(),
+            &mut width,
+            &mut height,
+        )
+    };
+    drawn.then_some(SymbolBitmap {
+        width: width as usize,
+        height: height as usize,
+        rgba,
+    })
 }

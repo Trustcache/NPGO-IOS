@@ -119,6 +119,10 @@ struct PageMotion {
     settle: Option<Settle>,
     /// Last state sent to the native edge-swipe recogniser.
     swipe_armed: Option<bool>,
+    /// Points the notifications sheet has been pulled down by a finger.
+    sheet_drag: Option<f32>,
+    /// The sheet finding its resting place (or leaving) after a pull.
+    sheet_settle: Option<Settle>,
 }
 
 const PUSH_SECONDS: f64 = 0.38;
@@ -132,6 +136,10 @@ fn ease_out(t: f64) -> f64 {
 
 impl NpgoApp {
     pub fn new(android_data_dir: Option<PathBuf>) -> Self {
+        // San Francisco, where the platform can hand it over (iOS); must precede the first frame.
+        if let Some(bytes) = apprewrite_platform::system_font() {
+            theme::set_system_font(bytes);
+        }
         Self {
             state: AppState::new(android_data_dir),
             overrides: override_registry(),
@@ -159,10 +167,16 @@ impl NpgoApp {
 
     /// Advance the page transition and the edge-swipe gesture. Returns the page's horizontal
     /// offset in points and its opacity for this frame.
-    fn drive_page_motion(&mut self, ctx: &egui::Context, size: egui::Vec2) -> (egui::Vec2, f32) {
+    fn drive_page_motion(
+        &mut self,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        sheet_grab_bottom: Option<f32>,
+    ) -> (egui::Vec2, f32) {
         let now = ctx.input(|input| input.time);
         let width = size.x.max(1.0);
         let height = size.y.max(1.0);
+        self.drive_sheet_pull(ctx, size, sheet_grab_bottom, now);
 
         for event in apprewrite_platform::take_swipe_back_events() {
             match event.phase {
@@ -226,6 +240,17 @@ impl NpgoApp {
                 offset = progress * width;
                 animating = true;
             }
+        }
+
+        // Pulling the notifications sheet down moves it with the finger.
+        if let Some(pull) = self.motion.sheet_drag {
+            offset_y = pull.clamp(0.0, height);
+            animating = true;
+        } else if let Some(settle) = self.motion.sheet_settle {
+            let t = ((now - settle.started) / settle.duration).clamp(0.0, 1.0);
+            let eased = ease_out(t) as f32;
+            offset_y = (settle.from + (settle.to - settle.from) * eased).clamp(0.0, height);
+            animating = true;
         }
 
         // A change of screen that did not come from the swipe starts its own transition.
@@ -293,6 +318,79 @@ impl NpgoApp {
             ctx.request_repaint();
         }
         (egui::vec2(offset, offset_y), opacity)
+    }
+
+    /// Pull-down-to-dismiss for the notifications sheet. A drag that starts in the top strip
+    /// (grabber and title) and heads downwards follows the finger; letting go far enough, or
+    /// fast enough, sends the sheet away, otherwise it springs back.
+    fn drive_sheet_pull(
+        &mut self,
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        grab_bottom: Option<f32>,
+        now: f64,
+    ) {
+        let Some(grab_bottom) = grab_bottom else {
+            self.motion.sheet_drag = None;
+            self.motion.sheet_settle = None;
+            return;
+        };
+        let height = size.y.max(1.0);
+        if let Some(settle) = self.motion.sheet_settle {
+            if now - settle.started >= settle.duration {
+                self.motion.sheet_settle = None;
+                if settle.commit {
+                    self.state.handle_back();
+                    // Whatever the sheet revealed appears in place, with no entrance of its own.
+                    self.motion.seen =
+                        Some((self.state.screen().clone(), self.state.history().len()));
+                    self.motion.kind = None;
+                }
+            }
+            return;
+        }
+        let (down, origin, latest, velocity) = ctx.input(|input| {
+            (
+                input.pointer.primary_down(),
+                input.pointer.press_origin(),
+                input.pointer.latest_pos(),
+                input.pointer.velocity(),
+            )
+        });
+        match self.motion.sheet_drag {
+            None => {
+                if let (true, Some(origin), Some(latest)) = (down, origin, latest) {
+                    let dy = latest.y - origin.y;
+                    let dx = latest.x - origin.x;
+                    // The top-right corner belongs to the close button.
+                    let in_strip = origin.y <= grab_bottom && origin.x < size.x - 72.0;
+                    if in_strip && dy > 8.0 && dy > dx.abs() {
+                        self.motion.sheet_drag = Some(dy);
+                        self.pull.reset();
+                    }
+                }
+            }
+            Some(_) => {
+                if down {
+                    if let (Some(origin), Some(latest)) = (origin, latest) {
+                        self.motion.sheet_drag = Some((latest.y - origin.y).max(0.0));
+                    }
+                    self.pull.reset();
+                } else {
+                    let pulled = self.motion.sheet_drag.take().unwrap_or(0.0);
+                    let commit = pulled > height * 0.2 || velocity.y > 700.0;
+                    let to = if commit { height } else { 0.0 };
+                    let distance = (to - pulled).abs();
+                    self.motion.sheet_settle = Some(Settle {
+                        from: pulled,
+                        to,
+                        started: now,
+                        duration: f64::from((distance / height * 0.45).clamp(0.12, 0.4)),
+                        commit,
+                    });
+                }
+            }
+        }
     }
 
     /// The soft edge a page casts on what is behind it while it slides.
@@ -862,11 +960,14 @@ impl eframe::App for NpgoApp {
             panel_frame.outer_margin.top = self.safe_area.top.saturating_add(8);
             panel_frame.inner_margin.top = 16;
             panel_frame.corner_radius = egui::CornerRadius {
-                nw: 28,
-                ne: 28,
+                nw: 36,
+                ne: 36,
                 sw: 0,
                 se: 0,
             };
+            if theme::glass_skin() {
+                panel_frame.stroke = egui::Stroke::new(1.0, theme::glass_rim());
+            }
         }
         let safe_bottom = f32::from(self.safe_area.bottom);
         if native_nav {
@@ -877,8 +978,9 @@ impl eframe::App for NpgoApp {
             self.nav_clearance = 0.0;
         }
         // iOS-style page motion: the whole page slides or fades as one layer.
+        let sheet_grab_bottom = sheet.then(|| f32::from(self.safe_area.top) + 8.0 + 96.0);
         let (page_offset, page_opacity) =
-            self.drive_page_motion(ui.ctx(), ui.max_rect().size());
+            self.drive_page_motion(ui.ctx(), ui.max_rect().size(), sheet_grab_bottom);
         let page_dx = page_offset.x;
         ui.ctx().set_transform_layer(
             ui.layer_id(),
@@ -890,6 +992,17 @@ impl eframe::App for NpgoApp {
             .show(ui, |ui| {
                 if page_opacity < 0.999 {
                     ui.set_opacity(page_opacity);
+                }
+                if sheet {
+                    // The grabber: a small bar at the top edge of the sheet.
+                    let inner = ui.max_rect();
+                    let grabber = egui::Rect::from_center_size(
+                        egui::pos2(inner.center().x, inner.top() - 10.0),
+                        egui::vec2(38.0, 5.0),
+                    );
+                    ui.painter()
+                        .with_clip_rect(ui.ctx().content_rect())
+                        .rect_filled(grabber, 3.0, theme::muted().gamma_multiply(0.55));
                 }
                 let full_width = ui.available_width();
                 let full_height = ui.available_height();
@@ -980,7 +1093,7 @@ impl eframe::App for NpgoApp {
         };
         apprewrite_platform::set_native_nav(native_nav_state);
 
-        if pull_refresh && !self.state.has_pending_work() {
+        if pull_refresh && !self.state.has_pending_work() && self.motion.sheet_drag.is_none() {
             self.state.refresh_current_screen();
             if self.state.has_pending_work() {
                 self.pull.refresh_started(ui.ctx());

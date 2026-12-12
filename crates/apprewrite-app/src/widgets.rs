@@ -374,6 +374,7 @@ pub enum Icon {
     Person,
     Lock,
     Gear,
+    Close,
 }
 
 /// One-line text with an ellipsis when the available column is too narrow.
@@ -715,6 +716,91 @@ pub fn callout(
     ui.add_space(6.0);
 }
 
+// --- SF Symbols ----------------------------------------------------------------------
+//
+// iOS draws the real SF Symbols; they come over as small white-on-transparent bitmaps that
+// are cached as textures and tinted when painted. Off iOS (or for an unknown name) the lookup
+// returns `None` and callers fall back to the built-in vector icons.
+
+type SymbolKey = (String, u32, u8, u32);
+
+thread_local! {
+    static SYMBOLS: std::cell::RefCell<std::collections::HashMap<SymbolKey, Option<egui::TextureHandle>>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+/// Weights for [`sf_symbol`], matching `UIImage.SymbolWeight`.
+pub const SYMBOL_REGULAR: u8 = 3;
+pub const SYMBOL_MEDIUM: u8 = 4;
+pub const SYMBOL_SEMIBOLD: u8 = 5;
+
+fn load_symbol(ctx: &egui::Context, name: &str, point_size: f32, weight: u8) -> Option<egui::TextureHandle> {
+    let scale = ctx.pixels_per_point();
+    let bitmap = apprewrite_platform::render_symbol(name, point_size, weight, scale)?;
+    let image = egui::ColorImage::from_rgba_premultiplied(
+        [bitmap.width, bitmap.height],
+        &bitmap.rgba,
+    );
+    Some(ctx.load_texture(
+        format!("sf-symbol-{name}"),
+        image,
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
+/// The SF Symbol `name` at `point_size`, as a texture to paint with [`paint_symbol`].
+pub fn sf_symbol(
+    ctx: &egui::Context,
+    name: &str,
+    point_size: f32,
+    weight: u8,
+) -> Option<egui::TextureHandle> {
+    let key = (
+        name.to_owned(),
+        point_size.to_bits(),
+        weight,
+        ctx.pixels_per_point().to_bits(),
+    );
+    SYMBOLS.with(|cache| {
+        cache
+            .borrow_mut()
+            .entry(key)
+            .or_insert_with(|| load_symbol(ctx, name, point_size, weight))
+            .clone()
+    })
+}
+
+/// Paint a symbol texture centred on `center`, at its natural size, in `tint`.
+pub fn paint_symbol(
+    painter: &egui::Painter,
+    texture: &egui::TextureHandle,
+    center: egui::Pos2,
+    tint: Color32,
+) {
+    let size = texture.size_vec2() / painter.ctx().pixels_per_point();
+    painter.image(
+        texture.id(),
+        Rect::from_center_size(center, size),
+        Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        tint,
+    );
+}
+
+/// The small disclosure chevron at the right end of a row: SF Symbol "chevron.right", or a
+/// drawn one where symbols are not available.
+pub fn paint_chevron(ctx: &egui::Context, painter: &egui::Painter, center: egui::Pos2, color: Color32) {
+    match sf_symbol(ctx, "chevron.right", 13.0, SYMBOL_SEMIBOLD) {
+        Some(texture) => paint_symbol(painter, &texture, center, color),
+        None => paint_icon(
+            painter,
+            Rect::from_center_size(center, Vec2::splat(16.0)),
+            Icon::ChevronRight,
+            color,
+            1.8,
+        ),
+    }
+}
+
 // --- Native Liquid Glass buttons -------------------------------------------------
 //
 // With the Liquid Glass style on iOS the circular header buttons are real glass views
@@ -731,8 +817,10 @@ struct GlassFrame {
     enabled: bool,
     buttons: Vec<apprewrite_platform::GlassButton>,
     segments: Vec<apprewrite_platform::GlassSegments>,
+    switches: Vec<apprewrite_platform::GlassSwitch>,
     taps: Vec<u32>,
     picks: Vec<(u32, usize)>,
+    switch_changes: Vec<(u32, bool)>,
 }
 
 thread_local! {
@@ -743,16 +831,20 @@ thread_local! {
 pub fn glass_begin_frame(enabled: bool) {
     let taps = apprewrite_platform::take_glass_taps();
     let picks = apprewrite_platform::take_glass_segment_picks();
+    let switch_changes = apprewrite_platform::take_glass_switch_changes();
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.enabled = enabled;
         glass.buttons.clear();
         glass.segments.clear();
+        glass.switches.clear();
         glass.taps.extend(taps);
         glass.picks.extend(picks);
+        glass.switch_changes.extend(switch_changes);
         if !enabled {
             glass.taps.clear();
             glass.picks.clear();
+            glass.switch_changes.clear();
         }
     });
 }
@@ -769,14 +861,16 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             apprewrite_platform::set_glass_refraction(refraction);
         }
     });
-    let (buttons, segments) = GLASS.with(|glass| {
+    let (buttons, segments, switches) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         (
             std::mem::take(&mut glass.buttons),
             std::mem::take(&mut glass.segments),
+            std::mem::take(&mut glass.switches),
         )
     });
     apprewrite_platform::set_glass_buttons(&buttons, dark);
+    apprewrite_platform::set_glass_switches(&switches, dark);
     let accent = theme::accent();
     apprewrite_platform::set_glass_segments(
         &segments,
@@ -934,11 +1028,57 @@ fn glass_segmented(
     })
 }
 
+/// Native switch, like `glass_segmented`: `None` = draw the egui switch, `Some(change)` = the
+/// native switch owns the spot and reports a flip made since the last frame.
+fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<bool>> {
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        if !glass.enabled {
+            return None;
+        }
+        let alpha = glass_visible_fraction(ui, rect);
+        let rect = glass_to_screen(ui, rect);
+        if glass_covered(ui, rect) {
+            return None;
+        }
+        if alpha <= 0.01 {
+            return Some(None);
+        }
+        // A flip made on the native switch since the last frame wins over the stored value.
+        let mut latest = None;
+        glass.switch_changes.retain(|(change_id, value)| {
+            if *change_id == id {
+                latest = Some(*value);
+                false
+            } else {
+                true
+            }
+        });
+        glass.switches.retain(|existing| existing.id != id);
+        glass.switches.push(apprewrite_platform::GlassSwitch {
+            id,
+            x: rect.left(),
+            y: rect.top(),
+            width: rect.width(),
+            height: rect.height(),
+            alpha,
+            on: latest.unwrap_or(on),
+        });
+        Some(latest)
+    })
+}
+
+/// True when native glass controls are in use this frame.
+fn glass_enabled() -> bool {
+    GLASS.with(|glass| glass.borrow().enabled)
+}
+
 fn glass_symbol(icon: Icon) -> apprewrite_platform::GlassSymbol {
     match icon {
         Icon::Back => apprewrite_platform::GlassSymbol::Back,
         Icon::Refresh => apprewrite_platform::GlassSymbol::Refresh,
         Icon::Bell => apprewrite_platform::GlassSymbol::Bell,
+        Icon::Close => apprewrite_platform::GlassSymbol::Close,
         _ => apprewrite_platform::GlassSymbol::More,
     }
 }
@@ -974,6 +1114,16 @@ pub fn header_menu(
         can_back,
         Some((Icon::MoreVertical, "More")),
     )
+}
+
+/// Header for a sheet: the title on the left and a round close (X) button on the right.
+/// Closing reports [`HeaderAction::Back`].
+pub fn header_close(ui: &mut egui::Ui, title: &str, subtitle: &str) -> HeaderAction {
+    let (mut action, response) = header_impl(ui, title, subtitle, false, Some((Icon::Close, "Close")));
+    if response.is_some_and(|response| response.clicked()) {
+        action = HeaderAction::Back;
+    }
+    action
 }
 
 /// Home greeting with a bordered notification button and an unread dot.
@@ -1207,6 +1357,7 @@ fn header_impl(
                 if tapped {
                     match icon_kind {
                         Icon::Refresh => action = HeaderAction::Refresh,
+                        Icon::Close => action = HeaderAction::Back,
                         // The menu opens like a click on the button would open it.
                         _ => egui::Popup::toggle_id(
                             ui.ctx(),
@@ -1409,6 +1560,10 @@ pub fn paint_icon(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color3
                 stroke,
             ));
         }
+        Icon::Close => {
+            painter.line_segment([p(0.28, 0.28), p(0.72, 0.72)], stroke);
+            painter.line_segment([p(0.72, 0.28), p(0.28, 0.72)], stroke);
+        }
         Icon::ChevronRight => {
             painter.add(egui::Shape::line(
                 vec![p(0.38, 0.20), p(0.64, 0.50), p(0.38, 0.80)],
@@ -1556,8 +1711,25 @@ pub fn toggle(ui: &mut egui::Ui, label: &str, value: &mut bool) -> bool {
 }
 
 fn switch(ui: &mut egui::Ui, value: &mut bool) -> bool {
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(46.0, theme::TOUCH), Sense::click());
-    let track = Rect::from_center_size(rect.center(), Vec2::new(46.0, 28.0));
+    // The native switch is wider than the egui one, so its slot is too.
+    let native_slot = glass_enabled();
+    let slot = Vec2::new(if native_slot { 66.0 } else { 46.0 }, theme::TOUCH);
+    let (rect, response) = ui.allocate_exact_size(slot, Sense::click());
+    let glass_id = (response.id.value() as u32) | 0x2000_0000;
+    if let Some(change) = glass_switch(ui, glass_id, rect, *value) {
+        // Apple's switch draws itself, animates and reports the new value.
+        return match change {
+            Some(new_value) if new_value != *value => {
+                *value = new_value;
+                true
+            }
+            _ => false,
+        };
+    }
+    let track = Rect::from_center_size(
+        egui::pos2(rect.right() - 23.0, rect.center().y),
+        Vec2::new(46.0, 28.0),
+    );
     let progress = ui.ctx().animate_bool(response.id, *value);
     let fill = if *value {
         theme::primary()
@@ -1693,6 +1865,26 @@ pub fn clickable_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> boo
         .clicked()
 }
 
+/// Frame of a dialog. With Liquid Glass it is a large, softly rimmed panel in the glass style
+/// (nearly opaque, since egui cannot blur what is behind it).
+fn modal_frame() -> egui::Frame {
+    if theme::glass_skin() {
+        let base = theme::surface();
+        return egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 238))
+            .corner_radius(CornerRadius::same(32))
+            .stroke(Stroke::new(1.0, theme::glass_rim()))
+            .shadow(egui::Shadow {
+                offset: [0, 12],
+                blur: 36,
+                spread: 0,
+                color: Color32::from_black_alpha(90),
+            })
+            .inner_margin(egui::Margin::symmetric(22, 20));
+    }
+    theme::card()
+}
+
 /// Shared dismissible modal. Uses `egui::Modal` so the backdrop blocks the
 /// screen behind it and a backdrop tap or Escape closes it. There is no title
 /// bar and no close X; screens render their own heading inside the body.
@@ -1721,7 +1913,7 @@ pub fn modal<R>(
     });
     let response = egui::Modal::new(modal_id)
         .area(area)
-        .frame(theme::card())
+        .frame(modal_frame())
         .show(ctx, |ui| {
             ui.set_width(width);
             // Once the form fits, disable drag scrolling entirely. Otherwise a
@@ -2845,5 +3037,54 @@ mod tests {
         ctx.memory_mut(|memory| memory.surrender_focus(field));
         frame(600.0, true);
         assert!(!frame(600.0, true), "no IME once the field lost focus");
+    }
+    #[test]
+    fn native_switch_registers_and_applies_a_flip_made_on_it() {
+        let ctx = egui::Context::default();
+        let input = || egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0))),
+            ..Default::default()
+        };
+        let mut value = false;
+
+        glass_begin_frame(true);
+        let mut output = ctx.run_ui(input(), |ui| {
+            toggle(ui, "Barcode on Home", &mut value);
+        });
+        output.textures_delta.clear();
+        let registered = GLASS.with(|glass| glass.borrow().switches.clone());
+        assert_eq!(registered.len(), 1, "the switch is handed to the native layer");
+        assert!(!registered[0].on);
+
+        // The user flips the native switch; the next frame picks the change up.
+        GLASS.with(|glass| glass.borrow_mut().switch_changes.push((registered[0].id, true)));
+        glass_begin_frame(true);
+        let mut changed = false;
+        let mut output = ctx.run_ui(input(), |ui| {
+            changed = toggle(ui, "Barcode on Home", &mut value);
+        });
+        output.textures_delta.clear();
+        assert!(changed && value, "the flip reaches the setting");
+        let after = GLASS.with(|glass| glass.borrow().switches.clone());
+        assert!(after[0].on, "the native switch is told the new value");
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn egui_switch_is_used_when_glass_is_off() {
+        let ctx = egui::Context::default();
+        glass_begin_frame(false);
+        let mut value = false;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 300.0))),
+                ..Default::default()
+            },
+            |ui| {
+                toggle(ui, "Barcode on Home", &mut value);
+            },
+        );
+        output.textures_delta.clear();
+        assert!(GLASS.with(|glass| glass.borrow().switches.is_empty()));
     }
 }

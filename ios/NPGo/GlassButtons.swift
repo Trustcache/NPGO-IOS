@@ -52,7 +52,7 @@ final class GlassButtonLayer {
         let alpha: CGFloat
     }
 
-    private var views: [UInt32: GlassCircleButton] = [:]
+    private var views: [UInt32: any GlassHeaderButton] = [:]
     private var lastSpecs: [Spec] = []
     private var lastDark: Bool?
     private weak var lastHost: UIView?
@@ -81,11 +81,11 @@ final class GlassButtonLayer {
             views[id] = nil
         }
         for spec in specs {
-            let view: GlassCircleButton
+            let view: any GlassHeaderButton
             if let existing = views[spec.id] {
                 view = existing
             } else {
-                view = GlassCircleButton(id: spec.id)
+                view = makeHeaderButton(id: spec.id)
                 view.onTap = { id in
                     UIImpactFeedbackGenerator(style: .light).impactOccurred()
                     npgo_ios_on_glass_tap(id)
@@ -105,9 +105,123 @@ final class GlassButtonLayer {
     }
 }
 
-// MARK: - One circular glass button
+// MARK: - Header button views
 
-private final class GlassCircleButton: UIControl {
+/// A circular header button floated over the egui view.
+protocol GlassHeaderButton: UIView {
+    var onTap: ((UInt32) -> Void)? { get set }
+    func update(symbol: String, badge: Int, dark: Bool)
+}
+
+private func glassButtonLabel(for symbol: String) -> String {
+    switch symbol {
+    case "chevron.left": return "Back"
+    case "arrow.clockwise": return "Refresh"
+    case "bell": return "Notifications"
+    case "xmark": return "Close"
+    default: return "More"
+    }
+}
+
+/// The system glass button on iOS 26 (Apple handles the press, hold and release animation
+/// completely), or the hand-made blur circle on older iOS.
+private func makeHeaderButton(id: UInt32) -> any GlassHeaderButton {
+    #if compiler(>=6.2)
+    if #available(iOS 26.0, *) {
+        return SystemGlassCircleButton(id: id)
+    }
+    #endif
+    return LegacyGlassCircleButton(id: id)
+}
+
+#if compiler(>=6.2)
+@available(iOS 26.0, *)
+private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
+    let id: UInt32
+    var onTap: ((UInt32) -> Void)?
+
+    private let button = UIButton(type: .system)
+    private let badgeLabel = UILabel()
+    private var symbol = ""
+    private static let symbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+
+    init(id: UInt32) {
+        self.id = id
+        super.init(frame: .zero)
+        backgroundColor = .clear
+
+        var configuration = UIButton.Configuration.glass()
+        configuration.cornerStyle = .capsule
+        configuration.contentInsets = .zero
+        configuration.baseForegroundColor = .label
+        button.configuration = configuration
+        button.addAction(
+            UIAction { [weak self] _ in
+                guard let self else { return }
+                self.onTap?(self.id)
+            },
+            for: .touchUpInside
+        )
+        addSubview(button)
+
+        badgeLabel.font = UIFont.systemFont(ofSize: 9.5, weight: .bold)
+        badgeLabel.textColor = .white
+        badgeLabel.backgroundColor = .systemRed
+        badgeLabel.textAlignment = .center
+        badgeLabel.layer.masksToBounds = true
+        badgeLabel.isHidden = true
+        badgeLabel.isUserInteractionEnabled = false
+        addSubview(badgeLabel)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func update(symbol: String, badge: Int, dark: Bool) {
+        overrideUserInterfaceStyle = dark ? .dark : .light
+        if symbol != self.symbol {
+            self.symbol = symbol
+            var configuration = button.configuration ?? UIButton.Configuration.glass()
+            configuration.image = UIImage(
+                systemName: symbol,
+                withConfiguration: SystemGlassCircleButton.symbolConfig
+            )
+            button.configuration = configuration
+            button.accessibilityLabel = glassButtonLabel(for: symbol)
+        }
+        badgeLabel.isHidden = badge <= 0
+        badgeLabel.text = badge > 9 ? "9+" : "\(badge)"
+        accessibilityValue = badge > 0 ? "\(badge) unread" : nil
+        setNeedsLayout()
+    }
+
+    // A little more reach than the circle itself, matching the 48pt touch square.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -4, dy: -4).contains(point)
+    }
+
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        guard !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
+        return button
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        button.frame = bounds
+        if !badgeLabel.isHidden {
+            let text = badgeLabel.text ?? ""
+            let width = max(15, CGFloat(text.count) * 6.5 + 8)
+            badgeLabel.frame = CGRect(x: bounds.maxX - width + 3, y: -3, width: width, height: 15)
+            badgeLabel.layer.cornerRadius = 7.5
+        }
+    }
+}
+#endif
+
+// MARK: - Fallback glass button for iOS before 26
+
+private final class LegacyGlassCircleButton: UIControl, GlassHeaderButton {
     let id: UInt32
     var onTap: ((UInt32) -> Void)?
 
@@ -185,9 +299,9 @@ private final class GlassCircleButton: UIControl {
             self.symbol = symbol
             iconView.image = UIImage(
                 systemName: symbol,
-                withConfiguration: GlassCircleButton.symbolConfig
+                withConfiguration: LegacyGlassCircleButton.symbolConfig
             )
-            accessibilityLabel = GlassCircleButton.label(for: symbol)
+            accessibilityLabel = glassButtonLabel(for: symbol)
         }
         iconView.tintColor = .label
         effectView.layer.borderColor = UIColor.separator.cgColor
@@ -195,15 +309,6 @@ private final class GlassCircleButton: UIControl {
         badgeLabel.text = badge > 9 ? "9+" : "\(badge)"
         accessibilityValue = badge > 0 ? "\(badge) unread" : nil
         setNeedsLayout()
-    }
-
-    private static func label(for symbol: String) -> String {
-        switch symbol {
-        case "chevron.left": return "Back"
-        case "arrow.clockwise": return "Refresh"
-        case "bell": return "Notifications"
-        default: return "More"
-        }
     }
 
     // A little more reach than the circle itself, matching the 48pt touch square.
@@ -224,7 +329,7 @@ private final class GlassCircleButton: UIControl {
                 initialSpringVelocity: 0.9,
                 options: [.allowUserInteraction, .beginFromCurrentState]
             ) {
-                let scale: CGFloat = pressed ? GlassRefraction.bloomScale : 1.0
+                let scale: CGFloat = pressed ? 1.18 : 1.0
                 self.transform = CGAffineTransform(scaleX: scale, y: scale)
                 self.effectView.effect = pressed ? self.pressedEffect : self.restEffect
             }

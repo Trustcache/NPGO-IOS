@@ -16,6 +16,7 @@ pub enum Screen {
     McSubmit,
     More,
     Settings,
+    Colors,
     Diagnostics,
 }
 
@@ -38,6 +39,7 @@ impl Screen {
             Self::McSubmit => "Submit medical certificate",
             Self::More => "More",
             Self::Settings => "Settings",
+            Self::Colors => "Colour",
             Self::Diagnostics => "Diagnostics",
         }
     }

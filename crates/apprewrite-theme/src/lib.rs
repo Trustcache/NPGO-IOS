@@ -15,7 +15,7 @@
 //! NPGo crate (API, service, platform, core or app) is a dependency here.
 
 use std::cell::Cell;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use egui::{
     Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Shadow, Stroke, Style,
@@ -543,20 +543,58 @@ fn contrast_ratio(a: Color32, b: Color32) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+/// From this size up, the San Francisco "Display" optical size is used instead of "Text",
+/// the way Apple's own apps switch between the two.
+const DISPLAY_FROM: f32 = 20.0;
+
+const FAMILY_DISPLAY_REGULAR: &str = "SF Display Regular";
+const FAMILY_DISPLAY_MEDIUM: &str = "SF Display Medium";
+const FAMILY_DISPLAY_SEMI: &str = "SF Display SemiBold";
+const FAMILY_DISPLAY_BOLD: &str = "SF Display Bold";
+
 pub fn font_medium(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAMILY_MEDIUM.into()))
+    let family = if size >= DISPLAY_FROM {
+        FAMILY_DISPLAY_MEDIUM
+    } else {
+        FAMILY_MEDIUM
+    };
+    FontId::new(size, FontFamily::Name(family.into()))
 }
 
 pub fn font_semi(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAMILY_SEMI.into()))
+    let family = if size >= DISPLAY_FROM {
+        FAMILY_DISPLAY_SEMI
+    } else {
+        FAMILY_SEMI
+    };
+    FontId::new(size, FontFamily::Name(family.into()))
 }
 
 pub fn font_bold(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(FAMILY_BOLD.into()))
+    let family = if size >= DISPLAY_FROM {
+        FAMILY_DISPLAY_BOLD
+    } else {
+        FAMILY_BOLD
+    };
+    FontId::new(size, FontFamily::Name(family.into()))
 }
 
 pub fn font_body(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Proportional)
+    if size >= DISPLAY_FROM {
+        FontId::new(size, FontFamily::Name(FAMILY_DISPLAY_REGULAR.into()))
+    } else {
+        FontId::new(size, FontFamily::Proportional)
+    }
+}
+
+/// The platform's San Francisco font file, offered before the first frame by hosts that can
+/// read it (iOS). Without it the bundled font is used.
+static SYSTEM_FONT: OnceLock<Arc<Vec<u8>>> = OnceLock::new();
+
+/// Offer the system font (a variable TrueType file). Must be called before the first
+/// [`install`]; later calls are ignored.
+pub fn set_system_font(bytes: Vec<u8>) {
+    let _ = SYSTEM_FONT.set(Arc::new(bytes));
 }
 
 /// Install the bundled fonts and image loaders once per egui context. Theme
@@ -596,36 +634,84 @@ pub fn install(ctx: &egui::Context) {
         ))),
     );
 
-    // Preserve egui's bundled fallbacks (emoji, arrows, CJK) after Plus Jakarta
-    // Sans so UI copy keeps rendering when a glyph is not in the bundled fonts.
+    // San Francisco (the iOS system font) comes first when the host supplied it. It is a
+    // variable font: one file gives every weight (`wght`) and both optical sizes (`opsz`,
+    // 17 = Text, 28 = Display). Plus Jakarta Sans stays behind it as the fallback.
+    let system: Option<Arc<dyn AsRef<[u8]> + Send + Sync>> = SYSTEM_FONT
+        .get()
+        .map(|bytes| Arc::clone(bytes) as Arc<dyn AsRef<[u8]> + Send + Sync>);
+    // (family key, weight, optical size)
+    let sf_faces: [(&str, f32, f32); 8] = [
+        ("sf-regular-text", 400.0, 17.0),
+        ("sf-medium-text", 500.0, 17.0),
+        ("sf-semi-text", 600.0, 17.0),
+        ("sf-bold-text", 700.0, 17.0),
+        ("sf-regular-display", 400.0, 28.0),
+        ("sf-medium-display", 500.0, 28.0),
+        ("sf-semi-display", 600.0, 28.0),
+        ("sf-bold-display", 700.0, 28.0),
+    ];
+    if let Some(blob) = &system {
+        for (key, weight, optical) in sf_faces {
+            let mut data = FontData::from_blob(Arc::clone(blob), 0);
+            data.tweak.coords =
+                egui::epaint::text::VariationCoords::new([("wght", weight), ("opsz", optical)]);
+            fonts.font_data.insert(key.to_owned(), Arc::new(data));
+        }
+    }
+
+    // Preserve egui's bundled fallbacks (emoji, arrows, CJK) after the main font so UI copy
+    // keeps rendering when a glyph is not in it.
     let proportional_fallback = fonts
         .families
         .get(&FontFamily::Proportional)
         .cloned()
         .unwrap_or_default();
-    let mut proportional = vec!["plus-jakarta-regular".to_owned()];
-    proportional.extend(proportional_fallback.iter().cloned());
-    fonts
-        .families
-        .insert(FontFamily::Proportional, proportional);
-
-    let mut medium = vec!["plus-jakarta-medium".to_owned()];
-    medium.extend(proportional_fallback.iter().cloned());
-    fonts
-        .families
-        .insert(FontFamily::Name(FAMILY_MEDIUM.into()), medium);
-
-    let mut semi = vec!["plus-jakarta-semi".to_owned()];
-    semi.extend(proportional_fallback.iter().cloned());
-    fonts
-        .families
-        .insert(FontFamily::Name(FAMILY_SEMI.into()), semi);
-
-    let mut bold = vec!["plus-jakarta-bold".to_owned()];
-    bold.extend(proportional_fallback);
-    fonts
-        .families
-        .insert(FontFamily::Name(FAMILY_BOLD.into()), bold);
+    let mut chain = |family: FontFamily, sf_key: &str, jakarta_key: &str| {
+        let mut names: Vec<String> = Vec::new();
+        if system.is_some() {
+            names.push(sf_key.to_owned());
+        }
+        names.push(jakarta_key.to_owned());
+        names.extend(proportional_fallback.iter().cloned());
+        fonts.families.insert(family, names);
+    };
+    chain(FontFamily::Proportional, "sf-regular-text", "plus-jakarta-regular");
+    chain(
+        FontFamily::Name(FAMILY_MEDIUM.into()),
+        "sf-medium-text",
+        "plus-jakarta-medium",
+    );
+    chain(
+        FontFamily::Name(FAMILY_SEMI.into()),
+        "sf-semi-text",
+        "plus-jakarta-semi",
+    );
+    chain(
+        FontFamily::Name(FAMILY_BOLD.into()),
+        "sf-bold-text",
+        "plus-jakarta-bold",
+    );
+    chain(
+        FontFamily::Name(FAMILY_DISPLAY_REGULAR.into()),
+        "sf-regular-display",
+        "plus-jakarta-regular",
+    );
+    chain(
+        FontFamily::Name(FAMILY_DISPLAY_MEDIUM.into()),
+        "sf-medium-display",
+        "plus-jakarta-medium",
+    );
+    chain(
+        FontFamily::Name(FAMILY_DISPLAY_SEMI.into()),
+        "sf-semi-display",
+        "plus-jakarta-semi",
+    );
+    chain(
+        FontFamily::Name(FAMILY_DISPLAY_BOLD.into()),
+        "sf-bold-display",
+        "plus-jakarta-bold",
+    );
 
     ctx.set_fonts(fonts);
     egui_extras::install_image_loaders(ctx);
@@ -1285,5 +1371,51 @@ mod tests {
         assert_eq!(font_semi(18.0).family, FontFamily::Name(FAMILY_SEMI.into()));
         assert_eq!(font_bold(18.0).family, FontFamily::Name(FAMILY_BOLD.into()));
         assert_eq!(font_body(18.0).family, FontFamily::Proportional);
+    }
+    #[test]
+    fn large_text_uses_the_display_optical_size() {
+        assert_eq!(
+            font_bold(30.0).family,
+            FontFamily::Name(FAMILY_DISPLAY_BOLD.into())
+        );
+        assert_eq!(
+            font_body(24.0).family,
+            FontFamily::Name(FAMILY_DISPLAY_REGULAR.into())
+        );
+        assert_eq!(font_semi(19.9).family, FontFamily::Name(FAMILY_SEMI.into()));
+    }
+
+    #[test]
+    fn every_font_family_can_lay_out_text() {
+        let ctx = egui::Context::default();
+        install(&ctx);
+        let mut laid_out = 0;
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    Vec2::new(300.0, 200.0),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                for size in [14.0, 30.0] {
+                    for font in [
+                        font_body(size),
+                        font_medium(size),
+                        font_semi(size),
+                        font_bold(size),
+                    ] {
+                        let galley =
+                            ui.painter()
+                                .layout_no_wrap("Hello".into(), font, Color32::WHITE);
+                        assert!(galley.size().x > 0.0);
+                        laid_out += 1;
+                    }
+                }
+            },
+        );
+        output.textures_delta.clear();
+        assert_eq!(laid_out, 8);
     }
 }

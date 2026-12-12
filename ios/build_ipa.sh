@@ -13,6 +13,17 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 
+# Apple's tab bar, switches and segmented controls only get the Liquid Glass look when the app
+# is built with the iOS 26 SDK (Xcode 26 or newer). If the machine has several Xcodes, use the
+# newest release one. DEVELOPER_DIR set by the caller always wins.
+if [[ -z "${DEVELOPER_DIR:-}" ]]; then
+  newest_xcode="$(ls -d /Applications/Xcode*.app 2>/dev/null | grep -vi 'beta\|candidate\|_rc' | sort -V | tail -n 1 || true)"
+  if [[ -n "$newest_xcode" && -d "$newest_xcode/Contents/Developer" ]]; then
+    export DEVELOPER_DIR="$newest_xcode/Contents/Developer"
+  fi
+fi
+echo "==> Using $(xcodebuild -version 2>/dev/null | tr '\n' ' ')"
+
 for cmd in cargo rustup xcodebuild xcodegen zip; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "Error: '$cmd' is not installed." >&2

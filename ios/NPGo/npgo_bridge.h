@@ -34,12 +34,24 @@ typedef struct {
     const char *labels;
 } NpgoGlassSegments;
 
+/// One native switch; mirrors `RawGlassSwitch` in ios.rs.
+typedef struct {
+    uint32_t id;
+    float x;
+    float y;
+    float width;
+    float height;
+    float alpha;
+    int32_t on;
+} NpgoGlassSwitch;
+
 int32_t npgo_ios_main(void);
 
 void npgo_ios_on_resumed(void);
 void npgo_ios_on_nav_tap(int32_t index);
 void npgo_ios_on_glass_tap(uint32_t id);
 void npgo_ios_on_glass_segment(uint32_t id, int32_t index);
+void npgo_ios_on_glass_switch(uint32_t id, int32_t on);
 void npgo_ios_on_swipe_back(int32_t phase, float progress, float velocity);
 void npgo_ios_on_insets_or_theme_changed(void);
 void npgo_ios_on_open_url(const char *uri);
