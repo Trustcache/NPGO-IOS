@@ -689,6 +689,9 @@ pub struct AppState {
     timetable_tests_error: Option<String>,
     timetable_tests: Option<TimetableTests>,
     timetable_tests_requested: bool,
+    /// The app-wide refresh ran after the CT & Exam result was read, so the next open
+    /// reads it again instead of showing an outdated list.
+    timetable_tests_stale: bool,
     /// OAL rows belong on the main board, not the CT/Exam panel. One read per
     /// live session; a failure is logged and never blocks the IPL schedule.
     oal_auto_loaded: bool,
@@ -835,6 +838,7 @@ impl AppState {
             timetable_tests_error: None,
             timetable_tests: None,
             timetable_tests_requested: false,
+            timetable_tests_stale: false,
             oal_auto_loaded: false,
             oal_loading: false,
             saved_list_open: false,
@@ -2224,6 +2228,14 @@ impl AppState {
         self.home_auto_loaded = true;
         self.last_data_refresh = Some(now);
         self.resume_refresh_pending = false;
+        // CT & Exam schedules are published during the term: keep them as fresh as the rest.
+        if self.timetable_tests_requested && !self.timetable_tests_loading {
+            if self.timetable_tests_open && self.screen == Screen::Timetable {
+                self.retry_timetable_tests();
+            } else {
+                self.timetable_tests_stale = true;
+            }
+        }
         self.typed_request(TypedOp::HomeRefresh, HOME_REFRESH_LABEL);
     }
 
@@ -2315,6 +2327,12 @@ impl AppState {
     /// read; later opens reuse the cached outcome.
     pub fn show_timetable_tests(&mut self) {
         self.timetable_tests_open = true;
+        if self.timetable_tests_stale && !self.timetable_tests_loading {
+            // The shared data was refreshed after this list was read: read it again.
+            self.timetable_tests_stale = false;
+            self.timetable_tests = None;
+            self.timetable_tests_requested = false;
+        }
         self.ensure_timetable_tests();
     }
 
@@ -2336,6 +2354,7 @@ impl AppState {
         self.timetable_tests_error = None;
         self.timetable_tests = None;
         self.timetable_tests_requested = false;
+        self.timetable_tests_stale = false;
     }
 
     fn reset_oal_classes(&mut self) {
@@ -2358,6 +2377,7 @@ impl AppState {
             return;
         }
         self.timetable_tests_requested = true;
+        self.timetable_tests_stale = false;
         self.timetable_tests_error = None;
         if !self.is_live() || !self.session.live_enabled {
             self.timetable_tests_error = Some("Sign in to load CT and exam schedules.".to_owned());
@@ -4910,6 +4930,40 @@ mod tests {
         assert_eq!(
             state.worker.take_typed_labels(),
             vec![HOME_REFRESH_LABEL.to_owned()]
+        );
+    }
+
+    #[test]
+    fn app_refresh_makes_a_cached_ct_and_exam_list_read_again_on_next_open() {
+        use apprewrite_core::model::StudentTests;
+
+        let mut state = live_state();
+        state.enter_live("Live Student");
+        state.show_timetable_tests();
+        let _ = state.worker.take_typed_labels();
+        state.apply_typed(
+            "CT & Exam",
+            TypedValue::TimetableTests(StudentTests::default()),
+        );
+        // The request above was answered directly; nothing is in flight any more.
+        state.pending.clear();
+        state.show_timetable_tab();
+        state.navigate(Screen::Attendance);
+        state.home_auto_loaded = true;
+        state.last_data_refresh = Some(Instant::now() - DATA_REFRESH_INTERVAL);
+
+        state.poll_app_refresh();
+        assert_eq!(
+            state.worker.take_typed_labels(),
+            vec![HOME_REFRESH_LABEL.to_owned()],
+            "the refresh itself only reloads the shared dashboard"
+        );
+
+        // Opening the panel afterwards reads the list again.
+        state.show_timetable_tests();
+        assert_eq!(
+            state.worker.take_typed_labels(),
+            vec!["CT & Exam".to_owned()]
         );
     }
 

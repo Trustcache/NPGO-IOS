@@ -730,7 +730,9 @@ const GLASS_BELL: u32 = 3;
 struct GlassFrame {
     enabled: bool,
     buttons: Vec<apprewrite_platform::GlassButton>,
+    segments: Vec<apprewrite_platform::GlassSegments>,
     taps: Vec<u32>,
+    picks: Vec<(u32, usize)>,
 }
 
 thread_local! {
@@ -740,21 +742,37 @@ thread_local! {
 /// Start of a frame: say whether glass buttons are in use and collect last frame's taps.
 pub fn glass_begin_frame(enabled: bool) {
     let taps = apprewrite_platform::take_glass_taps();
+    let picks = apprewrite_platform::take_glass_segment_picks();
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.enabled = enabled;
         glass.buttons.clear();
+        glass.segments.clear();
         glass.taps.extend(taps);
+        glass.picks.extend(picks);
         if !enabled {
             glass.taps.clear();
+            glass.picks.clear();
         }
     });
 }
 
 /// End of a frame: publish the buttons this frame registered (none removes them all).
 pub fn glass_end_frame(dark: bool) {
-    let buttons = GLASS.with(|glass| std::mem::take(&mut glass.borrow_mut().buttons));
+    let (buttons, segments) = GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        (
+            std::mem::take(&mut glass.buttons),
+            std::mem::take(&mut glass.segments),
+        )
+    });
     apprewrite_platform::set_glass_buttons(&buttons, dark);
+    let accent = theme::accent();
+    apprewrite_platform::set_glass_segments(
+        &segments,
+        [accent.r(), accent.g(), accent.b(), accent.a()],
+        dark,
+    );
 }
 
 /// Try to present `rect` as a native glass button. `None` means "paint the classic button"
@@ -772,18 +790,11 @@ fn glass_button(
         if !glass.enabled {
             return None;
         }
-        if ui.ctx().layer_id_at(rect.center()).is_some() {
+        if glass_covered(ui, rect) {
             return None;
         }
         // Fade out while the header scrolls under the edge of its scroll area.
-        let clip = ui.clip_rect();
-        let area = rect.width() * rect.height();
-        let shown = clip.intersect(rect);
-        let alpha = if area > 0.0 && shown.is_positive() {
-            (shown.width() * shown.height() / area).clamp(0.0, 1.0)
-        } else {
-            0.0
-        };
+        let alpha = glass_visible_fraction(ui, rect);
         if alpha <= 0.01 {
             return Some(false);
         }
@@ -807,6 +818,67 @@ fn glass_button(
             }
             None => false,
         })
+    })
+}
+
+/// True when a dialog, menu or similar floating layer sits over `rect`, so the control must
+/// stay an ordinary egui widget underneath it (tooltips never count).
+fn glass_covered(ui: &egui::Ui, rect: Rect) -> bool {
+    ui.ctx()
+        .layer_id_at(rect.center())
+        .is_some_and(|layer| layer.order != egui::Order::Tooltip)
+}
+
+/// Share of `rect` that is visible inside the current clip rect (1.0 = fully).
+fn glass_visible_fraction(ui: &egui::Ui, rect: Rect) -> f32 {
+    let area = rect.width() * rect.height();
+    let shown = ui.clip_rect().intersect(rect);
+    if area > 0.0 && shown.is_positive() {
+        (shown.width() * shown.height() / area).clamp(0.0, 1.0)
+    } else {
+        0.0
+    }
+}
+
+/// Native glass segmented control, like `glass_button`: `None` = draw the classic one,
+/// `Some(pick)` = the native control owns the spot and reports a pick made since last frame.
+fn glass_segmented(
+    ui: &egui::Ui,
+    id: u32,
+    rect: Rect,
+    labels: &[&str],
+    selected: usize,
+) -> Option<Option<usize>> {
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        if !glass.enabled || labels.len() < 2 {
+            return None;
+        }
+        if glass_covered(ui, rect) {
+            return None;
+        }
+        let alpha = glass_visible_fraction(ui, rect);
+        if alpha <= 0.01 {
+            return Some(None);
+        }
+        glass.segments.retain(|existing| existing.id != id);
+        glass.segments.push(apprewrite_platform::GlassSegments {
+            id,
+            x: rect.left(),
+            y: rect.top(),
+            width: rect.width(),
+            height: rect.height(),
+            alpha,
+            selected,
+            labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+        });
+        Some(
+            glass
+                .picks
+                .iter()
+                .position(|(pick_id, _)| *pick_id == id)
+                .map(|index| glass.picks.remove(index).1),
+        )
     })
 }
 
@@ -1112,19 +1184,34 @@ fn header_inner(
 }
 
 fn paint_header_button(painter: &egui::Painter, rect: Rect, icon: Icon, highlighted: bool) {
+    let glass = theme::glass_skin();
+    let corner = CornerRadius::same(if glass {
+        theme::RADIUS_PILL
+    } else {
+        theme::RADIUS_CONTROL
+    });
     painter.rect_filled(
         rect,
-        CornerRadius::same(theme::RADIUS_CONTROL),
+        corner,
         if highlighted {
             theme::primary_tint()
+        } else if glass {
+            theme::glass_fill()
         } else {
             theme::surface()
         },
     );
     painter.rect_stroke(
         rect,
-        CornerRadius::same(theme::RADIUS_CONTROL),
-        Stroke::new(1.0, theme::divider()),
+        corner,
+        Stroke::new(
+            1.0,
+            if glass {
+                theme::glass_rim()
+            } else {
+                theme::divider()
+            },
+        ),
         StrokeKind::Inside,
     );
     paint_icon(painter, rect.shrink(12.0), icon, theme::primary_text(), 1.8);
@@ -2084,6 +2171,17 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], selected: usize) -> Option<
     }
     let gap = 6.0;
     let width = ui.available_width();
+    // One stable id per control, from its place in the layout.
+    let glass_id = (ui.scope_id().with(("glass_segmented", labels)).value() as u32) | 0x1000_0000;
+    let glass_rect = Rect::from_min_size(
+        ui.next_widget_position(),
+        Vec2::new(width, theme::TOUCH),
+    );
+    if let Some(pick) = glass_segmented(ui, glass_id, glass_rect, labels, selected) {
+        // The native control draws itself; keep the layout space it floats over.
+        ui.allocate_exact_size(Vec2::new(width, theme::TOUCH), Sense::hover());
+        return pick;
+    }
     let slot =
         ((width - gap * (labels.len().saturating_sub(1) as f32)) / labels.len() as f32).max(44.0);
     let mut picked = None;
@@ -2100,13 +2198,24 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], selected: usize) -> Option<
             } else {
                 theme::surface()
             };
-            ui.painter()
-                .rect_filled(rect, CornerRadius::same(theme::RADIUS_CONTROL), fill);
+            let corner = CornerRadius::same(if theme::glass_skin() {
+                theme::RADIUS_PILL
+            } else {
+                theme::RADIUS_CONTROL
+            });
+            ui.painter().rect_filled(rect, corner, fill);
             if !active {
                 ui.painter().rect_stroke(
                     rect,
-                    CornerRadius::same(theme::RADIUS_CONTROL),
-                    Stroke::new(1.0, theme::divider()),
+                    corner,
+                    Stroke::new(
+                        1.0,
+                        if theme::glass_skin() {
+                            theme::glass_rim()
+                        } else {
+                            theme::divider()
+                        },
+                    ),
                     StrokeKind::Inside,
                 );
             }

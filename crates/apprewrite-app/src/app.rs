@@ -229,6 +229,11 @@ impl NpgoApp {
     /// before the network call, so an offline launch does not retry on every
     /// frame or every relaunch the same day.
     fn poll_update(&mut self) {
+        // The in-app updater downloads Android packages; iOS builds are reinstalled by
+        // sideloading, so it never checks or pops a prompt there.
+        if cfg!(target_os = "ios") {
+            return;
+        }
         if self.updater.poll() {
             match self.updater.phase() {
                 updater::Phase::Available(_)
@@ -523,7 +528,8 @@ impl NpgoApp {
         if apprewrite_platform::take_resumed() {
             self.state.on_app_resume();
         }
-        // Glass header buttons: say whether they are in use and collect their taps.
+        // Glass controls and the glass skin follow the Style setting.
+        theme::set_glass_skin(self.glass_on());
         widgets::glass_begin_frame(self.glass_on());
         // Taps on the native bottom bar arrive as a tab index.
         if let Some(index) = apprewrite_platform::take_native_nav_tap() {
@@ -720,10 +726,11 @@ impl eframe::App for NpgoApp {
                 }
             });
 
+        // Publish this frame's glass controls (none when the style is off) before the tab
+        // bar, so the bar is always the topmost native view.
+        widgets::glass_end_frame(theme::is_dark());
         // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
         apprewrite_platform::set_native_nav(native_nav_state);
-        // Publish this frame's glass header buttons (none when the style is off).
-        widgets::glass_end_frame(theme::is_dark());
 
         if pull_refresh && !self.state.has_pending_work() {
             self.state.refresh_current_screen();

@@ -443,6 +443,39 @@ pub const FAMILY_SEMI: &str = "Plus Jakarta Sans SemiBold";
 pub const FAMILY_BOLD: &str = "Plus Jakarta Sans Bold";
 
 pub const TOUCH: f32 = 48.0;
+
+static GLASS_SKIN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn the Liquid Glass skin on or off. When on, cards, buttons and chips use translucent
+/// fills, hairline rims and generous pill/rounded shapes instead of the solid classic look.
+pub fn set_glass_skin(on: bool) {
+    GLASS_SKIN.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn glass_skin() -> bool {
+    GLASS_SKIN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Corner radius for large glass surfaces.
+pub const RADIUS_GLASS_CARD: u8 = 28;
+
+/// A translucent surface tint: lighter than the page in dark mode, frosted white in light.
+pub fn glass_fill() -> Color32 {
+    if is_dark() {
+        Color32::from_white_alpha(18)
+    } else {
+        Color32::from_white_alpha(176)
+    }
+}
+
+/// The thin bright rim that gives glass its edge.
+pub fn glass_rim() -> Color32 {
+    if is_dark() {
+        Color32::from_white_alpha(40)
+    } else {
+        Color32::from_black_alpha(20)
+    }
+}
 pub const RADIUS_CARD: u8 = 20;
 pub const RADIUS_CONTROL: u8 = 14;
 pub const RADIUS_HERO: u8 = 20;
@@ -754,6 +787,14 @@ pub fn soft_shadow() -> Shadow {
 }
 
 pub fn card() -> egui::Frame {
+    if glass_skin() {
+        return egui::Frame::new()
+            .fill(glass_fill())
+            .corner_radius(CornerRadius::same(RADIUS_GLASS_CARD))
+            .stroke(Stroke::new(1.0, glass_rim()))
+            .shadow(soft_shadow())
+            .inner_margin(egui::Margin::symmetric(18, 16));
+    }
     egui::Frame::new()
         .fill(surface())
         .corner_radius(CornerRadius::same(RADIUS_CARD))
@@ -763,6 +804,15 @@ pub fn card() -> egui::Frame {
 }
 
 pub fn soft_card() -> egui::Frame {
+    if glass_skin() {
+        let tint = primary();
+        let alpha = if is_dark() { 52 } else { 40 };
+        return egui::Frame::new()
+            .fill(Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), alpha))
+            .corner_radius(CornerRadius::same(RADIUS_GLASS_CARD))
+            .stroke(Stroke::new(1.0, glass_rim()))
+            .inner_margin(egui::Margin::symmetric(18, 16));
+    }
     egui::Frame::new()
         .fill(primary_tint())
         .corner_radius(CornerRadius::same(RADIUS_CARD))
@@ -771,6 +821,13 @@ pub fn soft_card() -> egui::Frame {
 
 /// Brand surface used for Home, login and balance summaries.
 pub fn hero_frame() -> egui::Frame {
+    if glass_skin() {
+        return egui::Frame::new()
+            .fill(primary())
+            .corner_radius(CornerRadius::same(RADIUS_GLASS_CARD))
+            .stroke(Stroke::new(1.0, Color32::from_white_alpha(56)))
+            .inner_margin(egui::Margin::symmetric(18, 16));
+    }
     egui::Frame::new()
         .fill(primary())
         .corner_radius(CornerRadius::same(RADIUS_HERO))
@@ -795,6 +852,7 @@ fn action_button(
     size: Vec2,
 ) -> egui::Response {
     let palette = palette();
+    let glass = glass_skin();
     let (fill, pressed, text, pressed_text, border) = if primary {
         (
             palette.primary,
@@ -805,14 +863,25 @@ fn action_button(
         )
     } else {
         let text = palette.secondary_action_text();
-        (
-            palette.secondary,
-            palette.secondary,
-            text,
-            text,
-            palette.divider,
-        )
+        if glass {
+            (glass_fill(), glass_fill(), text, text, glass_rim())
+        } else {
+            (
+                palette.secondary,
+                palette.secondary,
+                text,
+                text,
+                palette.divider,
+            )
+        }
     };
+    // Glass buttons are pills with a bright rim, primary ones included.
+    let border = if glass && primary {
+        Color32::from_white_alpha(70)
+    } else {
+        border
+    };
+    let corner = if glass { 255 } else { RADIUS_CONTROL };
     ui.scope(|ui| {
         // egui's active visuals also cover focus and the release click.
         let held = ui
@@ -827,6 +896,7 @@ fn action_button(
                 weak_bg_fill: fill,
                 bg_stroke: Stroke::new(1.0, border),
                 fg_stroke: Stroke::new(1.0, text),
+                corner_radius: CornerRadius::same(corner),
                 ..base
             };
         let widgets = &mut visuals.widgets;
@@ -854,8 +924,19 @@ pub fn ghost(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> bool {
         egui::Button::new(label.color(primary_text()))
             .min_size(Vec2::new(TOUCH, TOUCH))
             .fill(Color32::TRANSPARENT)
-            .stroke(Stroke::new(1.0, primary_tint_deep()))
-            .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+            .stroke(Stroke::new(
+                1.0,
+                if glass_skin() {
+                    glass_rim()
+                } else {
+                    primary_tint_deep()
+                },
+            ))
+            .corner_radius(CornerRadius::same(if glass_skin() {
+                255
+            } else {
+                RADIUS_CONTROL
+            }))
             .truncate(),
     )
     .clicked()
@@ -866,9 +947,21 @@ pub fn small_button(ui: &mut egui::Ui, label: impl Into<egui::WidgetText>) -> bo
     ui.add(
         egui::Button::new(label.color(primary_text()))
             .min_size(Vec2::new(TOUCH, TOUCH))
-            .fill(primary_tint())
-            .stroke(Stroke::new(0.0, Color32::TRANSPARENT))
-            .corner_radius(CornerRadius::same(RADIUS_CONTROL))
+            .fill(if glass_skin() {
+                glass_fill()
+            } else {
+                primary_tint()
+            })
+            .stroke(if glass_skin() {
+                Stroke::new(1.0, glass_rim())
+            } else {
+                Stroke::new(0.0, Color32::TRANSPARENT)
+            })
+            .corner_radius(CornerRadius::same(if glass_skin() {
+                255
+            } else {
+                RADIUS_CONTROL
+            }))
             .truncate(),
     )
     .clicked()

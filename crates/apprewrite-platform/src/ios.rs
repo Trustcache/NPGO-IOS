@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::scan::ScanOptions;
-use crate::{GlassButton, GlassSymbol, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
+use crate::{GlassButton, GlassSegments, GlassSymbol, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
 
 unsafe extern "C" {
     fn npgo_ios_log(level: i32, tag: *const c_char, msg: *const c_char);
@@ -55,6 +55,12 @@ unsafe extern "C" {
     fn npgo_ios_request_notification_permission() -> bool;
     fn npgo_ios_start_scan(enhanced: bool, speedup_cam: bool) -> bool;
     fn npgo_ios_set_glass_buttons(buttons: *const RawGlassButton, count: i32, dark: bool);
+    fn npgo_ios_set_glass_segments(
+        segments: *const RawGlassSegments,
+        count: i32,
+        accent: u32,
+        dark: bool,
+    );
     #[allow(clippy::too_many_arguments)]
     fn npgo_ios_set_native_nav(
         visible: bool,
@@ -651,4 +657,69 @@ pub extern "C" fn npgo_ios_on_glass_tap(id: u32) {
         Err(poisoned) => poisoned.into_inner().push(id),
     }
     super::wake_ui();
+}
+
+// --- Native glass segmented controls ---------------------------------------------
+
+/// Mirrors `NpgoGlassSegments` in `npgo_bridge.h`.
+#[repr(C)]
+struct RawGlassSegments {
+    id: u32,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    alpha: f32,
+    selected: i32,
+    /// Segment titles joined with `\n`.
+    labels: *const std::os::raw::c_char,
+}
+
+/// Replace the set of floating glass segmented controls (empty removes them all).
+pub fn set_glass_segments(segments: &[GlassSegments], accent: [u8; 4], dark: bool) {
+    // Titles never contain NUL; strip it anyway so the C string can always be built.
+    let labels: Vec<std::ffi::CString> = segments
+        .iter()
+        .map(|segment| {
+            let joined = segment.labels.join("\n").replace('\0', "");
+            std::ffi::CString::new(joined).unwrap_or_default()
+        })
+        .collect();
+    let raw: Vec<RawGlassSegments> = segments
+        .iter()
+        .zip(labels.iter())
+        .map(|(segment, labels)| RawGlassSegments {
+            id: segment.id,
+            x: segment.x,
+            y: segment.y,
+            width: segment.width,
+            height: segment.height,
+            alpha: segment.alpha.clamp(0.0, 1.0),
+            selected: segment.selected.min(i32::MAX as usize) as i32,
+            labels: labels.as_ptr(),
+        })
+        .collect();
+    // SAFETY: `raw` and `labels` outlive the call; Swift copies what it keeps.
+    unsafe { npgo_ios_set_glass_segments(raw.as_ptr(), raw.len() as i32, pack_rgba(accent), dark) };
+}
+
+static GLASS_PICKS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
+/// `(control id, picked index)` since the last call.
+pub fn take_glass_segment_picks() -> Vec<(u32, usize)> {
+    match GLASS_PICKS.lock() {
+        Ok(mut picks) => std::mem::take(&mut *picks),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_glass_segment(id: u32, index: i32) {
+    if let Ok(index) = usize::try_from(index) {
+        match GLASS_PICKS.lock() {
+            Ok(mut picks) => picks.push((id, index)),
+            Err(poisoned) => poisoned.into_inner().push((id, index)),
+        }
+        super::wake_ui();
+    }
 }

@@ -5,7 +5,8 @@ import UIKit
 // The app UI is drawn by egui into a Metal surface. The bottom tab bar is drawn natively
 // instead: a floating capsule of Liquid Glass (`UIGlassEffect`, iOS 26+) hosted above the
 // egui view, so the real glass sees and refracts the content scrolling underneath it.
-// Older iOS versions get a system blur capsule.
+// Press and hold pops a glass lens out of the bar that can be dragged between tabs (see
+// `GlassTrackView`). Older iOS versions get a system blur capsule.
 //
 // Rust positions the bar every frame (`npgo_ios_set_native_nav`) and receives taps through
 // `npgo_ios_on_nav_tap`.
@@ -79,6 +80,7 @@ final class GlassNavBar {
             host.addSubview(view)
             applied = nil
         } else if host.subviews.last !== view {
+            // Keep the bar above every other native glass control.
             host.bringSubviewToFront(view)
         }
         view.isHidden = false
@@ -86,6 +88,12 @@ final class GlassNavBar {
             return
         }
         applied = config
+        // While the lens is being dragged the bar must not be moved or restyled under the
+        // finger; the next config after the drag ends brings it up to date.
+        if view.isDragging {
+            applied = nil
+            return
+        }
         UIView.performWithoutAnimation {
             view.frame = config.frame
             view.layoutIfNeeded()
@@ -100,7 +108,7 @@ final class GlassNavBar {
 
     private func makeBar() -> GlassNavBarView {
         let view = GlassNavBarView()
-        view.onTap = { index in
+        view.onSelect = { index in
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             npgo_ios_on_nav_tap(Int32(index))
         }
@@ -122,181 +130,39 @@ private let glassTabs: [(title: String, symbol: String, selectedSymbol: String)]
 /// Tab that opens the scanner instead of becoming the selected page.
 private let scanTabIndex = 3
 
-private final class GlassNavBarView: UIView {
-    var onTap: ((Int) -> Void)?
-
-    private let effectView: UIVisualEffectView
-    private let hasGlass: Bool
-    private var nativeCorners = false
-    private let lens = UIView()
-    private var buttons: [GlassTabButton] = []
-    private var selected = -1
-    private var accent = UIColor.systemBlue
-    private var dark = true
-    private var laidOut = false
-    private var lastLayoutSize = CGSize.zero
-
-    private static let inset: CGFloat = 6
-
-    init() {
-        let glass = LiquidGlass.makeEffect()
-        hasGlass = glass != nil
-        effectView = UIVisualEffectView(effect: glass ?? UIBlurEffect(style: .systemThinMaterial))
-        super.init(frame: .zero)
-        backgroundColor = .clear
-        isOpaque = false
-        addSubview(effectView)
-
-        if hasGlass {
-            nativeCorners = LiquidGlass.applyNativeCapsule(to: effectView)
-        }
-        if !nativeCorners {
-            // No iOS 26 corner configuration: mask the bar to a capsule ourselves.
-            effectView.clipsToBounds = true
-            effectView.layer.cornerCurve = .continuous
-        }
-        if !hasGlass {
-            // Pre-iOS 26 fallback: a hairline and a soft shadow around the blurred capsule.
-            effectView.layer.borderWidth = 0.5
-            layer.shadowColor = UIColor.black.cgColor
-            layer.shadowOpacity = 0.16
-            layer.shadowRadius = 16
-            layer.shadowOffset = CGSize(width: 0, height: 6)
-        }
-
-        // The "lens": a soft capsule behind the selected tab that slides between tabs.
-        lens.isUserInteractionEnabled = false
-        lens.layer.cornerCurve = .continuous
-        lens.layer.borderWidth = 0.5
-        effectView.contentView.addSubview(lens)
-
-        for (index, tab) in glassTabs.enumerated() {
-            let button = GlassTabButton(title: tab.title, symbol: tab.symbol, selectedSymbol: tab.selectedSymbol)
-            button.tag = index
-            button.addTarget(self, action: #selector(tapped(_:)), for: .touchUpInside)
-            effectView.contentView.addSubview(button)
-            buttons.append(button)
-        }
+private final class GlassNavBarView: GlassTrackView {
+    override init() {
+        super.init()
+        actionOnlyItems = [scanTabIndex]
+        setItems(
+            glassTabs.map {
+                GlassTabItem(title: $0.title, symbol: $0.symbol, selectedSymbol: $0.selectedSymbol)
+            }
+        )
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
     }
 
-    @objc private func tapped(_ sender: GlassTabButton) {
-        let index = sender.tag
-        if index != scanTabIndex && index != selected {
-            // Slide the lens right away; Rust confirms the page on the next frame.
-            moveSelection(to: index, animated: true)
-        }
-        onTap?(index)
-    }
-
     func configure(selected: Int, unread: Int, accent: UIColor, dark: Bool) {
-        self.accent = accent
-        self.dark = dark
-        overrideUserInterfaceStyle = dark ? .dark : .light
-        effectView.layer.borderColor = UIColor.separator.cgColor
-        lens.backgroundColor = UIColor(white: dark ? 1 : 0, alpha: dark ? 0.15 : 0.09)
-        lens.layer.borderColor = UIColor(white: dark ? 1 : 0, alpha: dark ? 0.22 : 0.10).cgColor
-        let animate = laidOut && self.selected >= 0 && selected >= 0
-        moveSelection(to: selected, animated: animate)
-        for (index, button) in buttons.enumerated() {
-            button.apply(
-                selected: index == self.selected,
-                badge: index == buttons.count - 1 ? unread : 0,
-                accent: accent
-            )
-        }
-    }
-
-    private func moveSelection(to index: Int, animated: Bool) {
-        let changed = index != selected
-        selected = index
-        for (position, button) in buttons.enumerated() {
-            button.apply(selected: position == selected, badge: button.badge, accent: accent)
-        }
-        lens.isHidden = index < 0 || index >= buttons.count
-        // Same tab as before: the lens is already there (or mid-slide), leave it alone.
-        guard !lens.isHidden, changed else { return }
-        let target = buttons[index].frame.insetBy(dx: 3, dy: 1)
-        lens.layer.cornerRadius = target.height / 2
-        guard animated else {
-            lens.layer.removeAllAnimations()
-            lens.transform = .identity
-            lens.bounds = CGRect(origin: .zero, size: target.size)
-            lens.center = CGPoint(x: target.midX, y: target.midY)
-            return
-        }
-        lens.bounds = CGRect(origin: .zero, size: target.size)
-        UIView.animate(
-            withDuration: 0.5,
-            delay: 0,
-            usingSpringWithDamping: 0.74,
-            initialSpringVelocity: 0.7,
-            options: [.allowUserInteraction, .beginFromCurrentState]
-        ) {
-            self.lens.center = CGPoint(x: target.midX, y: target.midY)
-        }
-        // A brief stretch while it travels gives the lens its liquid feel.
-        UIView.animateKeyframes(
-            withDuration: 0.5,
-            delay: 0,
-            options: [.allowUserInteraction, .beginFromCurrentState]
-        ) {
-            UIView.addKeyframe(withRelativeStartTime: 0, relativeDuration: 0.4) {
-                self.lens.transform = CGAffineTransform(scaleX: 1.2, y: 0.94)
-            }
-            UIView.addKeyframe(withRelativeStartTime: 0.4, relativeDuration: 0.6) {
-                self.lens.transform = .identity
-            }
-        }
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        effectView.frame = bounds
-        if !nativeCorners {
-            effectView.layer.cornerRadius = bounds.height / 2
-        }
-        if !hasGlass {
-            layer.shadowPath = UIBezierPath(
-                roundedRect: bounds,
-                cornerRadius: bounds.height / 2
-            ).cgPath
-        }
-        let inset = GlassNavBarView.inset
-        let slot = max(1, (bounds.width - inset * 2) / CGFloat(max(1, buttons.count)))
-        for (index, button) in buttons.enumerated() {
-            button.frame = CGRect(
-                x: inset + CGFloat(index) * slot,
-                y: inset,
-                width: slot,
-                height: max(1, bounds.height - inset * 2)
-            )
-        }
-        // Re-seat the lens only when the bar's size changed, so a layout pass never cuts
-        // short a slide that is in flight.
-        if bounds.size != lastLayoutSize, selected >= 0, selected < buttons.count {
-            let target = buttons[selected].frame.insetBy(dx: 3, dy: 1)
-            lens.layer.cornerRadius = target.height / 2
-            lens.bounds = CGRect(origin: .zero, size: target.size)
-            lens.center = CGPoint(x: target.midX, y: target.midY)
-        }
-        lastLayoutSize = bounds.size
-        laidOut = bounds.width > 1
+        style(accent: accent, dark: dark)
+        (items.last as? GlassTabItem)?.setBadge(unread)
+        applySelection(selected)
     }
 }
 
-// MARK: - Tab button
+// MARK: - Tab item
 
-private final class GlassTabButton: UIControl {
+private final class GlassTabItem: GlassTrackItem {
     private let iconView = UIImageView()
     private let titleLabel = UILabel()
     private let badgeLabel = UILabel()
     private let symbol: String
     private let selectedSymbol: String
-    private(set) var badge = 0
+    private var badge = 0
+    private var lastSelected = false
+    private var lastAccent = UIColor.systemBlue
     private static let symbolConfig = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
 
     init(title: String, symbol: String, selectedSymbol: String) {
@@ -334,14 +200,20 @@ private final class GlassTabButton: UIControl {
         fatalError("init(coder:) is not used")
     }
 
-    func apply(selected: Bool, badge: Int, accent: UIColor) {
-        self.badge = badge
+    func setBadge(_ count: Int) {
+        badge = count
+        apply(selected: lastSelected, accent: lastAccent)
+    }
+
+    override func apply(selected: Bool, accent: UIColor) {
+        lastSelected = selected
+        lastAccent = accent
         // Selected tabs take the app's accent; the rest use the system label colour so they
         // read like native tab bar items on glass.
         let color = selected ? accent : UIColor.label.withAlphaComponent(0.78)
         iconView.image = UIImage(
             systemName: selected ? selectedSymbol : symbol,
-            withConfiguration: GlassTabButton.symbolConfig
+            withConfiguration: GlassTabItem.symbolConfig
         )
         iconView.tintColor = color
         titleLabel.textColor = color
@@ -354,15 +226,8 @@ private final class GlassTabButton: UIControl {
 
     override var isHighlighted: Bool {
         didSet {
-            UIView.animate(
-                withDuration: 0.22,
-                delay: 0,
-                usingSpringWithDamping: 0.65,
-                initialSpringVelocity: 0.5,
-                options: [.allowUserInteraction, .beginFromCurrentState]
-            ) {
-                let scale: CGFloat = self.isHighlighted ? 0.92 : 1.0
-                self.transform = CGAffineTransform(scaleX: scale, y: scale)
+            UIView.animate(withDuration: 0.12) {
+                self.alpha = self.isHighlighted ? 0.6 : 1.0
             }
         }
     }

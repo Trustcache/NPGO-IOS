@@ -176,9 +176,11 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
                 );
                 let _ = &version;
             });
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                check_updates = theme::small_button(ui, "Check for updates");
-            });
+            if !cfg!(target_os = "ios") {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    check_updates = theme::small_button(ui, "Check for updates");
+                });
+            }
         });
     });
     if check_updates {

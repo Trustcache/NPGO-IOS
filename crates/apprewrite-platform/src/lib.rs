@@ -312,8 +312,33 @@ pub struct GlassButton {
     pub alpha: f32,
 }
 
+/// A native glass segmented control floated over the egui view for one frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlassSegments {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub alpha: f32,
+    pub selected: usize,
+    pub labels: Vec<String>,
+}
+
 #[cfg(target_os = "ios")]
-pub use ios::{set_glass_buttons, set_native_nav, take_glass_taps, take_native_nav_tap};
+pub use ios::{
+    set_glass_buttons, set_glass_segments, set_native_nav, take_glass_segment_picks,
+    take_glass_taps, take_native_nav_tap,
+};
+
+#[cfg(not(target_os = "ios"))]
+pub fn set_glass_segments(_segments: &[GlassSegments], _accent: [u8; 4], _dark: bool) {}
+
+/// `(control id, picked index)` pairs from native segmented controls.
+#[cfg(not(target_os = "ios"))]
+pub fn take_glass_segment_picks() -> Vec<(u32, usize)> {
+    Vec::new()
+}
 
 /// No native glass off iOS: the egui buttons are used.
 #[cfg(not(target_os = "ios"))]

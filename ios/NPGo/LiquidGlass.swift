@@ -6,12 +6,16 @@ import UIKit
 // Xcode and falls back to a system blur on older iOS versions.
 
 enum LiquidGlass {
-    /// A `UIGlassEffect`, or nil before iOS 26.
-    static func makeEffect() -> UIVisualEffect? {
+    /// A `UIGlassEffect`, or nil before iOS 26. `tint` colours the glass lightly.
+    static func makeEffect(tint: UIColor? = nil) -> UIVisualEffect? {
         guard let type = NSClassFromString("UIGlassEffect") as? NSObject.Type else {
             return nil
         }
-        return type.init() as? UIVisualEffect
+        let object = type.init()
+        if let tint, object.responds(to: NSSelectorFromString("setTintColor:")) {
+            object.setValue(tint, forKey: "tintColor")
+        }
+        return object as? UIVisualEffect
     }
 
     /// Give `view` a capsule outline (a circle when it is square) through iOS 26's corner
