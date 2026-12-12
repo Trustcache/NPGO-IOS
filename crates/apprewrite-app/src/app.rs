@@ -85,6 +85,8 @@ pub struct NpgoApp {
     nav_clearance: f32,
     /// iOS-style page transitions and the interactive edge-swipe back.
     motion: PageMotion,
+    /// Last haptics preference sent to the platform.
+    haptics_sent: Option<bool>,
 }
 
 /// What kind of change brought the current screen in. Switching between the tab-bar pages
@@ -162,6 +164,7 @@ impl NpgoApp {
             update_checked_this_run: false,
             nav_clearance: 0.0,
             motion: PageMotion::default(),
+            haptics_sent: None,
         }
     }
 
@@ -320,9 +323,9 @@ impl NpgoApp {
         (egui::vec2(offset, offset_y), opacity)
     }
 
-    /// Pull-down-to-dismiss for the notifications sheet. A drag that starts in the top strip
-    /// (grabber and title) and heads downwards follows the finger; letting go far enough, or
-    /// fast enough, sends the sheet away, otherwise it springs back.
+    /// Pull-down-to-dismiss for the notifications sheet. A downward drag that starts anywhere
+    /// follows the finger (as long as the list is scrolled to its top); letting go far enough,
+    /// or fast enough, sends the sheet away, otherwise it springs back.
     fn drive_sheet_pull(
         &mut self,
         ctx: &egui::Context,
@@ -362,9 +365,10 @@ impl NpgoApp {
                 if let (true, Some(origin), Some(latest)) = (down, origin, latest) {
                     let dy = latest.y - origin.y;
                     let dx = latest.x - origin.x;
-                    // The top-right corner belongs to the close button.
-                    let in_strip = origin.y <= grab_bottom && origin.x < size.x - 72.0;
-                    if in_strip && dy > 8.0 && dy > dx.abs() {
+                    // Anywhere on the sheet works when the list is at its top (the title strip
+                    // always works), so nobody has to reach for the top of the screen.
+                    let allowed = origin.y <= grab_bottom || self.scroll_at_top;
+                    if allowed && dy > 10.0 && dy > dx.abs() * 1.4 {
                         self.motion.sheet_drag = Some(dy);
                         self.pull.reset();
                     }
@@ -391,6 +395,87 @@ impl NpgoApp {
                 }
             }
         }
+    }
+
+    /// The page that shows behind the front page right now, where it sits (an offset in screen
+    /// points) and how dark it is (0..=1 of black). `None` when nothing is behind.
+    fn backdrop_plan(
+        &self,
+        sheet: bool,
+        page_offset: egui::Vec2,
+        size: egui::Vec2,
+    ) -> Option<(apprewrite_api::Screen, egui::Vec2, f32)> {
+        let behind = self.state.history().last()?.clone();
+        if behind == *self.state.screen() {
+            return None;
+        }
+        if sheet {
+            // The page under the sheet stays put and darkens as the sheet rises.
+            let rise = 1.0 - (page_offset.y / size.y.max(1.0)).clamp(0.0, 1.0);
+            return Some((behind, egui::Vec2::ZERO, 0.34 * rise));
+        }
+        if page_offset.x > 0.5 && !widgets::is_top_level(self.state.screen()) {
+            // iOS parallax: the page underneath trails the sliding page at a third of its
+            // speed and lightens as it is uncovered.
+            let covered = (page_offset.x / size.x.max(1.0)).clamp(0.0, 1.0);
+            return Some((
+                behind,
+                egui::vec2(-(1.0 - covered) * 0.3 * size.x, 0.0),
+                0.18 * (1.0 - covered),
+            ));
+        }
+        None
+    }
+
+    /// Paint `screen` as an inert backdrop into `child` (a sibling drawn before the front
+    /// page): same layout and scroll position as when it was left, no native glass controls,
+    /// no interaction, optionally darkened.
+    fn paint_backdrop(
+        &mut self,
+        child: &mut egui::Ui,
+        screen: apprewrite_api::Screen,
+        frame: egui::Frame,
+        darkness: f32,
+    ) {
+        let rect = child.max_rect();
+        child.set_clip_rect(rect);
+        let nav_clearance = self.nav_clearance;
+        widgets::glass_suspend(true);
+        let Self { state, barcode, .. } = self;
+        frame.show(child, |ui| {
+            ui.set_max_width(ui.available_width().min(theme::MAX_CONTENT_WIDTH));
+            let mut pull = widgets::PullRefresh::default();
+            let mut at_top = true;
+            let salt = screen.clone();
+            state.with_screen_shown(screen, |state| {
+                widgets::PullRefresh::body(
+                    ui,
+                    ("screen_scroll", &salt),
+                    &mut pull,
+                    &mut at_top,
+                    None,
+                    false,
+                    |ui| {
+                        let _ = screens::default_ui(ui, state, barcode);
+                        if nav_clearance > 0.0 {
+                            ui.add_space(nav_clearance);
+                        }
+                    },
+                );
+            });
+        });
+        widgets::glass_suspend(false);
+        if darkness > 0.003 {
+            child
+                .painter()
+                .rect_filled(rect, 0.0, egui::Color32::from_black_alpha((darkness * 255.0) as u8));
+        }
+        // Nothing behind the front page reacts to touches.
+        child.interact(
+            rect,
+            child.scope_id().with("page_backdrop_blocker"),
+            egui::Sense::click_and_drag(),
+        );
     }
 
     /// The soft edge a page casts on what is behind it while it slides.
@@ -835,6 +920,12 @@ impl NpgoApp {
         if apprewrite_platform::take_resumed() {
             self.state.on_app_resume();
         }
+        // Haptics follow the preference (sent only when it changes).
+        let haptics = self.state.haptics();
+        if self.haptics_sent != Some(haptics) {
+            self.haptics_sent = Some(haptics);
+            apprewrite_platform::set_haptics_enabled(haptics);
+        }
         // Glass controls and the glass skin follow the Style setting.
         theme::set_glass_skin(self.glass_on());
         widgets::glass_begin_frame(self.glass_on());
@@ -890,10 +981,6 @@ impl NpgoApp {
 impl eframe::App for NpgoApp {
     /// What shows behind a sliding page: the app background, never the default gray.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if *self.state.screen() == apprewrite_api::Screen::Notifications {
-            // Behind the notifications sheet.
-            return egui::Color32::BLACK.to_normalized_gamma_f32();
-        }
         theme::background().to_normalized_gamma_f32()
     }
 
@@ -954,11 +1041,14 @@ impl eframe::App for NpgoApp {
         // With the native glass bar the scroll area runs to the bottom edge (under the bar
         // and the home indicator) instead of stopping at the safe area.
         let native_nav = self.glass_on() && !wide;
-        // Notifications open as a popup sheet: rounded top corners under a small gap.
+        // The page behind a sliding page or a sheet is drawn with the plain frame.
+        let mut backdrop_frame = panel_frame;
+        // Notifications open as a sheet: rounded top corners just under the status bar, with
+        // the page they came from still showing behind.
         let sheet = !wide && *self.state.screen() == apprewrite_api::Screen::Notifications;
         if sheet {
-            panel_frame.outer_margin.top = self.safe_area.top.saturating_add(8);
-            panel_frame.inner_margin.top = 16;
+            panel_frame.outer_margin.top = self.safe_area.top.saturating_add(4);
+            panel_frame.inner_margin.top = 20;
             panel_frame.corner_radius = egui::CornerRadius {
                 nw: 36,
                 ne: 36,
@@ -972,13 +1062,14 @@ impl eframe::App for NpgoApp {
         let safe_bottom = f32::from(self.safe_area.bottom);
         if native_nav {
             panel_frame.inner_margin.bottom = 0;
+            backdrop_frame.inner_margin.bottom = 0;
         }
         let mut native_nav_state: Option<apprewrite_platform::NativeNav> = None;
         if !native_nav {
             self.nav_clearance = 0.0;
         }
         // iOS-style page motion: the whole page slides or fades as one layer.
-        let sheet_grab_bottom = sheet.then(|| f32::from(self.safe_area.top) + 8.0 + 96.0);
+        let sheet_grab_bottom = sheet.then(|| f32::from(self.safe_area.top) + 4.0 + 140.0);
         let (page_offset, page_opacity) =
             self.drive_page_motion(ui.ctx(), ui.max_rect().size(), sheet_grab_bottom);
         let page_dx = page_offset.x;
@@ -987,22 +1078,32 @@ impl eframe::App for NpgoApp {
             egui::emath::TSTransform::from_translation(page_offset),
         );
         Self::paint_page_edge(ui.ctx(), ui.max_rect(), page_dx);
+        // The page behind: a sibling drawn first (it is always created, so the ids of the
+        // front page never change when one appears). The front layer carries `page_offset`,
+        // so the backdrop is placed relative to it.
+        let screen_rect = ui.max_rect();
+        let backdrop = if wide {
+            None
+        } else {
+            self.backdrop_plan(sheet, page_offset, screen_rect.size())
+        };
+        let backdrop_rect = match &backdrop {
+            Some((_, at, _)) => screen_rect.translate(*at - page_offset),
+            None => egui::Rect::from_min_size(screen_rect.min, egui::Vec2::ZERO),
+        };
+        let mut backdrop_ui = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(backdrop_rect)
+                .layout(Layout::top_down(Align::Min)),
+        );
+        if let Some((behind, _, darkness)) = backdrop {
+            self.paint_backdrop(&mut backdrop_ui, behind, backdrop_frame, darkness);
+        }
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ui, |ui| {
                 if page_opacity < 0.999 {
                     ui.set_opacity(page_opacity);
-                }
-                if sheet {
-                    // The grabber: a small bar at the top edge of the sheet.
-                    let inner = ui.max_rect();
-                    let grabber = egui::Rect::from_center_size(
-                        egui::pos2(inner.center().x, inner.top() - 10.0),
-                        egui::vec2(38.0, 5.0),
-                    );
-                    ui.painter()
-                        .with_clip_rect(ui.ctx().content_rect())
-                        .rect_filled(grabber, 3.0, theme::muted().gamma_multiply(0.55));
                 }
                 let full_width = ui.available_width();
                 let full_height = ui.available_height();

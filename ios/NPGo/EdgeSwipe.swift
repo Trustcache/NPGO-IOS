@@ -76,7 +76,7 @@ final class EdgeSwipe: NSObject, UIGestureRecognizerDelegate {
             // Far enough, or flicked quickly enough, goes back; otherwise the page returns.
             let goBack = progress > 0.33 || (velocity > 0.9 && progress > 0.05)
             if goBack {
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Haptics.light()
             }
             npgo_ios_on_swipe_back(goBack ? 2 : 3, progress, velocity)
         case .cancelled, .failed:

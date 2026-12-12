@@ -87,7 +87,7 @@ final class GlassButtonLayer {
             } else {
                 view = makeHeaderButton(id: spec.id)
                 view.onTap = { id in
-                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    Haptics.light()
                     npgo_ios_on_glass_tap(id)
                 }
                 views[spec.id] = view

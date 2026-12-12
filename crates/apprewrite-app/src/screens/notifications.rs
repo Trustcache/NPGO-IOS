@@ -8,10 +8,76 @@ use apprewrite_api::model::{NotifKind, UiNotification};
 use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 
+/// The empty list, laid out like the About card of an iOS settings page: a plain symbol (no
+/// coloured tile), a title and a line of explanation, then a caption underneath.
+fn empty_state(ui: &mut Ui, hint: &str) {
+    let (fill, stroke, radius) = widgets::card_look();
+    egui::Frame::new()
+        .fill(fill)
+        .stroke(stroke)
+        .corner_radius(egui::CornerRadius::same(radius))
+        .inner_margin(egui::Margin::symmetric(18, 18))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let width = ui.available_width();
+            ui.horizontal(|ui| {
+                const SLOT: f32 = 56.0;
+                let (slot, _) = ui.allocate_exact_size(egui::Vec2::splat(SLOT), egui::Sense::hover());
+                match widgets::sf_symbol(ui.ctx(), "bell.slash", 34.0, widgets::SYMBOL_REGULAR) {
+                    Some(texture) => widgets::paint_symbol(
+                        ui.painter(),
+                        &texture,
+                        slot.center(),
+                        theme::text_strong(),
+                    ),
+                    None => widgets::paint_icon(
+                        ui.painter(),
+                        egui::Rect::from_center_size(slot.center(), egui::Vec2::splat(30.0)),
+                        Icon::Bell,
+                        theme::text_strong(),
+                        1.8,
+                    ),
+                }
+                let text_width = (width - SLOT - ui.spacing().item_spacing.x).max(40.0);
+                ui.allocate_ui_with_layout(
+                    egui::Vec2::new(text_width, 0.0),
+                    egui::Layout::top_down(egui::Align::Min),
+                    |ui| {
+                        ui.set_max_width(text_width);
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new("No notifications")
+                                    .font(theme::font_bold(22.0))
+                                    .color(theme::text_strong()),
+                            )
+                            .wrap(),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(hint)
+                                    .font(theme::font_body(16.0))
+                                    .color(theme::muted()),
+                            )
+                            .wrap(),
+                        );
+                    },
+                );
+            });
+        });
+    ui.add_space(8.0);
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new("Notices and quick polls from your school show up here.")
+                .font(theme::font_body(14.0))
+                .color(theme::muted()),
+        )
+        .wrap(),
+    );
+}
+
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
-    // A sheet: the X on the right closes it (a pull down on the title does too).
-    if widgets::header_close(ui, "Notifications", "Notices and quick polls") == HeaderAction::Back
-    {
+    // A sheet: the X on the right closes it, and so does a pull down from anywhere.
+    if widgets::sheet_header(ui, "Notifications") == HeaderAction::Back {
         state.back();
         return None;
     }
@@ -27,10 +93,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
 
     let total = state.view().notifications.len();
     if total == 0 {
-        widgets::empty(
-            ui,
-            &super::empty_hint(&state.view().source, "notifications"),
-        );
+        empty_state(ui, &super::empty_hint(&state.view().source, "notifications"));
     }
     let shown = state.notification_page_size().min(total);
     let mut open = None;

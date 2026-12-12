@@ -154,6 +154,8 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
         let index = item.tag
         guard index >= 0, index < items.count else { return }
+        // One tick for every tab, whether it was tapped or the lens was slid onto it.
+        Haptics.selection()
         npgo_ios_on_nav_tap(Int32(index))
         if index == scanTabIndex {
             // Scan opens the scanner rather than a page: let the lens settle, then put the

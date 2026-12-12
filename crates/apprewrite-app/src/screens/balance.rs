@@ -1,11 +1,11 @@
 //! Outstanding balance summary and the server-provided payment reference.
 
-use egui::Ui;
+use egui::{Color32, Ui};
 
+use crate::kit::{self, Glyph, Row, Trailing};
 use crate::widgets::{self, HeaderAction, Icon};
 use apprewrite_api::Screen;
 use apprewrite_service::state::AppState;
-use apprewrite_theme as theme;
 
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     if widgets::header(ui, "Balance", "Fees and payment", true, false) == HeaderAction::Back {
@@ -25,72 +25,78 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         state.view().balance_note.clone(),
         state.view().payment_url.clone(),
     );
-    theme::hero_frame()
-        .fill(theme::primary_deep())
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.horizontal_top(|ui| {
-                let (rect, _) =
-                    ui.allocate_exact_size(egui::Vec2::splat(44.0), egui::Sense::hover());
-                ui.painter().rect_filled(
-                    rect,
-                    egui::CornerRadius::same(theme::RADIUS_CONTROL),
-                    theme::primary(),
-                );
-                widgets::paint_icon(
-                    ui.painter(),
-                    rect.shrink(11.0),
-                    Icon::Wallet,
-                    theme::accent(),
-                    1.8,
-                );
-                ui.vertical(|ui| {
-                    ui.label(
-                        egui::RichText::new("TOTAL OUTSTANDING")
-                            .font(theme::font_semi(11.5))
-                            .color(theme::primary_soft()),
-                    );
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(if total.is_empty() {
-                                "—"
-                            } else {
-                                total.as_str()
-                            })
-                            .font(theme::font_bold(30.0))
-                            .color(egui::Color32::WHITE),
-                        )
-                        .wrap(),
-                    );
-                });
-            });
-            if !note.is_empty() {
-                ui.add_space(10.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&note)
-                            .font(theme::font_body(12.5))
-                            .color(egui::Color32::WHITE),
-                    )
-                    .wrap(),
-                );
-            }
-        });
-
-    theme::section(ui, "Payment");
-    widgets::card(ui, |ui| {
-        widgets::card_heading(ui, Icon::Wallet, "Payment link", "Provided by the server");
-        ui.add_space(10.0);
-        widgets::body(
-            ui,
-            "This app does not open or process payments. Use the reference below with the school's official payment channel.",
-        );
-        ui.add_space(6.0);
-        if url.is_empty() {
-            widgets::caption(ui, "No payment link received.");
+    let green = Color32::from_rgb(48, 209, 88);
+    kit::hero_card(
+        ui,
+        Glyph {
+            symbol: "creditcard.fill",
+            fallback: Icon::Wallet,
+            tint: green,
+        },
+        "Outstanding balance",
+        "",
+        if note.trim().is_empty() {
+            "Fees and payment details from the school."
         } else {
-            widgets::wrapped_text(ui, &url, theme::font_body(12.0), theme::info());
-        }
+            note.trim()
+        },
+    );
+
+    kit::section_title(ui, "Balance");
+    kit::group(ui, |ui| {
+        kit::row(
+            ui,
+            &Row {
+                glyph: Some(Glyph {
+                    symbol: "dollarsign.circle.fill",
+                    fallback: Icon::Wallet,
+                    tint: green,
+                }),
+                title: "Total outstanding",
+                subtitle: "",
+                trailing: Trailing::Value(if total.trim().is_empty() {
+                    "—"
+                } else {
+                    total.trim()
+                }),
+            },
+        );
+    });
+
+    kit::section_title(ui, "Payment");
+    kit::group(ui, |ui| {
+        kit::row(
+            ui,
+            &Row {
+                glyph: Some(Glyph {
+                    symbol: "link",
+                    fallback: Icon::Info,
+                    tint: Color32::from_rgb(10, 132, 255),
+                }),
+                title: "Payment link",
+                subtitle: if url.is_empty() {
+                    "No payment link received."
+                } else {
+                    url.as_str()
+                },
+                trailing: Trailing::None,
+            },
+        );
+        kit::separator(ui, kit::GLYPH_INSET);
+        kit::row(
+            ui,
+            &Row {
+                glyph: Some(Glyph {
+                    symbol: "info.circle.fill",
+                    fallback: Icon::Info,
+                    tint: Color32::from_rgb(142, 142, 147),
+                }),
+                title: "About payments",
+                subtitle: "This app does not open or process payments. Use the reference \
+                           above with the school's official payment channel.",
+                trailing: Trailing::None,
+            },
+        );
     });
     super::status(ui, state);
     None

@@ -45,6 +45,35 @@ typedef struct {
     int32_t on;
 } NpgoGlassSwitch;
 
+/// One native glass text / menu button; mirrors `RawGlassPill` in ios.rs. `menu` holds one entry
+/// per line: "A\ttitle", "0\ttitle" / "1\ttitle" (a toggle off / on) and "-" (new group).
+typedef struct {
+    uint32_t id;
+    float x;
+    float y;
+    float width;
+    float height;
+    float alpha;
+    int32_t prominent;
+    const char *label;
+    const char *symbol;
+    const char *menu;
+} NpgoGlassPill;
+
+/// One native slider; mirrors `RawGlassSlider` in ios.rs.
+typedef struct {
+    uint32_t id;
+    float x;
+    float y;
+    float width;
+    float height;
+    float alpha;
+    float min;
+    float max;
+    float value;
+    float step;
+} NpgoGlassSlider;
+
 int32_t npgo_ios_main(void);
 
 void npgo_ios_on_resumed(void);
@@ -52,6 +81,8 @@ void npgo_ios_on_nav_tap(int32_t index);
 void npgo_ios_on_glass_tap(uint32_t id);
 void npgo_ios_on_glass_segment(uint32_t id, int32_t index);
 void npgo_ios_on_glass_switch(uint32_t id, int32_t on);
+void npgo_ios_on_glass_menu(uint32_t id, int32_t index);
+void npgo_ios_on_glass_slider(uint32_t id, float value);
 void npgo_ios_on_swipe_back(int32_t phase, float progress, float velocity);
 void npgo_ios_on_insets_or_theme_changed(void);
 void npgo_ios_on_open_url(const char *uri);

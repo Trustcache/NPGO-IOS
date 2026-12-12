@@ -25,7 +25,7 @@ pub fn ui(
         widgets::barcode_card(ui, barcode, false, "Student barcode");
     }
 
-    section_label(ui, "FEATURES");
+    section_label(ui, "SCHOOL");
     let unread = super::unread_count(state);
     let mut next = None;
     let features = [
@@ -85,6 +85,14 @@ pub fn ui(
     }];
     if let Some(index) = grouped_list(ui, &experimental) {
         next = Some(experimental[index].target.clone());
+    }
+
+    if apprewrite_platform::HAS_NATIVE_NAV {
+        section_label(ui, "PREFERENCES");
+        let mut haptics = state.haptics();
+        if haptics_row(ui, &mut haptics) {
+            state.set_haptics(haptics);
+        }
     }
 
     ui.add_space(14.0);
@@ -247,7 +255,6 @@ struct FeatureRow {
 
 const ROW_HEIGHT: f32 = 52.0;
 const TILE: f32 = 30.0;
-const GROUP_RADIUS: u8 = 24;
 
 /// Rows in one rounded container with hairline separators, like an inset grouped list in
 /// iOS Settings: a coloured tile with a white SF Symbol, the title, an optional red count and
@@ -261,14 +268,12 @@ fn grouped_list(ui: &mut Ui, rows: &[FeatureRow]) -> Option<usize> {
         Vec2::new(width, ROW_HEIGHT * rows.len() as f32),
         Sense::hover(),
     );
+    // The same fill and outline as the profile and barcode cards above.
+    let (fill, outline, radius) = widgets::card_look();
     ui.painter()
-        .rect_filled(group, CornerRadius::same(GROUP_RADIUS), theme::surface());
-    ui.painter().rect_stroke(
-        group,
-        CornerRadius::same(GROUP_RADIUS),
-        Stroke::new(1.0, theme::divider()),
-        StrokeKind::Inside,
-    );
+        .rect_filled(group, CornerRadius::same(radius), fill);
+    ui.painter()
+        .rect_stroke(group, CornerRadius::same(radius), outline, StrokeKind::Inside);
 
     let text_x = 16.0 + TILE + 14.0;
     let mut picked = None;
@@ -283,8 +288,8 @@ fn grouped_list(ui: &mut Ui, rows: &[FeatureRow]) -> Option<usize> {
             Sense::click(),
         );
         if response.is_pointer_button_down_on() {
-            let top = if index == 0 { GROUP_RADIUS } else { 0 };
-            let bottom = if index + 1 == rows.len() { GROUP_RADIUS } else { 0 };
+            let top = if index == 0 { radius } else { 0 };
+            let bottom = if index + 1 == rows.len() { radius } else { 0 };
             ui.painter().rect_filled(
                 rect,
                 CornerRadius {
@@ -360,6 +365,51 @@ fn grouped_list(ui: &mut Ui, rows: &[FeatureRow]) -> Option<usize> {
         }
     }
     picked
+}
+
+/// "Haptics" row of the same grouped look, with a switch at the right.
+fn haptics_row(ui: &mut Ui, on: &mut bool) -> bool {
+    let width = ui.available_width();
+    let (group, _) = ui.allocate_exact_size(Vec2::new(width, ROW_HEIGHT), Sense::hover());
+    let (fill, outline, radius) = widgets::card_look();
+    ui.painter()
+        .rect_filled(group, CornerRadius::same(radius), fill);
+    ui.painter()
+        .rect_stroke(group, CornerRadius::same(radius), outline, StrokeKind::Inside);
+    let tile = Rect::from_center_size(
+        egui::pos2(group.left() + 16.0 + TILE / 2.0, group.center().y),
+        Vec2::splat(TILE),
+    );
+    ui.painter()
+        .rect_filled(tile, CornerRadius::same(8), Color32::from_rgb(175, 82, 222));
+    match widgets::sf_symbol(
+        ui.ctx(),
+        "iphone.radiowaves.left.and.right",
+        16.0,
+        widgets::SYMBOL_MEDIUM,
+    ) {
+        Some(texture) => widgets::paint_symbol(ui.painter(), &texture, tile.center(), Color32::WHITE),
+        None => widgets::paint_icon(ui.painter(), tile.shrink(6.0), Icon::Gear, Color32::WHITE, 1.8),
+    }
+    let title = ui.painter().layout_no_wrap(
+        "Haptics".to_owned(),
+        theme::font_body(16.5),
+        theme::text_strong(),
+    );
+    let text_x = 16.0 + TILE + 14.0;
+    ui.painter().galley(
+        egui::pos2(group.left() + text_x, group.center().y - title.size().y / 2.0),
+        title,
+        theme::text_strong(),
+    );
+    let slot = Rect::from_center_size(
+        egui::pos2(
+            group.right() - 10.0 - widgets::switch_slot_width() / 2.0,
+            group.center().y,
+        ),
+        Vec2::new(widgets::switch_slot_width(), theme::TOUCH),
+    );
+    widgets::switch_at(ui, slot, ui.scope_id().with("haptics_switch"), on)
 }
 
 fn initials(name: &str) -> Option<String> {

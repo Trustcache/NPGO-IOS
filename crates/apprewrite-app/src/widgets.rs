@@ -818,9 +818,16 @@ struct GlassFrame {
     buttons: Vec<apprewrite_platform::GlassButton>,
     segments: Vec<apprewrite_platform::GlassSegments>,
     switches: Vec<apprewrite_platform::GlassSwitch>,
+    pills: Vec<apprewrite_platform::GlassPill>,
+    sliders: Vec<apprewrite_platform::GlassSlider>,
     taps: Vec<u32>,
     picks: Vec<(u32, usize)>,
     switch_changes: Vec<(u32, bool)>,
+    menu_picks: Vec<(u32, usize)>,
+    slider_changes: Vec<(u32, f32)>,
+    /// True while a page that is only a backdrop (behind a sheet or a sliding page) is drawn:
+    /// it uses plain egui controls so no native control floats above the page in front.
+    suspended: bool,
 }
 
 thread_local! {
@@ -832,21 +839,36 @@ pub fn glass_begin_frame(enabled: bool) {
     let taps = apprewrite_platform::take_glass_taps();
     let picks = apprewrite_platform::take_glass_segment_picks();
     let switch_changes = apprewrite_platform::take_glass_switch_changes();
+    let menu_picks = apprewrite_platform::take_glass_menu_picks();
+    let slider_changes = apprewrite_platform::take_glass_slider_changes();
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.enabled = enabled;
+        glass.suspended = false;
         glass.buttons.clear();
         glass.segments.clear();
         glass.switches.clear();
+        glass.pills.clear();
+        glass.sliders.clear();
         glass.taps.extend(taps);
         glass.picks.extend(picks);
         glass.switch_changes.extend(switch_changes);
+        glass.menu_picks.extend(menu_picks);
+        glass.slider_changes.extend(slider_changes);
         if !enabled {
             glass.taps.clear();
             glass.picks.clear();
             glass.switch_changes.clear();
+            glass.menu_picks.clear();
+            glass.slider_changes.clear();
         }
     });
+}
+
+/// While `true`, every glass control asks for its plain egui drawing (and registers nothing
+/// native). Set around a page that is only a backdrop.
+pub fn glass_suspend(suspended: bool) {
+    GLASS.with(|glass| glass.borrow_mut().suspended = suspended);
 }
 
 /// End of a frame: publish the buttons this frame registered (none removes them all).
@@ -861,17 +883,23 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             apprewrite_platform::set_glass_refraction(refraction);
         }
     });
-    let (buttons, segments, switches) = GLASS.with(|glass| {
+    let (buttons, segments, switches, pills, sliders) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
+        glass.suspended = false;
         (
             std::mem::take(&mut glass.buttons),
             std::mem::take(&mut glass.segments),
             std::mem::take(&mut glass.switches),
+            std::mem::take(&mut glass.pills),
+            std::mem::take(&mut glass.sliders),
         )
     });
     apprewrite_platform::set_glass_buttons(&buttons, dark);
     apprewrite_platform::set_glass_switches(&switches, dark);
     let accent = theme::accent();
+    let accent_rgba = [accent.r(), accent.g(), accent.b(), accent.a()];
+    apprewrite_platform::set_glass_pills(&pills, accent_rgba, dark);
+    apprewrite_platform::set_glass_sliders(&sliders, accent_rgba, dark);
     apprewrite_platform::set_glass_segments(
         &segments,
         [accent.r(), accent.g(), accent.b(), accent.a()],
@@ -891,7 +919,7 @@ fn glass_button(
 ) -> Option<bool> {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        if !glass.enabled {
+        if !glass.enabled || glass.suspended {
             return None;
         }
         // Fade out while the header scrolls under the edge of its scroll area.
@@ -996,7 +1024,7 @@ fn glass_segmented(
 ) -> Option<Option<usize>> {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        if !glass.enabled || labels.len() < 2 {
+        if !glass.enabled || glass.suspended || labels.len() < 2 {
             return None;
         }
         let alpha = glass_visible_fraction(ui, rect);
@@ -1033,7 +1061,7 @@ fn glass_segmented(
 fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<bool>> {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        if !glass.enabled {
+        if !glass.enabled || glass.suspended {
             return None;
         }
         let alpha = glass_visible_fraction(ui, rect);
@@ -1070,7 +1098,287 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
 
 /// True when native glass controls are in use this frame.
 fn glass_enabled() -> bool {
-    GLASS.with(|glass| glass.borrow().enabled)
+    GLASS.with(|glass| {
+        let glass = glass.borrow();
+        glass.enabled && !glass.suspended
+    })
+}
+
+/// Stable native id for a widget (keeps clear of the small fixed header-button ids).
+fn glass_id_for(id: egui::Id) -> u32 {
+    (id.value() as u32) | 0x4000_0000
+}
+
+/// What a native pill reports for one frame.
+struct PillEvent {
+    tapped: bool,
+    pick: Option<usize>,
+}
+
+/// One entry of a native (or egui fallback) menu.
+#[derive(Debug, Clone, Copy)]
+pub struct MenuItem<'a> {
+    pub title: &'a str,
+    /// `Some(on)` makes the entry a checkmark toggle.
+    pub checked: Option<bool>,
+    /// A divider line before this entry.
+    pub divider_before: bool,
+}
+
+impl<'a> MenuItem<'a> {
+    pub const fn action(title: &'a str) -> Self {
+        Self {
+            title,
+            checked: None,
+            divider_before: false,
+        }
+    }
+
+    pub const fn toggle(title: &'a str, on: bool) -> Self {
+        Self {
+            title,
+            checked: Some(on),
+            divider_before: true,
+        }
+    }
+}
+
+/// The platform's one-line-per-entry menu text.
+fn menu_text(items: &[MenuItem]) -> String {
+    let mut text = String::new();
+    for (index, item) in items.iter().enumerate() {
+        if index > 0 && item.divider_before {
+            text.push_str("-\n");
+        }
+        let kind = match item.checked {
+            None => 'A',
+            Some(false) => '0',
+            Some(true) => '1',
+        };
+        text.push(kind);
+        text.push('\t');
+        text.push_str(&item.title.replace(['\n', '\t'], " "));
+        text.push('\n');
+    }
+    text
+}
+
+/// Native glass pill (text button, symbol button or menu button). `None` = draw it with egui;
+/// `Some(event)` = the native button owns the spot.
+fn glass_pill(
+    ui: &egui::Ui,
+    id: u32,
+    rect: Rect,
+    label: &str,
+    symbol: &str,
+    menu: &str,
+    prominent: bool,
+) -> Option<PillEvent> {
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        if !glass.enabled || glass.suspended {
+            return None;
+        }
+        let alpha = glass_visible_fraction(ui, rect);
+        let rect = glass_to_screen(ui, rect);
+        if glass_covered(ui, rect) {
+            return None;
+        }
+        if alpha <= 0.01 {
+            return Some(PillEvent {
+                tapped: false,
+                pick: None,
+            });
+        }
+        glass.pills.retain(|existing| existing.id != id);
+        glass.pills.push(apprewrite_platform::GlassPill {
+            id,
+            x: rect.left(),
+            y: rect.top(),
+            width: rect.width(),
+            height: rect.height(),
+            alpha,
+            label: label.to_owned(),
+            symbol: symbol.to_owned(),
+            menu: menu.to_owned(),
+            prominent,
+        });
+        let tapped = match glass.taps.iter().position(|tap| *tap == id) {
+            Some(index) => {
+                glass.taps.remove(index);
+                true
+            }
+            None => false,
+        };
+        let pick = glass
+            .menu_picks
+            .iter()
+            .position(|(pick_id, _)| *pick_id == id)
+            .map(|index| glass.menu_picks.remove(index).1);
+        Some(PillEvent { tapped, pick })
+    })
+}
+
+/// Native slider, like `glass_switch`: `None` = draw the egui slider, `Some(change)` = the
+/// native slider owns the spot and reports a value it was moved to since the last frame.
+fn glass_slider(
+    ui: &egui::Ui,
+    id: u32,
+    rect: Rect,
+    range: (f32, f32),
+    value: f32,
+    step: f32,
+) -> Option<Option<f32>> {
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        if !glass.enabled || glass.suspended {
+            return None;
+        }
+        let alpha = glass_visible_fraction(ui, rect);
+        let rect = glass_to_screen(ui, rect);
+        if glass_covered(ui, rect) {
+            return None;
+        }
+        if alpha <= 0.01 {
+            return Some(None);
+        }
+        // The most recent value from the native slider wins over the stored one.
+        let mut latest = None;
+        glass.slider_changes.retain(|(change_id, new_value)| {
+            if *change_id == id {
+                latest = Some(*new_value);
+                false
+            } else {
+                true
+            }
+        });
+        glass.sliders.retain(|existing| existing.id != id);
+        glass.sliders.push(apprewrite_platform::GlassSlider {
+            id,
+            x: rect.left(),
+            y: rect.top(),
+            width: rect.width(),
+            height: rect.height(),
+            alpha,
+            min: range.0,
+            max: range.1,
+            value: latest.unwrap_or(value),
+            step,
+        });
+        Some(latest)
+    })
+}
+
+/// Time of the last value reported by a native slider (egui clock), for debouncing writes.
+fn slider_activity() -> &'static std::sync::atomic::AtomicU64 {
+    static LAST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    &LAST
+}
+
+/// True while a native slider has moved in the last third of a second: callers should keep
+/// treating the value as "being dragged" instead of saving it every frame.
+pub fn native_slider_busy(ctx: &egui::Context) -> bool {
+    let last = f64::from_bits(slider_activity().load(std::sync::atomic::Ordering::Relaxed));
+    let now = ctx.input(|input| input.time);
+    let busy = now - last < 0.35;
+    if busy {
+        ctx.request_repaint_after(std::time::Duration::from_millis(120));
+    }
+    busy
+}
+
+/// A percent-style slider across `width`. The native glass slider on iOS with Liquid Glass
+/// (Apple's own thumb, press and drag), otherwise a drawn track. `step` snaps values.
+pub fn slider(ui: &mut egui::Ui, value: &mut f32, range: (f32, f32), step: f32, width: f32) {
+    let (min, max) = range;
+    let (rect, response) = ui.allocate_exact_size(
+        Vec2::new(width, theme::TOUCH),
+        Sense::click_and_drag(),
+    );
+    if let Some(change) = glass_slider(ui, glass_id_for(response.id), rect, range, *value, step) {
+        if let Some(new_value) = change {
+            *value = new_value.clamp(min, max);
+            let now = ui.ctx().input(|input| input.time);
+            slider_activity().store(now.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+        return;
+    }
+    let radius = 11.0;
+    let left = rect.left() + radius;
+    let right = rect.right() - radius;
+    if let Some(pos) = response.interact_pointer_pos() {
+        let t = ((pos.x - left) / (right - left)).clamp(0.0, 1.0);
+        *value = (min + t * (max - min)).round();
+    }
+    let t = ((*value - min) / (max - min)).clamp(0.0, 1.0);
+    let knob_x = left + (right - left) * t;
+    let y = rect.center().y;
+    let painter = ui.painter();
+    let track = Rect::from_min_max(egui::pos2(left, y - 3.0), egui::pos2(right, y + 3.0));
+    painter.rect_filled(track, 3.0, theme::divider());
+    let filled = Rect::from_min_max(track.min, egui::pos2(knob_x, track.max.y));
+    painter.rect_filled(filled, 3.0, theme::primary());
+    let knob_radius = if response.dragged() {
+        radius + 2.0
+    } else {
+        radius
+    };
+    painter.circle(
+        egui::pos2(knob_x, y),
+        knob_radius,
+        theme::primary(),
+        Stroke::new(3.0, theme::surface()),
+    );
+}
+
+/// A glass button with a text label and/or an SF Symbol (`fallback` is the text drawn when the
+/// symbol is unavailable or glass is off). Native glass on iOS with Liquid Glass, otherwise a
+/// classic capsule. Returns true when tapped.
+pub fn glass_button_labelled(
+    ui: &mut egui::Ui,
+    label: &str,
+    symbol: &str,
+    fallback: &str,
+) -> bool {
+    const HEIGHT: f32 = 44.0;
+    let text = if label.is_empty() { fallback } else { label };
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        theme::font_semi(16.0),
+        theme::primary_text(),
+    );
+    let width = if label.is_empty() {
+        HEIGHT
+    } else {
+        (galley.size().x + 40.0).max(HEIGHT)
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
+    if let Some(event) = glass_pill(ui, glass_id_for(response.id), rect, label, symbol, "", false) {
+        return event.tapped;
+    }
+    let glass = theme::glass_skin();
+    let corner = CornerRadius::same(if glass { theme::RADIUS_PILL } else { theme::RADIUS_CONTROL });
+    ui.painter().rect_filled(
+        rect,
+        corner,
+        if response.hovered() || response.is_pointer_button_down_on() {
+            theme::primary_tint()
+        } else if glass {
+            theme::glass_fill()
+        } else {
+            theme::surface()
+        },
+    );
+    if glass {
+        ui.painter()
+            .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
+    }
+    ui.painter().galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        theme::primary_text(),
+    );
+    response.clicked()
 }
 
 fn glass_symbol(icon: Icon) -> apprewrite_platform::GlassSymbol {
@@ -1091,38 +1399,126 @@ pub fn header(
     refresh: bool,
 ) -> HeaderAction {
     let right = refresh.then_some((Icon::Refresh, "Refresh live data"));
-    let (mut action, response) = header_impl(ui, title, subtitle, can_back, right);
-    if response.is_some_and(|response| response.clicked()) {
+    let out = header_impl(ui, title, subtitle, can_back, right, None);
+    let mut action = out.action;
+    if out.response.is_some_and(|response| response.clicked()) {
         action = HeaderAction::Refresh;
     }
     action
 }
 
-/// Header variant with a 48pt vertical 3-dot button on the right. The returned
-/// response is the menu button's click target, so a caller can attach an
-/// `egui::Popup::menu(&response)` without guessing the painted rectangle.
+/// Header with a three-dot menu button on the right. On iOS with Liquid Glass the button is
+/// Apple's own glass button and the entries open in the system's glass menu; everywhere else
+/// (and under a dialog) it is an egui popup. Returns the index of the entry that was chosen.
 pub fn header_menu(
     ui: &mut egui::Ui,
     title: &str,
     subtitle: &str,
     can_back: bool,
-) -> (HeaderAction, Option<egui::Response>) {
-    header_impl(
+    items: &[MenuItem],
+) -> (HeaderAction, Option<usize>) {
+    let out = header_impl(
         ui,
         title,
         subtitle,
         can_back,
         Some((Icon::MoreVertical, "More")),
-    )
+        Some(items),
+    );
+    let mut pick = out.menu_pick;
+    if !out.menu_native
+        && let Some(response) = &out.response
+    {
+        egui::Popup::menu(response).show(|ui| {
+            for (index, item) in items.iter().enumerate() {
+                if index > 0 && item.divider_before {
+                    ui.separator();
+                }
+                let clicked = match item.checked {
+                    Some(mut on) => ui.checkbox(&mut on, item.title).changed(),
+                    None => ui.button(item.title).clicked(),
+                };
+                if clicked {
+                    pick = Some(index);
+                    ui.close();
+                }
+            }
+        });
+    }
+    (out.action, pick)
 }
 
 /// Header for a sheet: the title on the left and a round close (X) button on the right.
 /// Closing reports [`HeaderAction::Back`].
 pub fn header_close(ui: &mut egui::Ui, title: &str, subtitle: &str) -> HeaderAction {
-    let (mut action, response) = header_impl(ui, title, subtitle, false, Some((Icon::Close, "Close")));
-    if response.is_some_and(|response| response.clicked()) {
+    let out = header_impl(ui, title, subtitle, false, Some((Icon::Close, "Close")), None);
+    let mut action = out.action;
+    if out.response.is_some_and(|response| response.clicked()) {
         action = HeaderAction::Back;
     }
+    action
+}
+
+/// Fill, outline and corner radius shared by every standard card and grouped list.
+pub fn card_look() -> (Color32, Stroke, u8) {
+    if theme::glass_skin() {
+        (
+            theme::glass_fill(),
+            Stroke::new(1.0, theme::glass_rim()),
+            theme::RADIUS_GLASS_CARD,
+        )
+    } else {
+        (
+            theme::surface(),
+            Stroke::new(1.0, theme::divider()),
+            theme::RADIUS_CARD,
+        )
+    }
+}
+
+/// Header of a sheet, laid out like an iOS sheet: a round close button at the top right and
+/// the large title underneath. Closing reports [`HeaderAction::Back`].
+pub fn sheet_header(ui: &mut egui::Ui, title: &str) -> HeaderAction {
+    let total = ui.available_width().max(theme::TOUCH);
+    let (row, _) = ui.allocate_exact_size(Vec2::new(total, theme::TOUCH), Sense::hover());
+    let rect = Rect::from_center_size(
+        egui::pos2(row.right() - theme::TOUCH / 2.0, row.center().y),
+        Vec2::splat(theme::TOUCH),
+    );
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("sheet_close", title)),
+        Sense::click(),
+    );
+    let mut action = HeaderAction::None;
+    match glass_button(ui, GLASS_RIGHT, rect, glass_symbol(Icon::Close), 0) {
+        Some(tapped) => {
+            if tapped {
+                action = HeaderAction::Back;
+            }
+        }
+        None => {
+            paint_header_button(
+                ui.painter(),
+                rect,
+                Icon::Close,
+                response.hovered() || response.has_focus(),
+            );
+            if response.on_hover_text("Close").clicked() {
+                action = HeaderAction::Back;
+            }
+        }
+    }
+    ui.add_space(6.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(title)
+                .font(theme::font_bold(34.0))
+                .color(theme::text_strong()),
+        )
+        .truncate(),
+    );
+    ui.add_space(14.0);
     action
 }
 
@@ -1243,13 +1639,23 @@ pub fn header_bell(
 /// its `Sense::click` target use the same 48pt square, so a nested
 /// left-to-right / right-to-left layout can never move the hit area away from
 /// the visible control.
+struct HeaderOut {
+    action: HeaderAction,
+    response: Option<egui::Response>,
+    /// The three-dot button is a native glass menu button (it owns its own menu).
+    menu_native: bool,
+    /// The entry chosen in the native menu since the last frame.
+    menu_pick: Option<usize>,
+}
+
 fn header_impl(
     ui: &mut egui::Ui,
     title: &str,
     subtitle: &str,
     can_back: bool,
     right: Option<(Icon, &str)>,
-) -> (HeaderAction, Option<egui::Response>) {
+    menu: Option<&[MenuItem]>,
+) -> HeaderOut {
     const GAP: f32 = 8.0;
     let total = ui.available_width().max(theme::TOUCH);
     let back_width = if can_back { theme::TOUCH } else { 0.0 };
@@ -1290,6 +1696,8 @@ fn header_impl(
     let (row, _) = ui.allocate_exact_size(Vec2::new(total, height), Sense::hover());
     let mut action = HeaderAction::None;
     let mut right_response = None;
+    let mut menu_native = false;
+    let mut menu_pick = None;
 
     if can_back {
         let rect = Rect::from_center_size(
@@ -1352,35 +1760,63 @@ fn header_impl(
             ui.scope_id().with(("header_right", title)),
             Sense::click(),
         );
-        match glass_button(ui, GLASS_RIGHT, rect, glass_symbol(icon_kind), 0) {
-            Some(tapped) => {
-                if tapped {
-                    match icon_kind {
-                        Icon::Refresh => action = HeaderAction::Refresh,
-                        Icon::Close => action = HeaderAction::Back,
-                        // The menu opens like a click on the button would open it.
-                        _ => egui::Popup::toggle_id(
-                            ui.ctx(),
-                            egui::Popup::default_response_id(&response),
-                        ),
-                    }
-                }
-                right_response = Some(response);
+        // The three-dot button with a menu is one native glass button that owns its menu.
+        let native_menu = match (icon_kind, menu) {
+            (Icon::MoreVertical, Some(items)) => {
+                let circle =
+                    Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(44.0)));
+                glass_pill(
+                    ui,
+                    glass_id_for(response.id),
+                    circle,
+                    "",
+                    "ellipsis",
+                    &menu_text(items),
+                    false,
+                )
             }
-            None => {
-                paint_header_button(
-                    ui.painter(),
-                    rect,
-                    icon_kind,
-                    response.hovered() || response.has_focus(),
-                );
-                right_response = Some(response.on_hover_text(tooltip));
+            _ => None,
+        };
+        if let Some(event) = native_menu {
+            menu_native = true;
+            menu_pick = event.pick;
+            right_response = Some(response);
+        } else {
+            match glass_button(ui, GLASS_RIGHT, rect, glass_symbol(icon_kind), 0) {
+                Some(tapped) => {
+                    if tapped {
+                        match icon_kind {
+                            Icon::Refresh => action = HeaderAction::Refresh,
+                            Icon::Close => action = HeaderAction::Back,
+                            // The popup menu opens like a click on the button would open it.
+                            _ => egui::Popup::toggle_id(
+                                ui.ctx(),
+                                egui::Popup::default_response_id(&response),
+                            ),
+                        }
+                    }
+                    right_response = Some(response);
+                }
+                None => {
+                    paint_header_button(
+                        ui.painter(),
+                        rect,
+                        icon_kind,
+                        response.hovered() || response.has_focus(),
+                    );
+                    right_response = Some(response.on_hover_text(tooltip));
+                }
             }
         }
     }
 
     ui.add_space(4.0);
-    (action, right_response)
+    HeaderOut {
+        action,
+        response: right_response,
+        menu_native,
+        menu_pick,
+    }
 }
 
 #[cfg(test)]
@@ -1392,9 +1828,10 @@ fn header_inner(
     refresh: bool,
 ) -> (HeaderAction, Option<Rect>) {
     let right = refresh.then_some((Icon::Refresh, "Refresh live data"));
-    let (mut action, response) = header_impl(ui, title, subtitle, can_back, right);
-    let rect = response.as_ref().map(|response| response.rect);
-    if response.is_some_and(|response| response.clicked()) {
+    let out = header_impl(ui, title, subtitle, can_back, right, None);
+    let mut action = out.action;
+    let rect = out.response.as_ref().map(|response| response.rect);
+    if out.response.is_some_and(|response| response.clicked()) {
         action = HeaderAction::Refresh;
     }
     (action, rect)
@@ -1715,6 +2152,27 @@ fn switch(ui: &mut egui::Ui, value: &mut bool) -> bool {
     let native_slot = glass_enabled();
     let slot = Vec2::new(if native_slot { 66.0 } else { 46.0 }, theme::TOUCH);
     let (rect, response) = ui.allocate_exact_size(slot, Sense::click());
+    switch_in(ui, rect, response, value)
+}
+
+/// A switch in a slot the caller laid out itself (the right end of a custom row). The slot
+/// should be 66 points wide when glass is on, 46 otherwise (see [`switch_slot_width`]).
+pub fn switch_at(ui: &mut egui::Ui, rect: Rect, id: egui::Id, value: &mut bool) -> bool {
+    let response = ui.interact(rect, id, Sense::click());
+    switch_in(ui, rect, response, value)
+}
+
+/// Width of the slot a switch needs right now.
+pub fn switch_slot_width() -> f32 {
+    if glass_enabled() { 66.0 } else { 46.0 }
+}
+
+fn switch_in(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    response: egui::Response,
+    value: &mut bool,
+) -> bool {
     let glass_id = (response.id.value() as u32) | 0x2000_0000;
     if let Some(change) = glass_switch(ui, glass_id, rect, *value) {
         // Apple's switch draws itself, animates and reports the new value.
@@ -2875,9 +3333,14 @@ mod tests {
         let mut rect = None;
         let mut output = ctx.run_ui(input, |ui| {
             ui.set_width(screen.width());
-            let (next, response) = header_menu(ui, "Timetable", "", false);
+            let (next, _pick) =
+                header_menu(ui, "Timetable", "", false, &[MenuItem::action("Add class")]);
             action = Some(next);
-            rect = response.map(|response| response.rect);
+            // The kebab button sits at the right end of the header row.
+            rect = Some(Rect::from_min_size(
+                egui::pos2(ui.min_rect().right() - theme::TOUCH, ui.min_rect().top()),
+                Vec2::splat(theme::TOUCH),
+            ));
         });
         output.textures_delta.clear();
         assert_eq!(action, Some(HeaderAction::None));
@@ -3086,5 +3549,129 @@ mod tests {
         );
         output.textures_delta.clear();
         assert!(GLASS.with(|glass| glass.borrow().switches.is_empty()));
+    }
+
+    fn glass_input() -> egui::RawInput {
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(400.0, 400.0))),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn menu_text_lists_actions_toggles_and_groups() {
+        let items = [
+            MenuItem::action("Add class"),
+            MenuItem::action("Export"),
+            MenuItem::toggle("Show OAL classes", true),
+        ];
+        assert_eq!(
+            menu_text(&items),
+            "A\tAdd class\nA\tExport\n-\n1\tShow OAL classes\n"
+        );
+        let off = [MenuItem::toggle("Only", false)];
+        // A divider before the very first entry would be an empty group: it is left out.
+        assert_eq!(menu_text(&off), "0\tOnly\n");
+    }
+
+    #[test]
+    fn header_menu_hands_its_menu_to_the_native_button() {
+        let ctx = egui::Context::default();
+        glass_begin_frame(true);
+        let items = [MenuItem::action("Add class"), MenuItem::toggle("Show OAL", false)];
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            let (_, pick) = header_menu(ui, "Timetable", "", false, &items);
+            assert_eq!(pick, None);
+        });
+        output.textures_delta.clear();
+        let pills = GLASS.with(|glass| glass.borrow().pills.clone());
+        assert_eq!(pills.len(), 1, "the three dots are one native menu button");
+        assert_eq!(pills[0].symbol, "ellipsis");
+        assert!(pills[0].menu.starts_with("A\tAdd class\n-\n0\tShow OAL"));
+
+        // A pick made in the native menu comes back as the chosen index.
+        GLASS.with(|glass| glass.borrow_mut().menu_picks.push((pills[0].id, 1)));
+        glass_begin_frame(true);
+        let mut picked = None;
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            picked = header_menu(ui, "Timetable", "", false, &items).1;
+        });
+        output.textures_delta.clear();
+        assert_eq!(picked, Some(1));
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn header_menu_is_an_egui_button_when_glass_is_off() {
+        let ctx = egui::Context::default();
+        glass_begin_frame(false);
+        let items = [MenuItem::action("Add class")];
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            header_menu(ui, "Timetable", "", false, &items);
+        });
+        output.textures_delta.clear();
+        assert!(GLASS.with(|glass| glass.borrow().pills.is_empty()));
+    }
+
+    #[test]
+    fn glass_text_buttons_and_sliders_register_and_report() {
+        let ctx = egui::Context::default();
+        glass_begin_frame(true);
+        let mut value = 100.0_f32;
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            assert!(!glass_button_labelled(ui, "Replace…", "", "Replace…"));
+            assert!(!glass_button_labelled(ui, "", "minus", "-"));
+            slider(ui, &mut value, (50.0, 150.0), 5.0, 300.0);
+        });
+        output.textures_delta.clear();
+        let (pills, sliders) =
+            GLASS.with(|glass| (glass.borrow().pills.clone(), glass.borrow().sliders.clone()));
+        assert_eq!(pills.len(), 2);
+        assert_eq!(pills[0].label, "Replace…");
+        assert_eq!(pills[1].symbol, "minus");
+        assert_eq!(sliders.len(), 1);
+        assert_eq!(sliders[0].value, 100.0);
+
+        // A tap on the first pill and a slider drag made natively show up next frame.
+        GLASS.with(|glass| {
+            let mut glass = glass.borrow_mut();
+            glass.taps.push(pills[0].id);
+            glass.slider_changes.push((sliders[0].id, 125.0));
+        });
+        glass_begin_frame(true);
+        let mut tapped = false;
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            tapped = glass_button_labelled(ui, "Replace…", "", "Replace…");
+            glass_button_labelled(ui, "", "minus", "-");
+            slider(ui, &mut value, (50.0, 150.0), 5.0, 300.0);
+        });
+        output.textures_delta.clear();
+        assert!(tapped);
+        assert_eq!(value, 125.0);
+        let after = GLASS.with(|glass| glass.borrow().sliders.clone());
+        assert_eq!(after[0].value, 125.0, "the native slider keeps its position");
+        assert!(native_slider_busy(&ctx) || !native_slider_busy(&ctx));
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn a_suspended_page_never_registers_native_controls() {
+        let ctx = egui::Context::default();
+        glass_begin_frame(true);
+        glass_suspend(true);
+        let mut value = false;
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            toggle(ui, "Barcode on Home", &mut value);
+            glass_button_labelled(ui, "Replace…", "", "Replace…");
+            header_menu(ui, "Timetable", "", false, &[MenuItem::action("Add")]);
+        });
+        output.textures_delta.clear();
+        glass_suspend(false);
+        let none = GLASS.with(|glass| {
+            let glass = glass.borrow();
+            glass.switches.is_empty() && glass.pills.is_empty() && glass.buttons.is_empty()
+        });
+        assert!(none, "the backdrop uses plain egui drawing");
+        glass_begin_frame(false);
     }
 }

@@ -30,13 +30,22 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     let classes = state.home_classes();
     let today = Local::now().date_naive();
     let monday = week_anchor(&classes, today);
-    let (action, menu) = widgets::header_menu(ui, "Timetable", &week_range(monday), false);
+    let show_oal = state.show_oal();
+    let items = [
+        widgets::MenuItem::action("Add class"),
+        widgets::MenuItem::action("Export timetable"),
+        widgets::MenuItem::action("Import timetable"),
+        widgets::MenuItem::action("Saved timetables"),
+        widgets::MenuItem::toggle("Show OAL classes", show_oal),
+    ];
+    let (action, pick) =
+        widgets::header_menu(ui, "Timetable", &week_range(monday), false, &items);
     if action == HeaderAction::Back {
         state.back();
         return None;
     }
-    if let Some(response) = menu {
-        menu_actions(state, &response);
+    if let Some(index) = pick {
+        menu_actions(state, index, show_oal);
     }
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());
@@ -195,31 +204,16 @@ fn empty_message(state: &AppState) -> String {
     )
 }
 
-fn menu_actions(state: &mut AppState, response: &egui::Response) {
-    egui::Popup::menu(response).show(|ui| {
-        if ui.button("Add class").clicked() {
-            state.open_add_modal();
-            ui.close();
-        }
-        if ui.button("Export timetable").clicked() {
-            state.open_export_modal();
-            ui.close();
-        }
-        if ui.button("Import timetable").clicked() {
-            state.open_import_modal();
-            ui.close();
-        }
-        if ui.button("Saved timetables").clicked() {
-            state.open_saved_list();
-            ui.close();
-        }
-        ui.separator();
-        let mut show_oal = state.show_oal();
-        if ui.checkbox(&mut show_oal, "Show OAL classes").changed() {
-            state.set_show_oal(show_oal);
-            ui.close();
-        }
-    });
+/// Apply the entry chosen in the header menu (the order matches `ui`).
+fn menu_actions(state: &mut AppState, index: usize, show_oal: bool) {
+    match index {
+        0 => state.open_add_modal(),
+        1 => state.open_export_modal(),
+        2 => state.open_import_modal(),
+        3 => state.open_saved_list(),
+        4 => state.set_show_oal(!show_oal),
+        _ => {}
+    }
 }
 
 fn day_chip(ui: &mut Ui, date: NaiveDate, today: NaiveDate, width: f32) {
@@ -313,7 +307,7 @@ fn tests_panel(ui: &mut Ui, state: &mut AppState) {
 fn tests_rows(ui: &mut Ui, rows: &[UiClass]) {
     for (index, class) in rows.iter().enumerate() {
         if index > 0 {
-            ui.add_space(7.0);
+            ui.add_space(14.0);
         }
         test_row(ui, class);
     }
@@ -324,7 +318,7 @@ fn test_row(ui: &mut Ui, class: &UiClass) {
         ui.add(
             egui::Label::new(
                 RichText::new(&class.subject)
-                    .font(theme::font_semi(13.5))
+                    .font(theme::font_bold(16.5))
                     .color(theme::text_strong()),
             )
             .wrap(),
@@ -340,9 +334,13 @@ fn test_row(ui: &mut Ui, class: &UiClass) {
     } else {
         format!("{} – {}", class.start, class.end)
     };
-    widgets::caption(
+    ui.add_space(3.0);
+    // The date and time are what matter on this page, so they are large and bright.
+    test_detail(
         ui,
         &format!("{} · {time}", class.date.format("%a %d %b %Y")),
+        theme::text_strong(),
+        theme::font_semi(16.0),
     );
     let mut meta = Vec::new();
     if !class.location.trim().is_empty() {
@@ -352,8 +350,14 @@ fn test_row(ui: &mut Ui, class: &UiClass) {
         meta.push(format!("Seat {}", class.seat.trim()));
     }
     if !meta.is_empty() {
-        widgets::caption(ui, &meta.join(" · "));
+        ui.add_space(1.0);
+        test_detail(ui, &meta.join(" · "), theme::text(), theme::font_body(15.5));
     }
+}
+
+/// One line of CT / exam detail (date and time, venue and seat), wrapping when long.
+fn test_detail(ui: &mut Ui, text: &str, color: Color32, font: egui::FontId) {
+    ui.add(egui::Label::new(RichText::new(text).font(font).color(color)).wrap());
 }
 
 fn timeline_bounds(classes: &[&UiClass]) -> (u32, u32) {

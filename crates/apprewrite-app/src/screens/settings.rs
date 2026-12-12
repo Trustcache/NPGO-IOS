@@ -23,6 +23,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     let mut open_colors = false;
     let mut barcode_home = state.show_barcode_home();
     let mut barcode_more = state.show_barcode_more();
+    let mut haptics = state.haptics();
     group(ui, "Appearance", |ui| {
         field_label(ui, "Theme");
         let labels: Vec<&str> = ThemeChoice::ALL
@@ -52,7 +53,14 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         row_divider(ui);
         widgets::toggle(ui, "Barcode on Home", &mut barcode_home);
         widgets::toggle(ui, "Barcode on More", &mut barcode_more);
+        if apprewrite_platform::HAS_NATIVE_NAV {
+            widgets::toggle(ui, "Haptics", &mut haptics);
+            widgets::caption(ui, "Light taps from the tab bar, controls and sliders.");
+        }
     });
+    if haptics != state.haptics() {
+        state.set_haptics(haptics);
+    }
     if barcode_home != state.show_barcode_home() {
         state.set_show_barcode_home(barcode_home);
     }
@@ -65,10 +73,12 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         splash_editor(ui, state);
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if theme::small_button(ui, "Replace…") {
+            if widgets::glass_button_labelled(ui, "Replace…", "", "Replace…") {
                 splash_action = Some(true);
             }
-            if state.splash_gif().is_some() && theme::small_button(ui, "Use default") {
+            if state.splash_gif().is_some()
+                && widgets::glass_button_labelled(ui, "Use default", "", "Use default")
+            {
                 splash_action = Some(false);
             }
         });
@@ -350,7 +360,8 @@ fn splash_editor(ui: &mut Ui, state: &mut AppState) {
         pan.x.round().clamp(-100.0, 100.0) as i16,
         pan.y.round().clamp(-100.0, 100.0) as i16,
     );
-    let interacting = ui.input(|input| input.pointer.any_down() || input.any_touches());
+    let interacting = ui.input(|input| input.pointer.any_down() || input.any_touches())
+        || widgets::native_slider_busy(ui.ctx());
     if interacting {
         ui.data_mut(|data| {
             data.insert_temp(scale_id, scale);
@@ -417,52 +428,18 @@ fn slider_field(
     });
     ui.add_space(2.0);
     ui.horizontal(|ui| {
-        if theme::small_button(ui, "−") {
+        if widgets::glass_button_labelled(ui, "", "minus", "−") {
             *value = ((*value / 5.0).ceil() * 5.0 - 5.0).max(min);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if theme::small_button(ui, "+") {
+            if widgets::glass_button_labelled(ui, "", "plus", "+") {
                 *value = ((*value / 5.0).floor() * 5.0 + 5.0).min(max);
             }
             let width = ui.available_width().max(60.0);
-            slider_track(ui, value, min, max, width);
+            widgets::slider(ui, value, (min, max), 5.0, width);
         });
     });
     reset
-}
-
-/// Rounded track with a filled portion and a draggable knob.
-fn slider_track(ui: &mut Ui, value: &mut f32, min: f32, max: f32, width: f32) {
-    let (rect, response) = ui.allocate_exact_size(
-        egui::vec2(width, theme::TOUCH),
-        egui::Sense::click_and_drag(),
-    );
-    let radius = 11.0;
-    let left = rect.left() + radius;
-    let right = rect.right() - radius;
-    if let Some(pos) = response.interact_pointer_pos() {
-        let t = ((pos.x - left) / (right - left)).clamp(0.0, 1.0);
-        *value = (min + t * (max - min)).round();
-    }
-    let t = ((*value - min) / (max - min)).clamp(0.0, 1.0);
-    let knob_x = left + (right - left) * t;
-    let y = rect.center().y;
-    let painter = ui.painter();
-    let track = egui::Rect::from_min_max(egui::pos2(left, y - 3.0), egui::pos2(right, y + 3.0));
-    painter.rect_filled(track, 3.0, theme::divider());
-    let filled = egui::Rect::from_min_max(track.min, egui::pos2(knob_x, track.max.y));
-    painter.rect_filled(filled, 3.0, theme::primary());
-    let knob_radius = if response.dragged() {
-        radius + 2.0
-    } else {
-        radius
-    };
-    painter.circle(
-        egui::pos2(knob_x, y),
-        knob_radius,
-        theme::primary(),
-        egui::Stroke::new(3.0, theme::surface()),
-    );
 }
 
 /// A phone-shaped miniature of the Attendance page splash, drawn with the

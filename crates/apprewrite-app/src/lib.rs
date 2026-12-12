@@ -5,6 +5,7 @@
 
 pub mod app;
 pub mod color_themes;
+pub mod kit;
 pub mod loaders;
 pub mod screens;
 pub mod updater;

@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::scan::ScanOptions;
-use crate::{GlassButton, GlassSegments, GlassSwitch, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
+use crate::{GlassButton, GlassPill, GlassSegments, GlassSlider, GlassSwitch, Haptic, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
 
 unsafe extern "C" {
     fn npgo_ios_log(level: i32, tag: *const c_char, msg: *const c_char);
@@ -57,6 +57,15 @@ unsafe extern "C" {
     fn npgo_ios_set_glass_buttons(buttons: *const RawGlassButton, count: i32, dark: bool);
     fn npgo_ios_set_glass_refraction(percent: i32);
     fn npgo_ios_set_glass_switches(switches: *const RawGlassSwitch, count: i32, dark: bool);
+    fn npgo_ios_set_glass_pills(pills: *const RawGlassPill, count: i32, accent: u32, dark: bool);
+    fn npgo_ios_set_glass_sliders(
+        sliders: *const RawGlassSlider,
+        count: i32,
+        accent: u32,
+        dark: bool,
+    );
+    fn npgo_ios_set_haptics_enabled(enabled: bool);
+    fn npgo_ios_haptic(kind: i32);
     fn npgo_ios_system_font(buffer: *mut u8, capacity: usize) -> usize;
     #[allow(clippy::too_many_arguments)]
     fn npgo_ios_render_symbol(
@@ -834,6 +843,145 @@ pub extern "C" fn npgo_ios_on_glass_switch(id: u32, on: i32) {
         Err(poisoned) => poisoned.into_inner().push((id, on != 0)),
     }
     super::wake_ui();
+}
+
+// --- Native pills (text / menu buttons), sliders and haptics ----------------------------------
+
+/// Mirrors `NpgoGlassPill` in `npgo_bridge.h`.
+#[repr(C)]
+struct RawGlassPill {
+    id: u32,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    alpha: f32,
+    prominent: i32,
+    label: *const c_char,
+    symbol: *const c_char,
+    menu: *const c_char,
+}
+
+/// Replace the set of native glass pills (an empty slice removes them all).
+pub fn set_glass_pills(pills: &[GlassPill], accent: [u8; 4], dark: bool) {
+    let text = |value: &str| CString::new(value.replace('\0', "")).unwrap_or_default();
+    let strings: Vec<(CString, CString, CString)> = pills
+        .iter()
+        .map(|pill| (text(&pill.label), text(&pill.symbol), text(&pill.menu)))
+        .collect();
+    let raw: Vec<RawGlassPill> = pills
+        .iter()
+        .zip(strings.iter())
+        .map(|(pill, (label, symbol, menu))| RawGlassPill {
+            id: pill.id,
+            x: pill.x,
+            y: pill.y,
+            width: pill.width,
+            height: pill.height,
+            alpha: pill.alpha.clamp(0.0, 1.0),
+            prominent: i32::from(pill.prominent),
+            label: label.as_ptr(),
+            symbol: symbol.as_ptr(),
+            menu: menu.as_ptr(),
+        })
+        .collect();
+    // SAFETY: `raw` and `strings` outlive the call; Swift copies what it keeps.
+    unsafe { npgo_ios_set_glass_pills(raw.as_ptr(), raw.len() as i32, pack_rgba(accent), dark) };
+}
+
+static GLASS_MENU_PICKS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
+/// `(pill id, picked menu index)` since the last call, oldest first.
+pub fn take_glass_menu_picks() -> Vec<(u32, usize)> {
+    match GLASS_MENU_PICKS.lock() {
+        Ok(mut picks) => std::mem::take(&mut *picks),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_glass_menu(id: u32, index: i32) {
+    if let Ok(index) = usize::try_from(index) {
+        match GLASS_MENU_PICKS.lock() {
+            Ok(mut picks) => picks.push((id, index)),
+            Err(poisoned) => poisoned.into_inner().push((id, index)),
+        }
+        super::wake_ui();
+    }
+}
+
+/// Mirrors `NpgoGlassSlider` in `npgo_bridge.h`.
+#[repr(C)]
+struct RawGlassSlider {
+    id: u32,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
+    alpha: f32,
+    min: f32,
+    max: f32,
+    value: f32,
+    step: f32,
+}
+
+/// Replace the set of native sliders (an empty slice removes them all).
+pub fn set_glass_sliders(sliders: &[GlassSlider], accent: [u8; 4], dark: bool) {
+    let raw: Vec<RawGlassSlider> = sliders
+        .iter()
+        .map(|s| RawGlassSlider {
+            id: s.id,
+            x: s.x,
+            y: s.y,
+            width: s.width,
+            height: s.height,
+            alpha: s.alpha.clamp(0.0, 1.0),
+            min: s.min,
+            max: s.max,
+            value: s.value,
+            step: s.step.max(0.0),
+        })
+        .collect();
+    // SAFETY: `raw` outlives the call; Swift copies what it keeps.
+    unsafe { npgo_ios_set_glass_sliders(raw.as_ptr(), raw.len() as i32, pack_rgba(accent), dark) };
+}
+
+static GLASS_SLIDERS: Mutex<Vec<(u32, f32)>> = Mutex::new(Vec::new());
+
+/// `(slider id, new value)` since the last call, oldest first.
+pub fn take_glass_slider_changes() -> Vec<(u32, f32)> {
+    match GLASS_SLIDERS.lock() {
+        Ok(mut changes) => std::mem::take(&mut *changes),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_glass_slider(id: u32, value: f32) {
+    if !value.is_finite() {
+        return;
+    }
+    match GLASS_SLIDERS.lock() {
+        Ok(mut changes) => changes.push((id, value)),
+        Err(poisoned) => poisoned.into_inner().push((id, value)),
+    }
+    super::wake_ui();
+}
+
+/// Turn haptic feedback on or off for the native controls and the tab bar.
+pub fn set_haptics_enabled(enabled: bool) {
+    // SAFETY: plain boolean argument.
+    unsafe { npgo_ios_set_haptics_enabled(enabled) };
+}
+
+/// Fire one haptic (does nothing while haptics are off).
+pub fn haptic(kind: Haptic) {
+    let code = match kind {
+        Haptic::Selection => 0,
+        Haptic::Light => 1,
+    };
+    // SAFETY: plain integer argument; Swift hops to the main thread itself.
+    unsafe { npgo_ios_haptic(code) };
 }
 
 // --- System font and SF Symbols --------------------------------------------------------

@@ -1215,6 +1215,19 @@ impl AppState {
         self.persist_settings();
     }
 
+    /// Whether native controls and the tab bar give haptic feedback.
+    pub fn haptics(&self) -> bool {
+        self.settings.haptics
+    }
+
+    pub fn set_haptics(&mut self, on: bool) {
+        if self.settings.haptics == on {
+            return;
+        }
+        self.settings.haptics = on;
+        self.persist_settings();
+    }
+
     pub fn set_show_oal(&mut self, visible: bool) {
         if self.settings.show_oal == visible {
             return;
@@ -1505,6 +1518,16 @@ impl AppState {
     /// The active route.
     pub fn screen(&self) -> &Screen {
         &self.screen
+    }
+
+    /// Run `draw` as if `screen` were the active route, then put the real route back. Used
+    /// only to paint the page that sits behind a sliding page or a sheet; it never touches
+    /// history and the caller must not navigate from inside.
+    pub fn with_screen_shown<R>(&mut self, screen: Screen, draw: impl FnOnce(&mut Self) -> R) -> R {
+        let real = std::mem::replace(&mut self.screen, screen);
+        let result = draw(self);
+        self.screen = real;
+        result
     }
 
     /// Prior routes, oldest first. `navigate` remains the only route-changing

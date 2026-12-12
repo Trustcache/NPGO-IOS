@@ -137,7 +137,7 @@ final class GlassSegmentLayer {
         control.addAction(
             UIAction { [weak control] _ in
                 guard let control else { return }
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Haptics.selection()
                 npgo_ios_on_glass_segment(id, Int32(control.selectedSegmentIndex))
             },
             for: .valueChanged

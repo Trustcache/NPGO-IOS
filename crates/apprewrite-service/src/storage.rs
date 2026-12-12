@@ -366,6 +366,8 @@ pub struct SettingsFile {
     /// iOS Liquid Glass: how strongly the glass lens bends and magnifies what is under it,
     /// 0 to 100 percent.
     pub glass_refraction: u8,
+    /// iOS: light taps and ticks from the native controls and the tab bar.
+    pub haptics: bool,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -410,6 +412,7 @@ impl Default for SettingsFile {
             access_migrated: false,
             liquid_glass: true,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
+            haptics: true,
         }
     }
 }
@@ -977,6 +980,7 @@ mod tests {
             access_migrated: false,
             liquid_glass: true,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
+            haptics: true,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1193,6 +1197,7 @@ mod tests {
             access_migrated: false,
             liquid_glass: true,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
+            haptics: true,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1302,6 +1307,7 @@ mod tests {
                 access_migrated: false,
                 liquid_glass: true,
                 glass_refraction: DEFAULT_GLASS_REFRACTION,
+                haptics: true,
             },
         )
         .unwrap();

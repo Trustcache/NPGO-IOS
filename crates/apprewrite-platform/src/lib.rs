@@ -339,6 +339,52 @@ pub struct GlassSwitch {
     pub on: bool,
 }
 
+/// A native glass button with a text label and/or an SF Symbol, optionally opening a menu.
+/// The rect is the button's frame in egui points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GlassPill {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub alpha: f32,
+    /// Title; empty for a symbol-only button.
+    pub label: String,
+    /// SF Symbol name; empty for a text-only button.
+    pub symbol: String,
+    /// Menu entries, one per line: `A\ttitle` (action), `0\ttitle` / `1\ttitle` (a toggle that
+    /// is off / on) and `-` (starts a new group). Empty = a plain tap button.
+    pub menu: String,
+    /// The accent-tinted glass variant (the primary action).
+    pub prominent: bool,
+}
+
+/// A native slider floated over the egui view for one frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassSlider {
+    pub id: u32,
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub alpha: f32,
+    pub min: f32,
+    pub max: f32,
+    pub value: f32,
+    /// 0 = continuous; otherwise the slider snaps (and ticks) at this step.
+    pub step: f32,
+}
+
+/// Kinds of haptic feedback the app asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Haptic {
+    /// The soft tick of a selection changing (tabs, segments, slider steps).
+    Selection,
+    /// A light tap (buttons).
+    Light,
+}
+
 /// An SF Symbol rendered by the system: white on transparent, premultiplied RGBA.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SymbolBitmap {
@@ -375,6 +421,37 @@ pub use ios::{
     take_glass_segment_picks, take_glass_switch_changes, take_glass_taps, take_native_nav_tap,
     take_swipe_back_events,
 };
+#[cfg(target_os = "ios")]
+pub use ios::{
+    haptic, set_glass_pills, set_glass_sliders, set_haptics_enabled, take_glass_menu_picks,
+    take_glass_slider_changes,
+};
+
+/// No native pills off iOS: the egui buttons are used.
+#[cfg(not(target_os = "ios"))]
+pub fn set_glass_pills(_pills: &[GlassPill], _accent: [u8; 4], _dark: bool) {}
+
+/// `(pill id, picked menu index)` pairs from native menu buttons.
+#[cfg(not(target_os = "ios"))]
+pub fn take_glass_menu_picks() -> Vec<(u32, usize)> {
+    Vec::new()
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn set_glass_sliders(_sliders: &[GlassSlider], _accent: [u8; 4], _dark: bool) {}
+
+/// `(slider id, new value)` pairs from native sliders.
+#[cfg(not(target_os = "ios"))]
+pub fn take_glass_slider_changes() -> Vec<(u32, f32)> {
+    Vec::new()
+}
+
+/// Haptics exist only on iOS here.
+#[cfg(not(target_os = "ios"))]
+pub fn set_haptics_enabled(_enabled: bool) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn haptic(_kind: Haptic) {}
 
 /// No native switches off iOS: the egui switch is used.
 #[cfg(not(target_os = "ios"))]

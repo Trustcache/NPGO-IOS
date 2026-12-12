@@ -1,7 +1,8 @@
 //! Exam results: semester summary, GPA metrics and module grades.
 
-use egui::Ui;
+use egui::{Color32, Ui};
 
+use crate::kit::{self, Glyph, Row, Trailing};
 use crate::loaders;
 use crate::widgets::{self, HeaderAction, Icon};
 use apprewrite_api::Screen;
@@ -38,104 +39,117 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     }
 
     let result = state.view().exam.clone();
-    widgets::card(ui, |ui| {
-        widgets::card_heading(
-            ui,
-            Icon::Document,
-            if result.career.is_empty() {
-                "Exam results"
-            } else {
-                &result.career
-            },
-            &result.semester,
-        );
-        ui.add_space(12.0);
-        if !result.program.is_empty() {
-            widgets::labelled(ui, "Programme", &result.program);
-        }
-        if !result.exam_date.is_empty() {
-            widgets::labelled(ui, "Exam period", &result.exam_date);
-        }
-        if !result.credits.is_empty() {
-            widgets::labelled(ui, "Credits", &result.credits);
-        }
-    });
-    ui.add_space(10.0);
+    let blue = Color32::from_rgb(10, 132, 255);
+    let details = [result.program.trim(), result.exam_date.trim()]
+        .iter()
+        .copied()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    kit::hero_card(
+        ui,
+        Glyph {
+            symbol: "graduationcap.fill",
+            fallback: Icon::Document,
+            tint: blue,
+        },
+        if result.career.trim().is_empty() {
+            "Exam results"
+        } else {
+            result.career.trim()
+        },
+        result.semester.trim(),
+        &details,
+    );
 
-    ui.columns(3, |cols| {
-        widgets::metric(
-            &mut cols[0],
+    kit::section_title(ui, "GPA");
+    let gpa = [
+        (
             "Current GPA",
-            value_or_dash(&result.curr_gpa),
-            theme::primary_text(),
-        );
-        widgets::metric(
-            &mut cols[1],
+            "chart.line.uptrend.xyaxis",
+            Icon::Info,
+            blue,
+            &result.curr_gpa,
+        ),
+        (
             "Cumulative GPA",
-            value_or_dash(&result.cum_gpa),
-            theme::info(),
-        );
-        widgets::metric(
-            &mut cols[2],
+            "chart.bar.fill",
+            Icon::Info,
+            Color32::from_rgb(94, 92, 230),
+            &result.cum_gpa,
+        ),
+        (
             "Graduating GPA",
-            value_or_dash(&result.grad_gpa),
-            theme::success(),
-        );
+            "checkmark.seal.fill",
+            Icon::Info,
+            Color32::from_rgb(48, 209, 88),
+            &result.grad_gpa,
+        ),
+    ];
+    kit::group(ui, |ui| {
+        for (index, (title, symbol, fallback, tint, value)) in gpa.iter().enumerate() {
+            if index > 0 {
+                kit::separator(ui, kit::GLYPH_INSET);
+            }
+            kit::row(
+                ui,
+                &Row {
+                    glyph: Some(Glyph {
+                        symbol,
+                        fallback: *fallback,
+                        tint: *tint,
+                    }),
+                    title,
+                    subtitle: "",
+                    trailing: Trailing::Value(value_or_dash(value)),
+                },
+            );
+        }
+        if !result.credits.trim().is_empty() {
+            kit::separator(ui, kit::GLYPH_INSET);
+            kit::row(
+                ui,
+                &Row {
+                    glyph: Some(Glyph {
+                        symbol: "text.book.closed.fill",
+                        fallback: Icon::Document,
+                        tint: Color32::from_rgb(255, 159, 10),
+                    }),
+                    title: "Credits",
+                    subtitle: "",
+                    trailing: Trailing::Value(result.credits.trim()),
+                },
+            );
+        }
     });
 
-    theme::section(ui, "Module results");
+    kit::section_title(ui, "Module results");
     if result.modules.is_empty() {
         widgets::empty(ui, &super::empty_hint(&state.view().source, "exam results"));
     } else {
-        for module in &result.modules {
-            widgets::card(ui, |ui| {
-                let width = ui.available_width();
-                ui.horizontal_top(|ui| {
-                    // The 64pt pill slot plus item spacing keeps the card
-                    // content-height; the slot also stops right_to_left from
-                    // expanding to the remaining vertical space.
-                    let text_width = (width - 64.0 - ui.spacing().item_spacing.x).max(1.0);
-                    ui.allocate_ui_with_layout(
-                        egui::Vec2::new(text_width, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            // Take the full text column so the grade slot starts
-                            // at a fixed x in every row; a short module name would
-                            // otherwise drag the pill left.
-                            ui.set_min_width(text_width);
-                            ui.set_max_width(text_width);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&module.name)
-                                        .font(theme::font_semi(14.5))
-                                        .color(theme::text_strong()),
-                                )
-                                .wrap(),
-                            );
-                            if !module.code.is_empty() {
-                                widgets::caption(ui, &module.code);
-                            }
-                            if !module.credits.is_empty() {
-                                widgets::caption(ui, &format!("{} credits", module.credits));
-                            }
-                        },
-                    );
-                    ui.allocate_ui_with_layout(
-                        egui::Vec2::new(64.0, 26.0),
-                        egui::Layout::right_to_left(egui::Align::Center),
-                        |ui| {
-                            widgets::pill(
-                                ui,
-                                value_or_dash(&module.grade),
-                                theme::primary_tint(),
-                                theme::primary_text(),
-                            );
-                        },
-                    );
-                });
-            });
-            ui.add_space(8.0);
-        }
+        kit::group(ui, |ui| {
+            for (index, module) in result.modules.iter().enumerate() {
+                if index > 0 {
+                    kit::separator(ui, 0.0);
+                }
+                let mut detail = Vec::new();
+                if !module.code.trim().is_empty() {
+                    detail.push(module.code.trim().to_owned());
+                }
+                if !module.credits.trim().is_empty() {
+                    detail.push(format!("{} credits", module.credits.trim()));
+                }
+                kit::row(
+                    ui,
+                    &Row {
+                        glyph: None,
+                        title: module.name.trim(),
+                        subtitle: &detail.join(" · "),
+                        trailing: Trailing::Pill(value_or_dash(&module.grade)),
+                    },
+                );
+            }
+        });
     }
     super::status(ui, state);
     None
