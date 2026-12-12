@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::scan::ScanOptions;
-use crate::{GlassButton, GlassPill, GlassSegments, GlassSlider, GlassSwitch, Haptic, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
+use crate::{GlassBackdrop, GlassButton, GlassPill, GlassSegments, GlassSlider, GlassSwitch, Haptic, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
 
 unsafe extern "C" {
     fn npgo_ios_log(level: i32, tag: *const c_char, msg: *const c_char);
@@ -62,6 +62,15 @@ unsafe extern "C" {
         sliders: *const RawGlassSlider,
         count: i32,
         accent: u32,
+        dark: bool,
+    );
+    fn npgo_ios_set_glass_backdrop(
+        visible: bool,
+        x: f32,
+        y: f32,
+        width: f32,
+        height: f32,
+        radius: f32,
         dark: bool,
     );
     fn npgo_ios_set_haptics_enabled(enabled: bool);
@@ -966,6 +975,16 @@ pub extern "C" fn npgo_ios_on_glass_slider(id: u32, value: f32) {
         Err(poisoned) => poisoned.into_inner().push((id, value)),
     }
     super::wake_ui();
+}
+
+/// Show (or, with `None`, remove) the blurred backdrop behind a dialog. The rect is the
+/// dialog itself, which stays sharp.
+pub fn set_glass_backdrop(backdrop: Option<GlassBackdrop>, dark: bool) {
+    let b = backdrop.unwrap_or(GlassBackdrop { x: 0.0, y: 0.0, width: 0.0, height: 0.0, radius: 0.0 });
+    // SAFETY: plain scalar arguments.
+    unsafe {
+        npgo_ios_set_glass_backdrop(backdrop.is_some(), b.x, b.y, b.width, b.height, b.radius, dark)
+    };
 }
 
 /// Turn haptic feedback on or off for the native controls and the tab bar.

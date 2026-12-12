@@ -820,6 +820,7 @@ struct GlassFrame {
     switches: Vec<apprewrite_platform::GlassSwitch>,
     pills: Vec<apprewrite_platform::GlassPill>,
     sliders: Vec<apprewrite_platform::GlassSlider>,
+    backdrop: Option<apprewrite_platform::GlassBackdrop>,
     taps: Vec<u32>,
     picks: Vec<(u32, usize)>,
     switch_changes: Vec<(u32, bool)>,
@@ -883,7 +884,7 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             apprewrite_platform::set_glass_refraction(refraction);
         }
     });
-    let (buttons, segments, switches, pills, sliders) = GLASS.with(|glass| {
+    let (buttons, segments, switches, pills, sliders, backdrop) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.suspended = false;
         (
@@ -892,8 +893,10 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             std::mem::take(&mut glass.switches),
             std::mem::take(&mut glass.pills),
             std::mem::take(&mut glass.sliders),
+            glass.backdrop.take(),
         )
     });
+    apprewrite_platform::set_glass_backdrop(backdrop, dark);
     apprewrite_platform::set_glass_buttons(&buttons, dark);
     apprewrite_platform::set_glass_switches(&switches, dark);
     let accent = theme::accent();
@@ -2369,9 +2372,15 @@ pub fn modal<R>(
     ctx.options_mut(|options| {
         options.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never;
     });
-    let response = egui::Modal::new(modal_id)
-        .area(area)
-        .frame(modal_frame())
+    // With Liquid Glass the page behind is blurred natively, so egui only adds a faint scrim.
+    let native_blur = apprewrite_platform::HAS_NATIVE_NAV
+        && GLASS.with(|glass| glass.borrow().enabled)
+        && theme::glass_skin();
+    let mut modal = egui::Modal::new(modal_id).area(area).frame(modal_frame());
+    if native_blur {
+        modal = modal.backdrop_color(Color32::TRANSPARENT);
+    }
+    let response = modal
         .show(ctx, |ui| {
             ui.set_width(width);
             // Once the form fits, disable drag scrolling entirely. Otherwise a
@@ -2396,6 +2405,18 @@ pub fn modal<R>(
     ctx.options_mut(|options| {
         options.input_options.surrender_focus_on = egui::SurrenderFocusOn::default();
     });
+    if native_blur {
+        let rect = response.response.rect;
+        GLASS.with(|glass| {
+            glass.borrow_mut().backdrop = Some(apprewrite_platform::GlassBackdrop {
+                x: rect.left(),
+                y: rect.top(),
+                width: rect.width(),
+                height: rect.height(),
+                radius: 32.0,
+            });
+        });
+    }
     let dismiss = response.should_close();
     (response.inner, dismiss)
 }

@@ -80,7 +80,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
     func apply(_ config: Config) {
         guard config.visible, let host = LiquidGlass.hostView() else {
             // Hidden, or a full-screen sheet (sign-in, scanner) covers the app.
-            bar?.isHidden = true
+            fadeOut()
             applied = nil
             return
         }
@@ -92,9 +92,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
             // Keep the bar above every other native control.
             host.bringSubviewToFront(view)
         }
-        if view.isHidden {
-            view.isHidden = false
-        }
+        fadeIn(view)
         if applied == config {
             return
         }
@@ -109,6 +107,39 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         }
         wantedSelection = config.selected
         showWantedSelection(on: view)
+    }
+
+    /// The bar eases away (a sheet or dialog opening) instead of vanishing in one frame.
+    private var fadingOut = false
+
+    private func fadeOut() {
+        guard let view = bar, !view.isHidden, !fadingOut else { return }
+        fadingOut = true
+        UIView.animate(
+            withDuration: 0.18, delay: 0, options: [.curveEaseIn, .allowUserInteraction],
+            animations: { view.alpha = 0 },
+            completion: { [weak self] _ in
+                guard let self, self.fadingOut else { return }
+                self.fadingOut = false
+                view.isHidden = true
+            }
+        )
+    }
+
+    private func fadeIn(_ view: UITabBar) {
+        if fadingOut {
+            fadingOut = false
+            view.layer.removeAllAnimations()
+        }
+        if view.isHidden {
+            view.alpha = 0
+            view.isHidden = false
+        }
+        if view.alpha < 1 {
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                view.alpha = 1
+            }
+        }
     }
 
     private func makeBar() -> UITabBar {

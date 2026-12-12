@@ -423,9 +423,23 @@ pub use ios::{
 };
 #[cfg(target_os = "ios")]
 pub use ios::{
-    haptic, set_glass_pills, set_glass_sliders, set_haptics_enabled, take_glass_menu_picks,
-    take_glass_slider_changes,
+    haptic, set_glass_backdrop, set_glass_pills, set_glass_sliders, set_haptics_enabled,
+    take_glass_menu_picks, take_glass_slider_changes,
 };
+
+/// A real blur of the page behind a dialog, with a hole for the dialog itself.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct GlassBackdrop {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+    pub radius: f32,
+}
+
+/// No native blur off iOS: the dialog keeps its plain egui scrim.
+#[cfg(not(target_os = "ios"))]
+pub fn set_glass_backdrop(_backdrop: Option<GlassBackdrop>, _dark: bool) {}
 
 /// No native pills off iOS: the egui buttons are used.
 #[cfg(not(target_os = "ios"))]

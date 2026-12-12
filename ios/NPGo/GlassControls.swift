@@ -450,3 +450,88 @@ final class GlassSliderLayer {
         return slider
     }
 }
+
+// MARK: - Blurred backdrop behind dialogs
+//
+// A dialog is drawn by egui, so the blur cannot sit behind it. Instead one native blur view
+// covers the whole screen except the dialog's own rect (a rounded hole in its mask), which is
+// how iOS alerts blur the page behind them. The dialog stays sharp and egui keeps all touches.
+
+@_cdecl("npgo_ios_set_glass_backdrop")
+public func npgo_ios_set_glass_backdrop(
+    _ visible: Bool,
+    _ x: Float,
+    _ y: Float,
+    _ width: Float,
+    _ height: Float,
+    _ radius: Float,
+    _ dark: Bool
+) {
+    let hole = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+    let corner = CGFloat(radius)
+    let run = { GlassBackdropLayer.shared.apply(visible: visible, hole: hole, radius: corner, dark: dark) }
+    if Thread.isMainThread { run() } else { DispatchQueue.main.async { run() } }
+}
+
+final class GlassBackdropLayer {
+    static let shared = GlassBackdropLayer()
+
+    private var blur: UIVisualEffectView?
+    private let dim = UIView()
+    private let mask = CAShapeLayer()
+    private var shown = false
+
+    func apply(visible: Bool, hole: CGRect, radius: CGFloat, dark: Bool) {
+        if !visible {
+            hide()
+            return
+        }
+        guard let host = LiquidGlass.hostView() else { return }
+        let view = blur ?? makeView()
+        if view.superview !== host {
+            host.addSubview(view)
+        }
+        host.bringSubviewToFront(view)
+        view.frame = host.bounds
+        view.overrideUserInterfaceStyle = dark ? .dark : .light
+        dim.frame = view.bounds
+        dim.backgroundColor = UIColor.black.withAlphaComponent(dark ? 0.32 : 0.16)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let path = UIBezierPath(rect: view.bounds)
+        path.append(UIBezierPath(roundedRect: hole, cornerRadius: radius))
+        mask.frame = view.bounds
+        mask.path = path.cgPath
+        mask.fillRule = .evenOdd
+        CATransaction.commit()
+        if !shown {
+            shown = true
+            view.layer.removeAllAnimations()
+            view.alpha = 0
+            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                view.alpha = 1
+            }
+        }
+    }
+
+    private func hide() {
+        guard shown, let view = blur else { return }
+        shown = false
+        UIView.animate(
+            withDuration: 0.2, delay: 0, options: [.curveEaseIn, .allowUserInteraction],
+            animations: { view.alpha = 0 },
+            completion: { [weak self] _ in
+                if self?.shown == false { view.removeFromSuperview() }
+            }
+        )
+    }
+
+    private func makeView() -> UIVisualEffectView {
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        view.isUserInteractionEnabled = false
+        view.contentView.addSubview(dim)
+        view.layer.mask = mask
+        blur = view
+        return view
+    }
+}

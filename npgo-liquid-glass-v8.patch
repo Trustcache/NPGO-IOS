@@ -1,0 +1,304 @@
+diff --git a/crates/apprewrite-app/src/widgets.rs b/crates/apprewrite-app/src/widgets.rs
+index e533b4c..30f0989 100644
+--- a/crates/apprewrite-app/src/widgets.rs
++++ b/crates/apprewrite-app/src/widgets.rs
+@@ -820,6 +820,7 @@ struct GlassFrame {
+     switches: Vec<apprewrite_platform::GlassSwitch>,
+     pills: Vec<apprewrite_platform::GlassPill>,
+     sliders: Vec<apprewrite_platform::GlassSlider>,
++    backdrop: Option<apprewrite_platform::GlassBackdrop>,
+     taps: Vec<u32>,
+     picks: Vec<(u32, usize)>,
+     switch_changes: Vec<(u32, bool)>,
+@@ -883,7 +884,7 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
+             apprewrite_platform::set_glass_refraction(refraction);
+         }
+     });
+-    let (buttons, segments, switches, pills, sliders) = GLASS.with(|glass| {
++    let (buttons, segments, switches, pills, sliders, backdrop) = GLASS.with(|glass| {
+         let mut glass = glass.borrow_mut();
+         glass.suspended = false;
+         (
+@@ -892,8 +893,10 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
+             std::mem::take(&mut glass.switches),
+             std::mem::take(&mut glass.pills),
+             std::mem::take(&mut glass.sliders),
++            glass.backdrop.take(),
+         )
+     });
++    apprewrite_platform::set_glass_backdrop(backdrop, dark);
+     apprewrite_platform::set_glass_buttons(&buttons, dark);
+     apprewrite_platform::set_glass_switches(&switches, dark);
+     let accent = theme::accent();
+@@ -2369,9 +2372,15 @@ pub fn modal<R>(
+     ctx.options_mut(|options| {
+         options.input_options.surrender_focus_on = egui::SurrenderFocusOn::Never;
+     });
+-    let response = egui::Modal::new(modal_id)
+-        .area(area)
+-        .frame(modal_frame())
++    // With Liquid Glass the page behind is blurred natively, so egui only adds a faint scrim.
++    let native_blur = apprewrite_platform::HAS_NATIVE_NAV
++        && GLASS.with(|glass| glass.borrow().enabled)
++        && theme::glass_skin();
++    let mut modal = egui::Modal::new(modal_id).area(area).frame(modal_frame());
++    if native_blur {
++        modal = modal.backdrop_color(Color32::TRANSPARENT);
++    }
++    let response = modal
+         .show(ctx, |ui| {
+             ui.set_width(width);
+             // Once the form fits, disable drag scrolling entirely. Otherwise a
+@@ -2396,6 +2405,18 @@ pub fn modal<R>(
+     ctx.options_mut(|options| {
+         options.input_options.surrender_focus_on = egui::SurrenderFocusOn::default();
+     });
++    if native_blur {
++        let rect = response.response.rect;
++        GLASS.with(|glass| {
++            glass.borrow_mut().backdrop = Some(apprewrite_platform::GlassBackdrop {
++                x: rect.left(),
++                y: rect.top(),
++                width: rect.width(),
++                height: rect.height(),
++                radius: 32.0,
++            });
++        });
++    }
+     let dismiss = response.should_close();
+     (response.inner, dismiss)
+ }
+diff --git a/crates/apprewrite-platform/src/ios.rs b/crates/apprewrite-platform/src/ios.rs
+index bd0507f..e26f3b2 100644
+--- a/crates/apprewrite-platform/src/ios.rs
++++ b/crates/apprewrite-platform/src/ios.rs
+@@ -7,7 +7,7 @@ use std::sync::Mutex;
+ use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+ 
+ use crate::scan::ScanOptions;
+-use crate::{GlassButton, GlassPill, GlassSegments, GlassSlider, GlassSwitch, Haptic, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
++use crate::{GlassBackdrop, GlassButton, GlassPill, GlassSegments, GlassSlider, GlassSwitch, Haptic, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
+ 
+ unsafe extern "C" {
+     fn npgo_ios_log(level: i32, tag: *const c_char, msg: *const c_char);
+@@ -64,6 +64,15 @@ unsafe extern "C" {
+         accent: u32,
+         dark: bool,
+     );
++    fn npgo_ios_set_glass_backdrop(
++        visible: bool,
++        x: f32,
++        y: f32,
++        width: f32,
++        height: f32,
++        radius: f32,
++        dark: bool,
++    );
+     fn npgo_ios_set_haptics_enabled(enabled: bool);
+     fn npgo_ios_haptic(kind: i32);
+     fn npgo_ios_system_font(buffer: *mut u8, capacity: usize) -> usize;
+@@ -968,6 +977,16 @@ pub extern "C" fn npgo_ios_on_glass_slider(id: u32, value: f32) {
+     super::wake_ui();
+ }
+ 
++/// Show (or, with `None`, remove) the blurred backdrop behind a dialog. The rect is the
++/// dialog itself, which stays sharp.
++pub fn set_glass_backdrop(backdrop: Option<GlassBackdrop>, dark: bool) {
++    let b = backdrop.unwrap_or(GlassBackdrop { x: 0.0, y: 0.0, width: 0.0, height: 0.0, radius: 0.0 });
++    // SAFETY: plain scalar arguments.
++    unsafe {
++        npgo_ios_set_glass_backdrop(backdrop.is_some(), b.x, b.y, b.width, b.height, b.radius, dark)
++    };
++}
++
+ /// Turn haptic feedback on or off for the native controls and the tab bar.
+ pub fn set_haptics_enabled(enabled: bool) {
+     // SAFETY: plain boolean argument.
+diff --git a/crates/apprewrite-platform/src/lib.rs b/crates/apprewrite-platform/src/lib.rs
+index cde8bc1..20969c8 100644
+--- a/crates/apprewrite-platform/src/lib.rs
++++ b/crates/apprewrite-platform/src/lib.rs
+@@ -423,10 +423,24 @@ pub use ios::{
+ };
+ #[cfg(target_os = "ios")]
+ pub use ios::{
+-    haptic, set_glass_pills, set_glass_sliders, set_haptics_enabled, take_glass_menu_picks,
+-    take_glass_slider_changes,
++    haptic, set_glass_backdrop, set_glass_pills, set_glass_sliders, set_haptics_enabled,
++    take_glass_menu_picks, take_glass_slider_changes,
+ };
+ 
++/// A real blur of the page behind a dialog, with a hole for the dialog itself.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct GlassBackdrop {
++    pub x: f32,
++    pub y: f32,
++    pub width: f32,
++    pub height: f32,
++    pub radius: f32,
++}
++
++/// No native blur off iOS: the dialog keeps its plain egui scrim.
++#[cfg(not(target_os = "ios"))]
++pub fn set_glass_backdrop(_backdrop: Option<GlassBackdrop>, _dark: bool) {}
++
+ /// No native pills off iOS: the egui buttons are used.
+ #[cfg(not(target_os = "ios"))]
+ pub fn set_glass_pills(_pills: &[GlassPill], _accent: [u8; 4], _dark: bool) {}
+diff --git a/ios/NPGo/GlassControls.swift b/ios/NPGo/GlassControls.swift
+index cf03b62..e1dee5a 100644
+--- a/ios/NPGo/GlassControls.swift
++++ b/ios/NPGo/GlassControls.swift
+@@ -450,3 +450,88 @@ final class GlassSliderLayer {
+         return slider
+     }
+ }
++
++// MARK: - Blurred backdrop behind dialogs
++//
++// A dialog is drawn by egui, so the blur cannot sit behind it. Instead one native blur view
++// covers the whole screen except the dialog's own rect (a rounded hole in its mask), which is
++// how iOS alerts blur the page behind them. The dialog stays sharp and egui keeps all touches.
++
++@_cdecl("npgo_ios_set_glass_backdrop")
++public func npgo_ios_set_glass_backdrop(
++    _ visible: Bool,
++    _ x: Float,
++    _ y: Float,
++    _ width: Float,
++    _ height: Float,
++    _ radius: Float,
++    _ dark: Bool
++) {
++    let hole = CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
++    let corner = CGFloat(radius)
++    let run = { GlassBackdropLayer.shared.apply(visible: visible, hole: hole, radius: corner, dark: dark) }
++    if Thread.isMainThread { run() } else { DispatchQueue.main.async { run() } }
++}
++
++final class GlassBackdropLayer {
++    static let shared = GlassBackdropLayer()
++
++    private var blur: UIVisualEffectView?
++    private let dim = UIView()
++    private let mask = CAShapeLayer()
++    private var shown = false
++
++    func apply(visible: Bool, hole: CGRect, radius: CGFloat, dark: Bool) {
++        if !visible {
++            hide()
++            return
++        }
++        guard let host = LiquidGlass.hostView() else { return }
++        let view = blur ?? makeView()
++        if view.superview !== host {
++            host.addSubview(view)
++        }
++        host.bringSubviewToFront(view)
++        view.frame = host.bounds
++        view.overrideUserInterfaceStyle = dark ? .dark : .light
++        dim.frame = view.bounds
++        dim.backgroundColor = UIColor.black.withAlphaComponent(dark ? 0.32 : 0.16)
++        CATransaction.begin()
++        CATransaction.setDisableActions(true)
++        let path = UIBezierPath(rect: view.bounds)
++        path.append(UIBezierPath(roundedRect: hole, cornerRadius: radius))
++        mask.frame = view.bounds
++        mask.path = path.cgPath
++        mask.fillRule = .evenOdd
++        CATransaction.commit()
++        if !shown {
++            shown = true
++            view.layer.removeAllAnimations()
++            view.alpha = 0
++            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
++                view.alpha = 1
++            }
++        }
++    }
++
++    private func hide() {
++        guard shown, let view = blur else { return }
++        shown = false
++        UIView.animate(
++            withDuration: 0.2, delay: 0, options: [.curveEaseIn, .allowUserInteraction],
++            animations: { view.alpha = 0 },
++            completion: { [weak self] _ in
++                if self?.shown == false { view.removeFromSuperview() }
++            }
++        )
++    }
++
++    private func makeView() -> UIVisualEffectView {
++        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
++        view.isUserInteractionEnabled = false
++        view.contentView.addSubview(dim)
++        view.layer.mask = mask
++        blur = view
++        return view
++    }
++}
+diff --git a/ios/NPGo/GlassNavBar.swift b/ios/NPGo/GlassNavBar.swift
+index 631eb07..e0e6fd9 100644
+--- a/ios/NPGo/GlassNavBar.swift
++++ b/ios/NPGo/GlassNavBar.swift
+@@ -80,7 +80,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
+     func apply(_ config: Config) {
+         guard config.visible, let host = LiquidGlass.hostView() else {
+             // Hidden, or a full-screen sheet (sign-in, scanner) covers the app.
+-            bar?.isHidden = true
++            fadeOut()
+             applied = nil
+             return
+         }
+@@ -92,9 +92,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
+             // Keep the bar above every other native control.
+             host.bringSubviewToFront(view)
+         }
+-        if view.isHidden {
+-            view.isHidden = false
+-        }
++        fadeIn(view)
+         if applied == config {
+             return
+         }
+@@ -111,6 +109,39 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
+         showWantedSelection(on: view)
+     }
+ 
++    /// The bar eases away (a sheet or dialog opening) instead of vanishing in one frame.
++    private var fadingOut = false
++
++    private func fadeOut() {
++        guard let view = bar, !view.isHidden, !fadingOut else { return }
++        fadingOut = true
++        UIView.animate(
++            withDuration: 0.18, delay: 0, options: [.curveEaseIn, .allowUserInteraction],
++            animations: { view.alpha = 0 },
++            completion: { [weak self] _ in
++                guard let self, self.fadingOut else { return }
++                self.fadingOut = false
++                view.isHidden = true
++            }
++        )
++    }
++
++    private func fadeIn(_ view: UITabBar) {
++        if fadingOut {
++            fadingOut = false
++            view.layer.removeAllAnimations()
++        }
++        if view.isHidden {
++            view.alpha = 0
++            view.isHidden = false
++        }
++        if view.alpha < 1 {
++            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
++                view.alpha = 1
++            }
++        }
++    }
++
+     private func makeBar() -> UITabBar {
+         let view = UITabBar()
+         view.translatesAutoresizingMaskIntoConstraints = false
