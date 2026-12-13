@@ -8,6 +8,7 @@ pub mod color_themes;
 pub mod kit;
 pub mod loaders;
 pub mod screens;
+pub mod sheet;
 pub mod updater;
 pub mod widgets;
 

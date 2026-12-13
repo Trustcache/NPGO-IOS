@@ -76,9 +76,16 @@ final class GlassButtonLayer {
         lastHost = host
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
+        // Views of other pages stay around hidden, so coming back to a tab reuses them instead of
+        // building (expensive) glass views again. Only a long tail is pruned.
         for id in stale {
-            views[id]?.removeFromSuperview()
-            views[id] = nil
+            views[id]?.isHidden = true
+        }
+        if views.count > 48 {
+            for id in stale {
+                views[id]?.removeFromSuperview()
+                views[id] = nil
+            }
         }
         for spec in specs {
             let view: any GlassHeaderButton

@@ -23,6 +23,16 @@ pub enum Trailing<'a> {
     Value(&'a str),
     /// A capsule, e.g. a grade.
     Pill(&'a str),
+    /// A disclosure arrow: the row opens something.
+    Chevron,
+    /// A coloured status capsule, e.g. "Present" in green.
+    Status(&'a str, Color32),
+}
+
+/// Something a row draws itself at its left end (a progress ring, say) in a square of `width`.
+pub struct Leading<'a> {
+    pub width: f32,
+    pub paint: &'a dyn Fn(&Ui, Rect),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -177,14 +187,21 @@ pub fn hero_card(ui: &mut Ui, glyph: Glyph, title: &str, chip: &str, description
 
 /// One row of a group. Returns the row's response.
 pub fn row(ui: &mut Ui, spec: &Row) -> egui::Response {
+    row_with(ui, spec, None)
+}
+
+/// A row with a custom leading element.
+pub fn row_with(ui: &mut Ui, spec: &Row, leading: Option<Leading>) -> egui::Response {
     let width = ui.available_width();
-    let glyph_width = if spec.glyph.is_some() {
+    let glyph_width = if let Some(leading) = &leading {
+        leading.width + GLYPH_GAP
+    } else if spec.glyph.is_some() {
         GLYPH_SLOT + GLYPH_GAP
     } else {
         0.0
     };
     let trailing_galley = match spec.trailing {
-        Trailing::None => None,
+        Trailing::None | Trailing::Chevron => None,
         Trailing::Value(text) => Some(ui.painter().layout_no_wrap(
             text.to_owned(),
             theme::font_bold(18.0),
@@ -195,10 +212,16 @@ pub fn row(ui: &mut Ui, spec: &Row) -> egui::Response {
             theme::font_semi(16.0),
             theme::primary_text(),
         )),
+        Trailing::Status(text, color) => Some(ui.painter().layout_no_wrap(
+            text.to_owned(),
+            theme::font_semi(14.5),
+            color,
+        )),
     };
     let trailing_width = match (&trailing_galley, spec.trailing) {
-        (Some(galley), Trailing::Pill(_)) => galley.size().x + 28.0,
+        (Some(galley), Trailing::Pill(_) | Trailing::Status(..)) => galley.size().x + 28.0,
         (Some(galley), _) => galley.size().x,
+        (None, Trailing::Chevron) => 14.0,
         _ => 0.0,
     };
     let reserved = if trailing_width > 0.0 {
@@ -223,9 +246,21 @@ pub fn row(ui: &mut Ui, spec: &Row) -> egui::Response {
     });
     let text_height = title.size().y + subtitle.as_ref().map_or(0.0, |galley| 3.0 + galley.size().y);
     let height = (text_height + ROW_PAD_Y * 2.0).max(ROW_MIN_HEIGHT);
-    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
+    if response.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(rect.expand2(Vec2::new(16.0, 0.0)), 0.0, theme::primary_tint());
+    }
 
-    if let Some(glyph) = &spec.glyph {
+    if let Some(leading) = &leading {
+        (leading.paint)(
+            ui,
+            Rect::from_center_size(
+                egui::pos2(rect.left() + leading.width / 2.0, rect.center().y),
+                Vec2::splat(leading.width),
+            ),
+        );
+    } else if let Some(glyph) = &spec.glyph {
         paint_glyph(
             ui,
             glyph,
@@ -245,6 +280,17 @@ pub fn row(ui: &mut Ui, spec: &Row) -> egui::Response {
             theme::muted(),
         );
     }
+    if matches!(spec.trailing, Trailing::Chevron) {
+        let center = egui::pos2(rect.right() - 7.0, rect.center().y);
+        match widgets::sf_symbol(ui.ctx(), "chevron.right", 15.0, widgets::SYMBOL_MEDIUM) {
+            Some(texture) => widgets::paint_symbol(ui.painter(), &texture, center, theme::muted()),
+            None => {
+                let stroke = Stroke::new(2.0, theme::muted());
+                ui.painter().line_segment([center + Vec2::new(-3.0, -6.0), center + Vec2::new(3.0, 0.0)], stroke);
+                ui.painter().line_segment([center + Vec2::new(3.0, 0.0), center + Vec2::new(-3.0, 6.0)], stroke);
+            }
+        }
+    }
     if let Some(galley) = trailing_galley {
         match spec.trailing {
             Trailing::Pill(_) => {
@@ -260,6 +306,16 @@ pub fn row(ui: &mut Ui, spec: &Row) -> egui::Response {
                     theme::primary_text(),
                 );
             }
+            Trailing::Status(_, color) => {
+                let pill = Rect::from_center_size(
+                    egui::pos2(rect.right() - trailing_width / 2.0, rect.center().y),
+                    Vec2::new(trailing_width, 30.0),
+                );
+                ui.painter()
+                    .rect_filled(pill, CornerRadius::same(15), color.gamma_multiply(0.16));
+                ui.painter()
+                    .galley(pill.center() - galley.size() / 2.0, galley, color);
+            }
             _ => {
                 ui.painter().galley(
                     egui::pos2(
@@ -272,6 +328,68 @@ pub fn row(ui: &mut Ui, spec: &Row) -> egui::Response {
             }
         }
     }
+    response
+}
+
+/// A group row with a text field at the right (`title` on the left, the value typed on the
+/// right in the same line). Returns the field's response.
+pub fn field_row(
+    ui: &mut Ui,
+    title: &str,
+    text: &mut String,
+    hint: &str,
+    char_limit: usize,
+) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, ROW_MIN_HEIGHT), Sense::hover());
+    let label = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), theme::font_semi(17.0), theme::text_strong());
+    ui.painter().galley(
+        egui::pos2(rect.left(), rect.center().y - label.size().y / 2.0),
+        label.clone(),
+        theme::text_strong(),
+    );
+    let left = rect.left() + label.size().x + 14.0;
+    let field = Rect::from_min_max(
+        egui::pos2(left.min(rect.right() - 90.0), rect.top() + 6.0),
+        egui::pos2(rect.right(), rect.bottom() - 6.0),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(field)
+            .layout(Layout::right_to_left(egui::Align::Center)),
+    );
+    let mut edit = egui::TextEdit::singleline(text)
+        .frame(egui::Frame::NONE)
+        .align(egui::Align2::RIGHT_CENTER)
+        .desired_width(field.width())
+        .margin(egui::Margin::ZERO)
+        .font(theme::font_body(17.0))
+        .text_color(theme::text_strong())
+        .hint_text(RichText::new(hint).color(theme::muted()).font(theme::font_body(17.0)));
+    if char_limit > 0 {
+        edit = edit.char_limit(char_limit);
+    }
+    child.add(edit)
+}
+
+/// A group row that is a single tappable action (e.g. a red "Delete").
+pub fn action_row(ui: &mut Ui, title: &str, color: Color32) -> egui::Response {
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, ROW_MIN_HEIGHT), Sense::click());
+    if response.is_pointer_button_down_on() {
+        ui.painter()
+            .rect_filled(rect.expand2(Vec2::new(16.0, 0.0)), 0.0, theme::primary_tint());
+    }
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title.to_owned(), theme::font_semi(17.0), color);
+    ui.painter().galley(
+        egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0),
+        galley,
+        color,
+    );
     response
 }
 
@@ -372,5 +490,46 @@ mod tests {
         });
         assert!(long.height() > short.height());
         assert!(long.width() <= 360.5);
+    }
+
+    #[test]
+    fn rows_with_leading_status_chevron_and_fields_fit_a_phone() {
+        let mut text = String::new();
+        let used = run(|ui| {
+            group(ui, |ui| {
+                let ring = |ui: &Ui, rect: Rect| {
+                    ui.painter().circle_filled(rect.center(), 10.0, Color32::GREEN);
+                };
+                row_with(
+                    ui,
+                    &Row {
+                        glyph: None,
+                        title: "Industrial Automation and Control Systems Engineering",
+                        subtitle: "ET0001",
+                        trailing: Trailing::Chevron,
+                    },
+                    Some(Leading { width: 46.0, paint: &ring }),
+                );
+                separator(ui, 60.0);
+                row(
+                    ui,
+                    &Row {
+                        glyph: Some(Glyph {
+                            symbol: "checkmark.circle.fill",
+                            fallback: Icon::Document,
+                            tint: Color32::GREEN,
+                        }),
+                        title: "Tue 15 Dec",
+                        subtitle: "09:00–10:00 · Marked 09:02",
+                        trailing: Trailing::Status("Present", Color32::GREEN),
+                    },
+                );
+                separator(ui, 0.0);
+                field_row(ui, "Subject", &mut text, "Industrial Automation", 0);
+                separator(ui, 0.0);
+                action_row(ui, "Delete", Color32::RED);
+            });
+        });
+        assert!(used.width() <= 360.0 + 0.5, "{used:?}");
     }
 }

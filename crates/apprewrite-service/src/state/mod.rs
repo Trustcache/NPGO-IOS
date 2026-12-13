@@ -1183,24 +1183,6 @@ impl AppState {
         self.settings.theme_migrated_to_system
     }
 
-    /// Whether the iOS Liquid Glass look is selected (the Classic look when off).
-    pub fn liquid_glass(&self) -> bool {
-        self.settings.liquid_glass
-    }
-
-    pub fn set_liquid_glass(&mut self, on: bool) {
-        if self.settings.liquid_glass == on {
-            return;
-        }
-        self.settings.liquid_glass = on;
-        self.status = if on {
-            "Liquid Glass style on.".to_owned()
-        } else {
-            "Classic style on.".to_owned()
-        };
-        self.persist_settings();
-    }
-
     /// Strength of the Liquid Glass lens refraction, 0 to 100 percent.
     pub fn glass_refraction(&self) -> u8 {
         self.settings.glass_refraction.min(100)

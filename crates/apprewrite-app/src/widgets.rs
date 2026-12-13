@@ -821,6 +821,10 @@ struct GlassFrame {
     pills: Vec<apprewrite_platform::GlassPill>,
     sliders: Vec<apprewrite_platform::GlassSlider>,
     backdrop: Option<apprewrite_platform::GlassBackdrop>,
+    /// A bottom sheet (see `sheet.rs`) was drawn this frame: it covers the tab bar.
+    sheet: bool,
+    /// Safe-area insets in points (top, bottom), published by the app each frame.
+    safe: (f32, f32),
     taps: Vec<u32>,
     picks: Vec<(u32, usize)>,
     switch_changes: Vec<(u32, bool)>,
@@ -846,6 +850,7 @@ pub fn glass_begin_frame(enabled: bool) {
         let mut glass = glass.borrow_mut();
         glass.enabled = enabled;
         glass.suspended = false;
+        glass.sheet = false;
         glass.buttons.clear();
         glass.segments.clear();
         glass.switches.clear();
@@ -870,6 +875,72 @@ pub fn glass_begin_frame(enabled: bool) {
 /// native). Set around a page that is only a backdrop.
 pub fn glass_suspend(suspended: bool) {
     GLASS.with(|glass| glass.borrow_mut().suspended = suspended);
+}
+
+/// Publish the safe-area insets (points) so sheets can keep clear of the status bar and the
+/// home indicator.
+pub fn set_safe_area(top: f32, bottom: f32) {
+    GLASS.with(|glass| glass.borrow_mut().safe = (top, bottom));
+}
+
+pub fn safe_area() -> (f32, f32) {
+    GLASS.with(|glass| glass.borrow().safe)
+}
+
+/// True when a bottom sheet was drawn this frame (the native tab bar steps aside for it).
+pub fn sheet_shown() -> bool {
+    GLASS.with(|glass| glass.borrow().sheet)
+}
+
+/// A sheet is up: remember that, and ask for the native blur around `rect` (the sheet itself).
+pub fn mark_sheet(rect: Rect) {
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        glass.sheet = true;
+        if apprewrite_platform::HAS_NATIVE_NAV && glass.enabled {
+            glass.backdrop = Some(apprewrite_platform::GlassBackdrop {
+                x: rect.left(),
+                y: rect.top(),
+                width: rect.width(),
+                height: rect.height() + 80.0,
+                radius: 36.0,
+            });
+        }
+    });
+}
+
+/// Capsule button in a sheet header: a native glass button at rest, an egui capsule while the
+/// sheet moves (so it never lags behind the finger). Returns true when tapped.
+pub fn sheet_pill(ui: &mut egui::Ui, key: &str, rect: Rect, label: &str, prominent: bool) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with(("sheet_pill", key)), Sense::click());
+    if let Some(event) = glass_pill(ui, glass_id_for(response.id), rect, label, "", "", prominent) {
+        return event.tapped;
+    }
+    let corner = CornerRadius::same(theme::RADIUS_PILL);
+    let pressed = response.is_pointer_button_down_on();
+    let (fill, text) = if prominent {
+        let accent = theme::primary();
+        (
+            if pressed { accent.gamma_multiply(0.82) } else { accent },
+            theme::on_primary(),
+        )
+    } else {
+        (
+            if pressed { theme::primary_tint() } else { theme::glass_fill() },
+            theme::primary_text(),
+        )
+    };
+    ui.painter().rect_filled(rect, corner, fill);
+    if !prominent {
+        ui.painter()
+            .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
+    }
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::font_semi(16.0), text);
+    ui.painter()
+        .galley(rect.center() - galley.size() / 2.0, galley, text);
+    response.clicked()
 }
 
 /// End of a frame: publish the buttons this frame registered (none removes them all).
@@ -1359,29 +1430,37 @@ pub fn glass_button_labelled(
     if let Some(event) = glass_pill(ui, glass_id_for(response.id), rect, label, symbol, "", false) {
         return event.tapped;
     }
-    let glass = theme::glass_skin();
-    let corner = CornerRadius::same(if glass { theme::RADIUS_PILL } else { theme::RADIUS_CONTROL });
+    let corner = CornerRadius::same(theme::RADIUS_PILL);
     ui.painter().rect_filled(
         rect,
         corner,
         if response.hovered() || response.is_pointer_button_down_on() {
             theme::primary_tint()
-        } else if glass {
-            theme::glass_fill()
         } else {
-            theme::surface()
+            theme::glass_fill()
         },
     );
-    if glass {
-        ui.painter()
-            .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
-    }
+    ui.painter()
+        .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
     ui.painter().galley(
         rect.center() - galley.size() / 2.0,
         galley,
         theme::primary_text(),
     );
     response.clicked()
+}
+
+/// The round back button of a custom header, drawn at `rect`: Apple's glass button where
+/// available, an egui capsule otherwise. Returns true when tapped.
+pub fn back_button_at(ui: &mut egui::Ui, rect: Rect) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with("back_button_at"), Sense::click());
+    match glass_button(ui, GLASS_BACK, rect, glass_symbol(Icon::Back), 0) {
+        Some(tapped) => tapped,
+        None => {
+            paint_header_button(ui.painter(), rect, Icon::Back, response.hovered());
+            response.on_hover_text("Back").clicked()
+        }
+    }
 }
 
 fn glass_symbol(icon: Icon) -> apprewrite_platform::GlassSymbol {
@@ -1464,19 +1543,11 @@ pub fn header_close(ui: &mut egui::Ui, title: &str, subtitle: &str) -> HeaderAct
 
 /// Fill, outline and corner radius shared by every standard card and grouped list.
 pub fn card_look() -> (Color32, Stroke, u8) {
-    if theme::glass_skin() {
-        (
-            theme::glass_fill(),
-            Stroke::new(1.0, theme::glass_rim()),
-            theme::RADIUS_GLASS_CARD,
-        )
-    } else {
-        (
-            theme::surface(),
-            Stroke::new(1.0, theme::divider()),
-            theme::RADIUS_CARD,
-        )
-    }
+    (
+        theme::glass_fill(),
+        Stroke::new(1.0, theme::glass_rim()),
+        theme::RADIUS_GLASS_CARD,
+    )
 }
 
 /// Header of a sheet, laid out like an iOS sheet: a round close button at the top right and
@@ -1590,33 +1661,20 @@ pub fn header_bell(
         ui.add_space(14.0);
         return (HeaderAction::None, tapped);
     }
-    let bell_corner = CornerRadius::same(if theme::glass_skin() {
-        theme::RADIUS_PILL
-    } else {
-        theme::RADIUS_CONTROL
-    });
+    let bell_corner = CornerRadius::same(theme::RADIUS_PILL);
     ui.painter().rect_filled(
         rect,
         bell_corner,
         if response.hovered() {
             theme::primary_tint()
-        } else if theme::glass_skin() {
-            theme::glass_fill()
         } else {
-            theme::surface()
+            theme::glass_fill()
         },
     );
     ui.painter().rect_stroke(
         rect,
         bell_corner,
-        Stroke::new(
-            1.0,
-            if theme::glass_skin() {
-                theme::glass_rim()
-            } else {
-                theme::divider()
-            },
-        ),
+        Stroke::new(1.0, theme::glass_rim()),
         StrokeKind::Inside,
     );
     paint_icon(
@@ -1841,34 +1899,20 @@ fn header_inner(
 }
 
 fn paint_header_button(painter: &egui::Painter, rect: Rect, icon: Icon, highlighted: bool) {
-    let glass = theme::glass_skin();
-    let corner = CornerRadius::same(if glass {
-        theme::RADIUS_PILL
-    } else {
-        theme::RADIUS_CONTROL
-    });
+    let corner = CornerRadius::same(theme::RADIUS_PILL);
     painter.rect_filled(
         rect,
         corner,
         if highlighted {
             theme::primary_tint()
-        } else if glass {
-            theme::glass_fill()
         } else {
-            theme::surface()
+            theme::glass_fill()
         },
     );
     painter.rect_stroke(
         rect,
         corner,
-        Stroke::new(
-            1.0,
-            if glass {
-                theme::glass_rim()
-            } else {
-                theme::divider()
-            },
-        ),
+        Stroke::new(1.0, theme::glass_rim()),
         StrokeKind::Inside,
     );
     paint_icon(painter, rect.shrink(12.0), icon, theme::primary_text(), 1.8);
@@ -2167,7 +2211,19 @@ pub fn switch_at(ui: &mut egui::Ui, rect: Rect, id: egui::Id, value: &mut bool) 
 
 /// Width of the slot a switch needs right now.
 pub fn switch_slot_width() -> f32 {
-    if glass_enabled() { 66.0 } else { 46.0 }
+    // Fixed per platform (not per frame): a page drawn as a backdrop, or under a sheet, must lay
+    // out exactly like the live page, or its rows jump when the two swap.
+    if apprewrite_platform::HAS_NATIVE_NAV { 66.0 } else { 46.0 }
+}
+
+fn lerp_color(from: Color32, to: Color32, t: f32) -> Color32 {
+    let mix = |a: u8, b: u8| (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8;
+    Color32::from_rgba_premultiplied(
+        mix(from.r(), to.r()),
+        mix(from.g(), to.g()),
+        mix(from.b(), to.b()),
+        mix(from.a(), to.a()),
+    )
 }
 
 fn switch_in(
@@ -2187,26 +2243,39 @@ fn switch_in(
             _ => false,
         };
     }
+    // Stand-in for Apple's switch (also what a backdrop page shows): the same size, colours and
+    // placement, so nothing changes when the real one takes over.
+    let native_like = apprewrite_platform::HAS_NATIVE_NAV;
+    let track_size = if native_like { Vec2::new(51.0, 31.0) } else { Vec2::new(46.0, 28.0) };
     let track = Rect::from_center_size(
-        egui::pos2(rect.right() - 23.0, rect.center().y),
-        Vec2::new(46.0, 28.0),
+        egui::pos2(rect.right() - track_size.x / 2.0, rect.center().y),
+        track_size,
     );
     let progress = ui.ctx().animate_bool(response.id, *value);
-    let fill = if *value {
+    let fill = if native_like {
+        let green = if theme::is_dark() {
+            Color32::from_rgb(48, 209, 88)
+        } else {
+            Color32::from_rgb(52, 199, 89)
+        };
+        let off = Color32::from_rgba_unmultiplied(120, 120, 128, if theme::is_dark() { 90 } else { 56 });
+        lerp_color(off, green, progress)
+    } else if *value {
         theme::primary()
     } else {
         theme::divider()
     };
     ui.painter()
-        .rect_filled(track, CornerRadius::same(14), fill);
-    let radius = 11.0;
-    let left = track.left() + radius + 3.0;
-    let right = track.right() - radius - 3.0;
+        .rect_filled(track, CornerRadius::same((track_size.y / 2.0) as u8), fill);
+    let radius = if native_like { 13.5 } else { 11.0 };
+    let inset = if native_like { 2.0 } else { 3.0 };
+    let left = track.left() + radius + inset;
+    let right = track.right() - radius - inset;
     let knob_x = left + (right - left) * progress;
     ui.painter().circle_filled(
         egui::pos2(knob_x, track.center().y),
         radius,
-        theme::on_primary(),
+        if native_like { Color32::WHITE } else { theme::on_primary() },
     );
     if response.has_focus() {
         ui.painter().rect_stroke(
@@ -2329,21 +2398,18 @@ pub fn clickable_card(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui)) -> boo
 /// Frame of a dialog. With Liquid Glass it is a large, softly rimmed panel in the glass style
 /// (nearly opaque, since egui cannot blur what is behind it).
 fn modal_frame() -> egui::Frame {
-    if theme::glass_skin() {
-        let base = theme::surface();
-        return egui::Frame::new()
-            .fill(Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 238))
-            .corner_radius(CornerRadius::same(32))
-            .stroke(Stroke::new(1.0, theme::glass_rim()))
-            .shadow(egui::Shadow {
-                offset: [0, 12],
-                blur: 36,
-                spread: 0,
-                color: Color32::from_black_alpha(90),
-            })
-            .inner_margin(egui::Margin::symmetric(22, 20));
-    }
-    theme::card()
+    let base = theme::surface();
+    egui::Frame::new()
+        .fill(Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 238))
+        .corner_radius(CornerRadius::same(32))
+        .stroke(Stroke::new(1.0, theme::glass_rim()))
+        .shadow(egui::Shadow {
+            offset: [0, 12],
+            blur: 36,
+            spread: 0,
+            color: Color32::from_black_alpha(90),
+        })
+        .inner_margin(egui::Margin::symmetric(22, 20))
 }
 
 /// Shared dismissible modal. Uses `egui::Modal` so the backdrop blocks the
@@ -2374,8 +2440,7 @@ pub fn modal<R>(
     });
     // With Liquid Glass the page behind is blurred natively, so egui only adds a faint scrim.
     let native_blur = apprewrite_platform::HAS_NATIVE_NAV
-        && GLASS.with(|glass| glass.borrow().enabled)
-        && theme::glass_skin();
+        && GLASS.with(|glass| glass.borrow().enabled);
     let mut modal = egui::Modal::new(modal_id).area(area).frame(modal_frame());
     if native_blur {
         modal = modal.backdrop_color(Color32::TRANSPARENT);
@@ -2906,7 +2971,6 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], selected: usize) -> Option<
     if labels.is_empty() {
         return None;
     }
-    let gap = 6.0;
     let width = ui.available_width();
     // One stable id per control, from its place in the layout.
     let glass_id = (ui.scope_id().with(("glass_segmented", labels)).value() as u32) | 0x1000_0000;
@@ -2919,64 +2983,9 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], selected: usize) -> Option<
         ui.allocate_exact_size(Vec2::new(width, theme::TOUCH), Sense::hover());
         return pick;
     }
-    if theme::glass_skin() {
-        // A native glass control is covered (a dialog or menu is open over it): keep the glass
-        // look with an egui-drawn capsule track instead of falling back to the filled pills.
-        return glass_look_segmented(ui, labels, selected, width);
-    }
-    let slot =
-        ((width - gap * (labels.len().saturating_sub(1) as f32)) / labels.len() as f32).max(44.0);
-    let mut picked = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = gap;
-        for (index, label) in labels.iter().enumerate() {
-            let (rect, response) =
-                ui.allocate_exact_size(Vec2::new(slot, theme::TOUCH), Sense::click());
-            let active = index == selected;
-            let fill = if active {
-                theme::primary()
-            } else if response.hovered() {
-                theme::primary_tint()
-            } else {
-                theme::surface()
-            };
-            let corner = CornerRadius::same(if theme::glass_skin() {
-                theme::RADIUS_PILL
-            } else {
-                theme::RADIUS_CONTROL
-            });
-            ui.painter().rect_filled(rect, corner, fill);
-            if !active {
-                ui.painter().rect_stroke(
-                    rect,
-                    corner,
-                    Stroke::new(
-                        1.0,
-                        if theme::glass_skin() {
-                            theme::glass_rim()
-                        } else {
-                            theme::divider()
-                        },
-                    ),
-                    StrokeKind::Inside,
-                );
-            }
-            let color = if active {
-                theme::on_primary()
-            } else {
-                theme::primary_text()
-            };
-            let galley =
-                ui.painter()
-                    .layout_no_wrap((*label).to_owned(), theme::font_semi(13.0), color);
-            ui.painter()
-                .galley(rect.center() - galley.size() / 2.0, galley, color);
-            if response.clicked() {
-                picked = Some(index);
-            }
-        }
-    });
-    picked
+    // A native glass control is covered (a dialog or menu is open over it): keep the glass
+    // look with an egui-drawn capsule track.
+    glass_look_segmented(ui, labels, selected, width)
 }
 
 /// The glass segmented track drawn by egui, used while a native one cannot be shown.

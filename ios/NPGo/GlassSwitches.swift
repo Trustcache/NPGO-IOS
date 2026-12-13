@@ -76,10 +76,16 @@ final class GlassSwitchLayer {
         lastHost = host
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
+        // Hidden, not destroyed: coming back to a tab reuses the switch (see GlassButtons).
         for id in stale {
-            views[id]?.removeFromSuperview()
-            views[id] = nil
-            userChange[id] = nil
+            views[id]?.isHidden = true
+        }
+        if views.count > 48 {
+            for id in stale {
+                views[id]?.removeFromSuperview()
+                views[id] = nil
+                userChange[id] = nil
+            }
         }
         let now = CACurrentMediaTime()
         for spec in specs {

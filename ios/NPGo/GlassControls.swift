@@ -25,6 +25,62 @@ enum Haptics {
     }
 }
 
+/// A tick every time a finger dragging across a control passes onto another slot, so sliding the
+/// glass lens over the tabs (or a segmented control) feels like a row of detents instead of one
+/// click on release. It only watches: the control keeps handling the touch itself.
+final class DragHaptics: NSObject, UIGestureRecognizerDelegate {
+    private weak var view: UIView?
+    private let slots: () -> Int
+    private var lastSlot: Int?
+    /// The slot that last ticked, and when, so the release (which selects it) does not tick again.
+    private(set) var lastTick: (slot: Int, time: CFTimeInterval)?
+
+    init(on view: UIView, slots: @escaping () -> Int) {
+        self.view = view
+        self.slots = slots
+        super.init()
+        let pan = UIPanGestureRecognizer(target: self, action: #selector(panned(_:)))
+        pan.cancelsTouchesInView = false
+        pan.delaysTouchesBegan = false
+        pan.delaysTouchesEnded = false
+        pan.delegate = self
+        view.addGestureRecognizer(pan)
+    }
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    /// True when the slot was already announced by a drag tick a moment ago.
+    func justTicked(_ slot: Int) -> Bool {
+        guard let last = lastTick else { return false }
+        return last.slot == slot && CACurrentMediaTime() - last.time < 1.0
+    }
+
+    @objc private func panned(_ pan: UIPanGestureRecognizer) {
+        guard let view else { return }
+        let count = slots()
+        guard count > 1, view.bounds.width > 1 else { return }
+        let x = pan.location(in: view).x
+        let slot = min(max(Int(x / view.bounds.width * CGFloat(count)), 0), count - 1)
+        switch pan.state {
+        case .began:
+            lastSlot = slot
+        case .changed:
+            if let previous = lastSlot, previous != slot {
+                Haptics.selection()
+                lastTick = (slot, CACurrentMediaTime())
+            }
+            lastSlot = slot
+        default:
+            lastSlot = nil
+        }
+    }
+}
+
 @_cdecl("npgo_ios_set_haptics_enabled")
 public func npgo_ios_set_haptics_enabled(_ enabled: Bool) {
     Haptics.enabled = enabled
@@ -131,9 +187,16 @@ final class GlassPillLayer {
         lastAccent = accent
         lastHost = host
         let wanted = Set(specs.map { $0.id })
-        for id in views.keys where !wanted.contains(id) {
-            views[id]?.removeFromSuperview()
-            views[id] = nil
+        // Hidden, not destroyed: coming back to a tab reuses the view (see GlassButtons).
+        let stale = views.keys.filter { !wanted.contains($0) }
+        for id in stale {
+            views[id]?.isHidden = true
+        }
+        if views.count > 48 {
+            for id in stale {
+                views[id]?.removeFromSuperview()
+                views[id] = nil
+            }
         }
         for spec in specs {
             let view: GlassPillView
@@ -380,11 +443,17 @@ final class GlassSliderLayer {
         lastAccent = accent
         lastHost = host
         let wanted = Set(specs.map { $0.id })
-        for id in views.keys where !wanted.contains(id) {
-            views[id]?.removeFromSuperview()
-            views[id] = nil
-            steps[id] = nil
-            userChange[id] = nil
+        let stale = views.keys.filter { !wanted.contains($0) }
+        for id in stale {
+            views[id]?.isHidden = true
+        }
+        if views.count > 48 {
+            for id in stale {
+                views[id]?.removeFromSuperview()
+                views[id] = nil
+                steps[id] = nil
+                userChange[id] = nil
+            }
         }
         let now = CACurrentMediaTime()
         for spec in specs {

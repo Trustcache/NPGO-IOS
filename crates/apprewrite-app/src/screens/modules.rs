@@ -1,8 +1,9 @@
 //! Modules list and per-module class attendance.
 
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime};
-use egui::{Align, Color32, CornerRadius, Layout, Rect, Sense, Stroke, StrokeKind, Ui, Vec2};
+use egui::{Color32, CornerRadius, Rect, Sense, Stroke, Ui, Vec2};
 
+use crate::kit::{self, Glyph, Leading, Row, Trailing};
 use crate::loaders;
 use crate::widgets::{self, HeaderAction};
 use apprewrite_api::Screen;
@@ -27,8 +28,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     widgets::error_banner(ui, state.last_error());
 
     if let Some(term) = &state.view().term_period {
-        semester_card(ui, &term.label, &term.grade_cap);
-        ui.add_space(8.0);
+        semester_group(ui, &term.label, &term.grade_cap);
     }
 
     let waiting = state.view().modules.is_empty() && state.modules_loading();
@@ -49,12 +49,32 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     loaders::reset_module_fill(ui);
 
     let mut open = None;
-    for module in &state.view().modules {
-        let clicked = widgets::clickable_card(ui, |ui| module_row(ui, module));
-        if clicked {
-            open = Some(module.id.clone());
-        }
-        ui.add_space(10.0);
+    if !state.view().modules.is_empty() {
+        kit::section_title(ui, "Enrolled modules");
+        kit::group(ui, |ui| {
+            let count = state.view().modules.len();
+            for (index, module) in state.view().modules.iter().enumerate() {
+                let percentage = module.attendance_rate;
+                let paint = move |ui: &Ui, rect: Rect| paint_ring(ui.painter(), rect, percentage);
+                let response = kit::row_with(
+                    ui,
+                    &Row {
+                        glyph: None,
+                        title: &module.name,
+                        subtitle: &module.code,
+                        trailing: Trailing::Chevron,
+                    },
+                    Some(Leading { width: RING, paint: &paint }),
+                );
+                if response.clicked() {
+                    open = Some(module.id.clone());
+                }
+                if index + 1 < count {
+                    kit::separator(ui, RING + 14.0);
+                }
+            }
+        });
+        ui.add_space(12.0);
     }
     super::status(ui, state);
     open.map(Screen::ModuleClasses)
@@ -93,30 +113,8 @@ fn module_header(ui: &mut Ui, title: &str, subtitle: &str) -> HeaderAction {
         egui::pos2(row.left() + theme::TOUCH / 2.0, row.center().y),
         Vec2::splat(theme::TOUCH),
     );
-    let response = ui.interact(hit, ui.scope_id().with("module-back"), Sense::click());
     let visual = Rect::from_center_size(hit.center(), Vec2::splat(44.0));
-    ui.painter().rect_filled(
-        visual,
-        CornerRadius::same(theme::RADIUS_CONTROL),
-        if response.hovered() {
-            theme::primary_tint()
-        } else {
-            theme::surface()
-        },
-    );
-    ui.painter().rect_stroke(
-        visual,
-        CornerRadius::same(theme::RADIUS_CONTROL),
-        Stroke::new(1.0, theme::divider()),
-        StrokeKind::Inside,
-    );
-    widgets::paint_icon(
-        ui.painter(),
-        visual.shrink(11.0),
-        widgets::Icon::Back,
-        theme::primary_text(),
-        1.8,
-    );
+    let back = widgets::back_button_at(ui, visual);
 
     let text_x = row.left() + theme::TOUCH + gap;
     let text_y = row.center().y - text_height / 2.0;
@@ -133,92 +131,80 @@ fn module_header(ui: &mut Ui, title: &str, subtitle: &str) -> HeaderAction {
         );
     }
     ui.add_space(14.0);
-    if response.on_hover_text("Back").clicked() {
+    if back {
         HeaderAction::Back
     } else {
         HeaderAction::None
     }
 }
 
+const RING: f32 = 46.0;
+
 /// The service's display model contains one semester label with an optional
 /// freeze suffix. Split that existing value without synthesising missing dates.
-fn semester_card(ui: &mut Ui, label: &str, grade_cap: &str) {
+fn semester_group(ui: &mut Ui, label: &str, grade_cap: &str) {
     let value = label.strip_prefix("Semester ").unwrap_or(label);
     let (range, freeze) = value
         .split_once(" · freeze ")
         .map_or((value, ""), |(range, freeze)| (range, freeze));
-    widgets::card(ui, |ui| {
-        ui.label(
-            egui::RichText::new("SEMESTER")
-                .font(theme::font_semi(11.5))
-                .color(theme::muted()),
+    kit::section_title(ui, "Semester");
+    kit::group(ui, |ui| {
+        kit::row(
+            ui,
+            &Row {
+                glyph: Some(Glyph {
+                    symbol: "calendar",
+                    fallback: widgets::Icon::Document,
+                    tint: Color32::from_rgb(255, 59, 48),
+                }),
+                title: "Dates",
+                subtitle: "",
+                trailing: Trailing::Value(range),
+            },
         );
-        ui.add_space(4.0);
-        widgets::title(ui, range);
-        if !freeze.is_empty() || !grade_cap.is_empty() {
-            ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                if !freeze.is_empty() {
-                    widgets::pill(
-                        ui,
-                        &format!("Freeze {freeze}"),
-                        theme::primary_tint(),
-                        theme::primary_text(),
-                    );
-                }
-                if !grade_cap.is_empty() {
-                    widgets::pill(
-                        ui,
-                        &format!("Grade cap {grade_cap}"),
-                        theme::primary_tint(),
-                        theme::primary_text(),
-                    );
-                }
-            });
+        if !freeze.is_empty() {
+            kit::separator(ui, kit::GLYPH_INSET);
+            kit::row(
+                ui,
+                &Row {
+                    glyph: Some(Glyph {
+                        symbol: "snowflake",
+                        fallback: widgets::Icon::Document,
+                        tint: Color32::from_rgb(90, 200, 250),
+                    }),
+                    title: "Freeze",
+                    subtitle: "",
+                    trailing: Trailing::Value(freeze),
+                },
+            );
+        }
+        if !grade_cap.is_empty() {
+            kit::separator(ui, kit::GLYPH_INSET);
+            kit::row(
+                ui,
+                &Row {
+                    glyph: Some(Glyph {
+                        symbol: "graduationcap.fill",
+                        fallback: widgets::Icon::Document,
+                        tint: Color32::from_rgb(0, 122, 255),
+                    }),
+                    title: "Grade cap",
+                    subtitle: "",
+                    trailing: Trailing::Value(grade_cap),
+                },
+            );
         }
     });
 }
 
-fn module_row(ui: &mut Ui, module: &apprewrite_api::model::UiModule) {
-    let width = ui.available_width().max(1.0);
-    let text_width = (width - 48.0 - 24.0 - 24.0).max(1.0);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 12.0;
-        attendance_ring(ui, module.attendance_rate);
-        ui.allocate_ui_with_layout(
-            Vec2::new(text_width, 48.0),
-            Layout::top_down(Align::Center),
-            |ui| {
-                ui.set_max_width(text_width);
-                widgets::truncated_text(
-                    ui,
-                    &module.name,
-                    theme::font_semi(15.0),
-                    theme::text_strong(),
-                );
-                widgets::caption(ui, &module.code);
-            },
-        );
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(24.0), Sense::hover());
-        widgets::paint_icon(
-            ui.painter(),
-            rect.shrink(3.0),
-            widgets::Icon::ChevronRight,
-            theme::muted(),
-            1.8,
-        );
-    });
-}
-
-fn attendance_ring(ui: &mut Ui, percentage: f64) {
+/// A ring showing the attendance percentage, drawn into `rect`.
+fn paint_ring(painter: &egui::Painter, rect: Rect, percentage: f64) {
     let percentage = percentage.clamp(0.0, 100.0);
     let accent = super::attendance_accent(percentage);
-    let (rect, _) = ui.allocate_exact_size(Vec2::splat(48.0), Sense::hover());
     let centre = rect.center();
-    let radius = 21.0;
+    let radius = rect.width() / 2.0 - 3.5;
     let stroke = Stroke::new(4.0, accent);
-    ui.painter()
-        .circle_stroke(centre, radius, Stroke::new(4.0, theme::primary_tint_deep()));
+    painter.circle_stroke(centre, radius, Stroke::new(4.0, theme::primary_tint_deep()));
     let fraction = (percentage / 100.0) as f32;
     if fraction > 0.0 {
         let start = -std::f32::consts::FRAC_PI_2;
@@ -230,14 +216,14 @@ fn attendance_ring(ui: &mut Ui, percentage: f64) {
                 centre + egui::vec2(angle.cos(), angle.sin()) * radius
             })
             .collect();
-        ui.painter().add(egui::Shape::line(points, stroke));
-        ui.painter().circle_filled(
+        painter.add(egui::Shape::line(points, stroke));
+        painter.circle_filled(
             centre + egui::vec2(start.cos(), start.sin()) * radius,
             2.0,
             accent,
         );
     }
-    ui.painter().text(
+    painter.text(
         centre,
         egui::Align2::CENTER_CENTER,
         format!("{percentage:.0}%"),
@@ -306,6 +292,7 @@ pub fn classes(ui: &mut Ui, state: &mut AppState, module_id: &str) -> Option<Scr
         let accent = super::attendance_accent(percentage);
         let fill = loaders::module_fill(ui, module_id);
 
+        ui.add_space(6.0);
         widgets::card(ui, |ui| {
             ui.horizontal(|ui| {
                 summary_ring(ui, percentage * f64::from(fill), accent);
@@ -319,20 +306,24 @@ pub fn classes(ui: &mut Ui, state: &mut AppState, module_id: &str) -> Option<Scr
     // The next lesson is what the student acts on, so it sits above the
     // history rather than after a long list of past records.
     if let Some(next) = upcoming.first() {
-        theme::section(ui, "Upcoming");
-        upcoming_row(ui, next);
+        kit::section_title(ui, "Upcoming");
+        kit::group(ui, |ui| upcoming_row(ui, next));
     }
 
-    theme::section(ui, "Class records");
+    kit::section_title(ui, "Class records");
     if rows.is_empty() {
         widgets::empty(ui, "No attendance has been recorded for this module yet.");
+    } else {
+        kit::group(ui, |ui| {
+            for (index, class) in rows.iter().enumerate() {
+                if index > 0 {
+                    kit::separator(ui, kit::GLYPH_INSET);
+                }
+                attendance_row(ui, class);
+            }
+        });
     }
-    for (index, class) in rows.iter().enumerate() {
-        if index > 0 {
-            ui.add_space(6.0);
-        }
-        attendance_row(ui, class);
-    }
+    ui.add_space(12.0);
     super::status(ui, state);
     None
 }
@@ -700,148 +691,72 @@ fn attendance_row(ui: &mut Ui, class: &UiAttendanceClass) {
             AttendanceRowKind::Unmarked => theme::muted(),
         }
     };
+    let symbol = if late {
+        "clock.fill"
+    } else {
+        match kind {
+            AttendanceRowKind::Attended => "checkmark.circle.fill",
+            AttendanceRowKind::Absent => "xmark.circle.fill",
+            AttendanceRowKind::Unmarked => "minus.circle.fill",
+        }
+    };
     let caption = row_caption(class, kind);
     record_row(
         ui,
-        RecordRow {
-            badge: RowBadge::Status { kind, late },
-            date: class.date,
-            start: &class.start,
-            end: &class.end,
-            caption: caption.as_deref(),
-            status: status_text(class, kind),
-            pill_fill: accent.gamma_multiply(0.14),
-            accent,
-        },
+        symbol,
+        class.date,
+        &class.start,
+        &class.end,
+        caption.as_deref(),
+        status_text(class, kind),
+        accent,
     );
 }
 
 fn upcoming_row(ui: &mut Ui, class: &UpcomingClass) {
     record_row(
         ui,
-        RecordRow {
-            badge: RowBadge::Clock,
-            date: class.date,
-            start: &class.start,
-            end: &class.end,
-            caption: Some("Scan the class QR to check in"),
-            status: "Upcoming",
-            pill_fill: theme::primary_tint(),
-            accent: theme::primary(),
-        },
+        "clock",
+        class.date,
+        &class.start,
+        &class.end,
+        Some("Scan the class QR to check in"),
+        "Upcoming",
+        theme::primary(),
     );
 }
 
-enum RowBadge {
-    Status { kind: AttendanceRowKind, late: bool },
-    Clock,
-}
-
-struct RecordRow<'a> {
-    badge: RowBadge,
+/// One class record as a grouped row: a status symbol, the date over the time (and a note),
+/// and the status as a coloured capsule at the right.
+#[allow(clippy::too_many_arguments)]
+fn record_row(
+    ui: &mut Ui,
+    symbol: &str,
     date: NaiveDate,
-    start: &'a str,
-    end: &'a str,
-    caption: Option<&'a str>,
-    status: &'a str,
-    pill_fill: Color32,
+    start: &str,
+    end: &str,
+    caption: Option<&str>,
+    status: &str,
     accent: Color32,
-}
-
-/// One class-record card: badge, date over time (caption beneath), and the
-/// status pill right-aligned. The badge and pill are centred on the date/time
-/// pair so every row lines up the same way regardless of text widths.
-fn record_row(ui: &mut Ui, row: RecordRow<'_>) {
-    const BADGE: f32 = 34.0;
-    const GAP: f32 = 8.0;
-    const LINE_GAP: f32 = 2.0;
-
-    theme::card()
-        .inner_margin(egui::Margin::symmetric(12, 8))
-        .show(ui, |ui| {
-            let width = ui.available_width().max(1.0);
-            let pill_text = ui.painter().layout_no_wrap(
-                row.status.to_owned(),
-                theme::font_semi(11.5),
-                row.accent,
-            );
-            let pill_size = Vec2::new(pill_text.size().x + 20.0, 26.0);
-            let text_width = (width - BADGE - GAP - pill_size.x - GAP).max(1.0);
-
-            let time = if row.end.trim().is_empty() {
-                row.start.to_owned()
-            } else {
-                format!("{}–{}", row.start, row.end)
-            };
-            let date = ui.painter().layout(
-                row.date.format("%a %d %b").to_string(),
-                theme::font_semi(14.0),
-                theme::text_strong(),
-                text_width,
-            );
-            let time = ui.painter().layout(
-                time,
-                theme::font_body(13.0),
-                theme::text_strong(),
-                text_width,
-            );
-            let caption = row.caption.map(|caption| {
-                ui.painter().layout(
-                    caption.to_owned(),
-                    theme::font_body(11.5),
-                    theme::muted(),
-                    text_width,
-                )
-            });
-
-            let head = date.size().y + LINE_GAP + time.size().y;
-            let band = head.max(BADGE);
-            let text_offset = (band - head) / 2.0;
-            let caption_height = caption
-                .as_ref()
-                .map_or(0.0, |caption| LINE_GAP + caption.size().y);
-            let height = band.max(text_offset + head + caption_height);
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(width, height), Sense::hover());
-            let centre_y = rect.top() + band / 2.0;
-            let painter = ui.painter();
-
-            let badge_centre = egui::pos2(rect.left() + BADGE / 2.0, centre_y);
-            painter.circle_filled(badge_centre, BADGE / 2.0, row.accent.gamma_multiply(0.16));
-            let stroke = Stroke::new(2.0, row.accent);
-            match row.badge {
-                RowBadge::Status { kind, late } => {
-                    paint_status_mark(painter, badge_centre, kind, late, stroke);
-                }
-                RowBadge::Clock => paint_clock(painter, badge_centre, stroke),
-            }
-
-            let text_x = rect.left() + BADGE + GAP;
-            let mut y = rect.top() + text_offset;
-            let date_height = date.size().y;
-            painter.galley(egui::pos2(text_x, y), date, theme::text_strong());
-            y += date_height + LINE_GAP;
-            let time_height = time.size().y;
-            painter.galley(egui::pos2(text_x, y), time, theme::text_strong());
-            y += time_height + LINE_GAP;
-            if let Some(caption) = caption {
-                painter.galley(egui::pos2(text_x, y), caption, theme::muted());
-            }
-
-            let pill_rect = Rect::from_center_size(
-                egui::pos2(rect.right() - pill_size.x / 2.0, centre_y),
-                pill_size,
-            );
-            painter.rect_filled(
-                pill_rect,
-                CornerRadius::same(theme::RADIUS_PILL),
-                row.pill_fill,
-            );
-            painter.galley(
-                pill_rect.center() - pill_text.size() / 2.0,
-                pill_text,
-                row.accent,
-            );
-        });
+) {
+    let time = if end.trim().is_empty() {
+        start.to_owned()
+    } else {
+        format!("{start}–{end}")
+    };
+    let subtitle = match caption {
+        Some(caption) => format!("{time} · {caption}"),
+        None => time,
+    };
+    kit::row(
+        ui,
+        &Row {
+            glyph: Some(Glyph { symbol, fallback: widgets::Icon::Document, tint: accent }),
+            title: &date.format("%a %d %b").to_string(),
+            subtitle: &subtitle,
+            trailing: Trailing::Status(status, accent),
+        },
+    );
 }
 
 fn status_text(class: &UiAttendanceClass, kind: AttendanceRowKind) -> &str {
@@ -853,62 +768,6 @@ fn status_text(class: &UiAttendanceClass, kind: AttendanceRowKind) -> &str {
         AttendanceRowKind::Attended => "Present",
         AttendanceRowKind::Absent => "Absent",
         AttendanceRowKind::Unmarked => "Unmarked",
-    }
-}
-
-fn paint_clock(painter: &egui::Painter, centre: egui::Pos2, stroke: Stroke) {
-    painter.circle_stroke(centre, 6.0, stroke);
-    painter.line_segment([centre, centre + egui::vec2(0.0, -3.5)], stroke);
-    painter.line_segment([centre, centre + egui::vec2(3.0, 1.5)], stroke);
-}
-
-fn paint_status_mark(
-    painter: &egui::Painter,
-    centre: egui::Pos2,
-    kind: AttendanceRowKind,
-    late: bool,
-    stroke: Stroke,
-) {
-    if late {
-        paint_clock(painter, centre, stroke);
-        return;
-    }
-    match kind {
-        AttendanceRowKind::Attended => {
-            painter.add(egui::Shape::line(
-                vec![
-                    centre + egui::vec2(-5.0, 0.0),
-                    centre + egui::vec2(-1.5, 4.0),
-                    centre + egui::vec2(5.5, -4.5),
-                ],
-                stroke,
-            ));
-        }
-        AttendanceRowKind::Absent => {
-            painter.line_segment(
-                [
-                    centre + egui::vec2(-4.5, -4.5),
-                    centre + egui::vec2(4.5, 4.5),
-                ],
-                stroke,
-            );
-            painter.line_segment(
-                [
-                    centre + egui::vec2(4.5, -4.5),
-                    centre + egui::vec2(-4.5, 4.5),
-                ],
-                stroke,
-            );
-        }
-        AttendanceRowKind::Unmarked => {
-            painter.line_segment(
-                [
-                    centre + egui::vec2(-4.5, 0.0),
-                    centre + egui::vec2(4.5, 0.0),
-                ],
-                stroke,
-            );
-        }
     }
 }
 

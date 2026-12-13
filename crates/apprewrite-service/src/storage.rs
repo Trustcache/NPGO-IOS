@@ -360,9 +360,6 @@ pub struct SettingsFile {
     pub last_update_check: i64,
     /// Kept so settings files written by older builds load unchanged.
     pub access_migrated: bool,
-    /// iOS only: draw the tab bar and header buttons as native Liquid Glass instead of the
-    /// classic in-app controls. On by default; ignored on other platforms.
-    pub liquid_glass: bool,
     /// iOS Liquid Glass: how strongly the glass lens bends and magnifies what is under it,
     /// 0 to 100 percent.
     pub glass_refraction: u8,
@@ -410,7 +407,6 @@ impl Default for SettingsFile {
             color_theme: "classic".to_owned(),
             last_update_check: 0,
             access_migrated: false,
-            liquid_glass: true,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
         }
@@ -978,7 +974,6 @@ mod tests {
             color_theme: "classic".to_owned(),
             last_update_check: 0,
             access_migrated: false,
-            liquid_glass: true,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
         };
@@ -1195,7 +1190,6 @@ mod tests {
             color_theme: "royal_regalia".to_owned(),
             last_update_check: 0,
             access_migrated: false,
-            liquid_glass: true,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
         };
@@ -1305,7 +1299,6 @@ mod tests {
                 color_theme: "classic".to_owned(),
                 last_update_check: 0,
                 access_migrated: false,
-                liquid_glass: true,
                 glass_refraction: DEFAULT_GLASS_REFRACTION,
                 haptics: true,
             },

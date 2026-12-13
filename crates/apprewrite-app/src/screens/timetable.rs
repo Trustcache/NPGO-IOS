@@ -7,7 +7,9 @@ use egui::{
     Align, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
 
+use crate::sheet::{self, Spec};
 use crate::widgets::{self, HeaderAction};
+use crate::kit;
 use apprewrite_api::Screen;
 use apprewrite_api::model::{UiClass, clock_minutes, location_parts};
 use apprewrite_api::view::ClassDetailsState;
@@ -607,224 +609,240 @@ fn paint_week_class(ui: &Ui, class: &UiClass, rect: Rect) -> bool {
 const MODAL_IMPORT_HEIGHT: f32 = 200.0;
 const MODAL_EXPORT_HEIGHT: f32 = 240.0;
 
-fn field_label(ui: &mut Ui, text: &str) {
-    ui.add_space(2.0);
-    ui.add(egui::Label::new(
-        RichText::new(text)
-            .font(theme::font_body(11.5))
-            .color(theme::muted()),
-    ));
-}
-
+/// An editor in a fixed-height scroll box. Drags that start on it belong to the editor, never
+/// to the sheet around it.
 fn fixed_scroll_editor(ui: &mut Ui, height: f32, add: impl FnOnce(&mut Ui)) {
     let width = ui.available_width().max(1.0);
-    ui.allocate_ui_with_layout(
-        Vec2::new(width, height),
-        Layout::top_down(Align::Min),
-        |ui| {
-            ui.set_width(width);
-            ui.set_max_height(height);
-            egui::ScrollArea::vertical()
-                .max_height(height)
-                .auto_shrink([false, false])
-                .show(ui, add);
-        },
+    let rect = ui
+        .allocate_ui_with_layout(
+            Vec2::new(width, height),
+            Layout::top_down(Align::Min),
+            |ui| {
+                ui.set_width(width);
+                ui.set_max_height(height);
+                egui::ScrollArea::vertical()
+                    .max_height(height)
+                    .auto_shrink([false, false])
+                    .show(ui, add);
+            },
+        )
+        .response
+        .rect;
+    crate::sheet::no_drag(ui, rect);
+}
+
+fn sheet_error(ui: &mut Ui, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    ui.add_space(10.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .font(theme::font_body(15.0))
+                .color(theme::danger()),
+        )
+        .wrap(),
     );
 }
 
+fn sheet_note(ui: &mut Ui, text: &str) {
+    ui.add_space(4.0);
+    ui.add(
+        egui::Label::new(
+            RichText::new(text)
+                .font(theme::font_body(15.0))
+                .color(theme::muted()),
+        )
+        .wrap(),
+    );
+}
+
+const WEEKDAYS: [&str; 5] = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+
 fn add_modal(ui: &mut Ui, state: &mut AppState) {
+    let ctx = ui.ctx().clone();
     if !state.add_open() {
+        sheet::reset(&ctx, "add-class");
         return;
     }
+    if state.add_form().weekday.is_none() {
+        state.add_form_mut().weekday = Some(0);
+    }
     let mut submit = false;
-    let ((), dismiss) = widgets::modal(ui.ctx(), "add-class", |ui| {
-        widgets::title(ui, "Add class");
-        ui.add_space(4.0);
-        let before = state.add_form().clone();
-        // Keep the submit action above the fields so the soft keyboard cannot
-        // cover it; a failed submit reports its error right below.
-        if theme::cta(ui, "Add class", true) {
-            // Surrender the active text edit so the Android IME hides.
-            ui.ctx().memory_mut(|memory| memory.stop_text_input());
-            submit = true;
-        }
-        if !state.add_error().is_empty() {
-            ui.add_space(4.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(state.add_error())
-                        .font(theme::font_body(12.0))
-                        .color(theme::danger()),
-                )
-                .wrap(),
-            );
-        }
-        ui.add_space(4.0);
-        field_label(ui, "Subject");
-        ui.add(
-            egui::TextEdit::singleline(&mut state.add_form_mut().subject)
-                .desired_width(f32::INFINITY)
-                .hint_text("e.g. Industrial Automation"),
-        );
-        field_label(ui, "Weekday (repeats every week)");
-        ui.horizontal_wrapped(|ui| {
-            for (index, label) in ["Mon", "Tue", "Wed", "Thu", "Fri"].iter().enumerate() {
-                let selected = state.add_form().weekday == Some(index as u8);
-                if ui.selectable_label(selected, *label).clicked() {
-                    state.add_form_mut().weekday = Some(index as u8);
-                }
+    let out = sheet::show(
+        &ctx,
+        Spec {
+            id: "add-class",
+            title: "Add class",
+            left: Some("Cancel"),
+            right: Some("Add"),
+            medium: 0.62,
+            right_closes: false,
+        },
+        |ui| {
+            let before = state.add_form().clone();
+            kit::section_title(ui, "Class");
+            kit::group(ui, |ui| {
+                kit::field_row(
+                    ui,
+                    "Subject",
+                    &mut state.add_form_mut().subject,
+                    "Industrial Automation",
+                    0,
+                );
+            });
+            kit::section_title(ui, "Weekday");
+            let day = usize::from(state.add_form().weekday.unwrap_or(0)).min(4);
+            if let Some(pick) = widgets::segmented(ui, &WEEKDAYS, day) {
+                state.add_form_mut().weekday = Some(pick as u8);
             }
-        });
-        field_label(ui, "Start / End (HH:MM)");
-        ui.horizontal(|ui| {
-            let width = ((ui.available_width() - 8.0) / 2.0).max(80.0);
-            ui.add_sized(
-                Vec2::new(width, theme::TOUCH),
-                egui::TextEdit::singleline(&mut state.add_form_mut().start).char_limit(5),
-            );
-            ui.add_sized(
-                Vec2::new(width, theme::TOUCH),
-                egui::TextEdit::singleline(&mut state.add_form_mut().end).char_limit(5),
-            );
-        });
-        field_label(ui, "Blk / #");
-        ui.horizontal(|ui| {
-            let width = ((ui.available_width() - 8.0) / 2.0).max(80.0);
-            ui.add_sized(
-                Vec2::new(width, theme::TOUCH),
-                egui::TextEdit::singleline(&mut state.add_form_mut().blk)
-                    .char_limit(3)
-                    .hint_text("Blk 37"),
-            );
-            ui.add_sized(
-                Vec2::new(width, theme::TOUCH),
-                egui::TextEdit::singleline(&mut state.add_form_mut().unit)
-                    .char_limit(5)
-                    .hint_text("04-02"),
-            );
-        });
-        // Any edit invalidates the previous inline error; the next submit validates again.
-        if state.add_form() != &before {
-            state.clear_add_error();
-        }
-    });
+            ui.add_space(2.0);
+            sheet_note(ui, "The class repeats every week.");
+            kit::section_title(ui, "Time");
+            kit::group(ui, |ui| {
+                kit::field_row(ui, "Starts", &mut state.add_form_mut().start, "09:00", 5);
+                kit::separator(ui, 0.0);
+                kit::field_row(ui, "Ends", &mut state.add_form_mut().end, "10:00", 5);
+            });
+            kit::section_title(ui, "Location");
+            kit::group(ui, |ui| {
+                kit::field_row(ui, "Block", &mut state.add_form_mut().blk, "Blk 37", 3);
+                kit::separator(ui, 0.0);
+                kit::field_row(ui, "Unit", &mut state.add_form_mut().unit, "04-02", 5);
+            });
+            sheet_error(ui, state.add_error());
+            // Any edit invalidates the previous inline error; the next submit validates again.
+            if state.add_form() != &before {
+                state.clear_add_error();
+            }
+        },
+    );
+    if out.right {
+        // Surrender the active text edit so the keyboard hides.
+        ctx.memory_mut(|memory| memory.stop_text_input());
+        submit = true;
+    }
     if submit {
         let _ = state.add_custom_class();
     }
-    if dismiss {
+    if out.closed {
         state.dismiss_overlay();
     }
 }
 
 fn export_modal(ui: &mut Ui, state: &mut AppState) {
+    let ctx = ui.ctx().clone();
     if !state.export_open() {
+        sheet::reset(&ctx, "export-timetable");
         return;
     }
-    let mut copied = false;
     let json = state.export_timetable_json();
     let copied_id = egui::Id::unique("timetable_export_copied_until");
     let now = ui.input(|input| input.time);
-    let copied_until = ui
-        .ctx()
-        .data(|data| data.get_temp::<f64>(copied_id).unwrap_or(0.0));
-    let ((), dismiss) = widgets::modal(ui.ctx(), "export-timetable", |ui| {
-        widgets::title(ui, "Export timetable");
-        widgets::caption(
-            ui,
-            "Share this JSON. It contains this week's timetable entries only.",
-        );
-        ui.add_space(4.0);
-        // Keep Copy above the editor so it stays reachable with the soft keyboard open.
-        ui.horizontal(|ui| {
-            if theme::small_button(ui, "Copy") {
-                ui.ctx().memory_mut(|memory| memory.stop_text_input());
-                // eframe's copy command is not bridged to the Android
-                // clipboard; the platform call is. Keep the ctx path as the
-                // desktop fallback.
-                if apprewrite_platform::copy_to_clipboard(&json).is_err() {
-                    ui.ctx().copy_text(json.clone());
-                }
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(copied_id, now + 2.5));
-                ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_millis(500));
-                copied = true;
-            }
-            if now < copied_until {
-                widgets::caption(ui, "Copied to clipboard");
-            }
-        });
-        ui.add_space(6.0);
-        let mut text: &str = json.as_str();
-        fixed_scroll_editor(ui, MODAL_EXPORT_HEIGHT, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(&mut text)
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(10)
-                    .code_editor(),
+    let copied_until = ctx.data(|data| data.get_temp::<f64>(copied_id).unwrap_or(0.0));
+    let copied_now = now < copied_until;
+    let out = sheet::show(
+        &ctx,
+        Spec {
+            id: "export-timetable",
+            title: "Export timetable",
+            left: Some("Close"),
+            right: Some(if copied_now { "Copied" } else { "Copy" }),
+            medium: 0.72,
+            right_closes: false,
+        },
+        |ui| {
+            sheet_note(
+                ui,
+                "Share this JSON. It contains this week's timetable entries only.",
             );
-        });
-    });
-    if copied {
+            ui.add_space(10.0);
+            kit::group(ui, |ui| {
+                ui.add_space(12.0);
+                let mut text: &str = json.as_str();
+                fixed_scroll_editor(ui, MODAL_EXPORT_HEIGHT, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut text)
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(10)
+                            .frame(egui::Frame::NONE)
+                            .code_editor(),
+                    );
+                });
+                ui.add_space(12.0);
+            });
+        },
+    );
+    if out.right {
+        ctx.memory_mut(|memory| memory.stop_text_input());
+        // eframe's copy command is not bridged to the Android clipboard; the platform call is.
+        // Keep the ctx path as the desktop fallback.
+        if apprewrite_platform::copy_to_clipboard(&json).is_err() {
+            ctx.copy_text(json.clone());
+        }
+        ctx.data_mut(|data| data.insert_temp(copied_id, now + 2.5));
+        ctx.request_repaint_after(std::time::Duration::from_millis(2600));
         state.note_timetable_copied();
     }
-    if dismiss {
+    if out.closed {
         state.dismiss_overlay();
     }
 }
 
 fn import_modal(ui: &mut Ui, state: &mut AppState) {
+    let ctx = ui.ctx().clone();
     if !state.import_open() {
+        sheet::reset(&ctx, "import-timetable");
         return;
     }
-    let mut submit = false;
-    let ((), dismiss) = widgets::modal(ui.ctx(), "import-timetable", |ui| {
-        widgets::title(ui, "Import timetable");
-        widgets::caption(
-            ui,
-            "Paste an exported NPGo timetable or a JSON array of classes. It is saved \
-             under the owner's name in Saved timetables.",
-        );
-        ui.add_space(4.0);
-        // Keep Import above the editor so the soft keyboard cannot cover it; a
-        // failed import reports its error right below.
-        if theme::cta(ui, "Import", true) {
-            // Surrender the active text edit so the Android IME hides after both outcomes.
-            ui.ctx().memory_mut(|memory| memory.stop_text_input());
-            submit = true;
-        }
-        if !state.import_error().is_empty() {
-            ui.add_space(4.0);
-            ui.add(
-                egui::Label::new(
-                    RichText::new(state.import_error())
-                        .font(theme::font_body(12.0))
-                        .color(theme::danger()),
-                )
-                .wrap(),
+    let out = sheet::show(
+        &ctx,
+        Spec {
+            id: "import-timetable",
+            title: "Import timetable",
+            left: Some("Cancel"),
+            right: Some("Import"),
+            medium: 0.72,
+            right_closes: false,
+        },
+        |ui| {
+            sheet_note(
+                ui,
+                "Paste an exported NPGo timetable or a JSON array of classes. It is saved \
+                 under the owner's name in Saved timetables.",
             );
-        }
-        ui.add_space(4.0);
-        fixed_scroll_editor(ui, MODAL_IMPORT_HEIGHT, |ui| {
-            ui.add(
-                egui::TextEdit::multiline(state.import_text_mut())
-                    .desired_width(f32::INFINITY)
-                    .desired_rows(8)
-                    .hint_text("{ \"format\": \"npgo.timetable\", … }")
-                    .code_editor(),
-            );
-        });
-    });
-    if submit {
+            ui.add_space(10.0);
+            kit::group(ui, |ui| {
+                ui.add_space(12.0);
+                fixed_scroll_editor(ui, MODAL_IMPORT_HEIGHT, |ui| {
+                    ui.add(
+                        egui::TextEdit::multiline(state.import_text_mut())
+                            .desired_width(f32::INFINITY)
+                            .desired_rows(8)
+                            .frame(egui::Frame::NONE)
+                            .hint_text("{ \"format\": \"npgo.timetable\", … }")
+                            .code_editor(),
+                    );
+                });
+                ui.add_space(12.0);
+            });
+            sheet_error(ui, state.import_error());
+        },
+    );
+    if out.right {
+        ctx.memory_mut(|memory| memory.stop_text_input());
         let _ = state.import_timetable_from_text();
     }
-    if dismiss {
+    if out.closed {
         state.dismiss_overlay();
     }
 }
 
 fn detail_modal(ui: &mut Ui, state: &mut AppState) {
+    let ctx = ui.ctx().clone();
     let Some(class) = state.selected_class().cloned() else {
+        sheet::reset(&ctx, "class-details");
         return;
     };
     // A custom class has no server-side teacher list, so it has no cache entry and the section stays absent.
@@ -832,64 +850,135 @@ fn detail_modal(ui: &mut Ui, state: &mut AppState) {
     let can_delete = state.can_delete_custom(&class.key);
     let mut delete = false;
     let mut copied_email = None;
-    let ((), dismiss) = widgets::modal(ui.ctx(), ("class-details", class.key.clone()), |ui| {
-        ui.add(
-            egui::Label::new(
-                RichText::new(&class.subject)
-                    .font(theme::font_semi(20.0))
-                    .color(theme::primary_text()),
-            )
-            .wrap(),
-        );
-        ui.add_space(4.0);
-        if class.repeat_weekly {
-            widgets::labelled(
-                ui,
-                "Repeats",
-                &format!("Every {}", apprewrite_api::model::weekday_name(class.date)),
+    let out = sheet::show(
+        &ctx,
+        Spec {
+            id: "class-details",
+            title: "Class",
+            left: None,
+            right: Some("Done"),
+            medium: 0.62,
+            right_closes: true,
+        },
+        |ui| {
+            ui.add_space(6.0);
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&class.subject)
+                        .font(theme::font_bold(26.0))
+                        .color(theme::text_strong()),
+                )
+                .wrap(),
             );
-        } else {
-            widgets::labelled(ui, "Date", &class.date.format("%A, %d %B %Y").to_string());
-        }
-        widgets::labelled(ui, "Time", &format!("{} – {}", class.start, class.end));
-        widgets::labelled(
-            ui,
-            "Location",
-            if class.location.trim().is_empty() {
-                "—"
-            } else {
-                &class.location
-            },
-        );
-        teacher_section(ui, teacher_state.as_ref(), &mut copied_email);
-        ui.add_space(4.0);
-        // IPL and OAL kinds have no tag, so no pill is rendered for them.
-        if let Some(tag) = class.kind.tag() {
-            widgets::pill(
-                ui,
-                tag,
-                widgets::class_color(class.kind).gamma_multiply(0.16),
-                widgets::class_color(class.kind),
-            );
-        }
-        ui.add_space(8.0);
-        if !class.seat.is_empty() {
-            widgets::labelled(ui, "Seat", &class.seat);
-        }
-        if !class.module_id.is_empty() {
-            widgets::labelled(ui, "Module", &class.module_id);
-        }
-        ui.add_space(10.0);
-        if can_delete && theme::ghost(ui, "Delete class") {
-            delete = true;
-        }
-    });
+            // IPL and OAL kinds have no tag, so no pill is rendered for them.
+            if let Some(tag) = class.kind.tag() {
+                ui.add_space(8.0);
+                widgets::pill(
+                    ui,
+                    tag,
+                    widgets::class_color(class.kind).gamma_multiply(0.16),
+                    widgets::class_color(class.kind),
+                );
+            }
+            kit::section_title(ui, "When");
+            kit::group(ui, |ui| {
+                let day = apprewrite_api::model::weekday_name(class.date);
+                if class.repeat_weekly {
+                    kit::row(
+                        ui,
+                        &kit::Row {
+                            glyph: None,
+                            title: "Repeats",
+                            subtitle: "",
+                            trailing: kit::Trailing::Value(&format!("Every {day}")),
+                        },
+                    );
+                } else {
+                    kit::row(
+                        ui,
+                        &kit::Row {
+                            glyph: None,
+                            title: "Date",
+                            subtitle: &class.date.format("%A, %d %B %Y").to_string(),
+                            trailing: kit::Trailing::None,
+                        },
+                    );
+                }
+                kit::separator(ui, 0.0);
+                kit::row(
+                    ui,
+                    &kit::Row {
+                        glyph: None,
+                        title: "Time",
+                        subtitle: "",
+                        trailing: kit::Trailing::Value(&format!("{} – {}", class.start, class.end)),
+                    },
+                );
+            });
+            kit::section_title(ui, "Where");
+            kit::group(ui, |ui| {
+                kit::row(
+                    ui,
+                    &kit::Row {
+                        glyph: None,
+                        title: "Location",
+                        subtitle: "",
+                        trailing: kit::Trailing::Value(if class.location.trim().is_empty() {
+                            "—"
+                        } else {
+                            &class.location
+                        }),
+                    },
+                );
+                if !class.seat.is_empty() {
+                    kit::separator(ui, 0.0);
+                    kit::row(
+                        ui,
+                        &kit::Row {
+                            glyph: None,
+                            title: "Seat",
+                            subtitle: "",
+                            trailing: kit::Trailing::Value(&class.seat),
+                        },
+                    );
+                }
+                if !class.module_id.is_empty() {
+                    kit::separator(ui, 0.0);
+                    kit::row(
+                        ui,
+                        &kit::Row {
+                            glyph: None,
+                            title: "Module",
+                            subtitle: "",
+                            trailing: kit::Trailing::Value(&class.module_id),
+                        },
+                    );
+                }
+            });
+            if teacher_state.is_some() {
+                kit::section_title(ui, "Teachers");
+                kit::group(ui, |ui| {
+                    ui.add_space(8.0);
+                    teacher_section(ui, teacher_state.as_ref(), &mut copied_email);
+                    ui.add_space(8.0);
+                });
+            }
+            if can_delete {
+                ui.add_space(20.0);
+                kit::group(ui, |ui| {
+                    if kit::action_row(ui, "Delete class", theme::danger()).clicked() {
+                        delete = true;
+                    }
+                });
+            }
+        },
+    );
     if copied_email.is_some() {
         state.note_teacher_email_copied();
     }
     if delete {
         state.delete_custom_class(&class.key);
-    } else if dismiss {
+    } else if out.closed {
         state.dismiss_overlay();
     }
 }
@@ -966,57 +1055,74 @@ fn teacher_section(
 }
 
 fn saved_list_modal(ui: &mut Ui, state: &mut AppState) {
+    let ctx = ui.ctx().clone();
     if !state.saved_list_open() {
+        sheet::reset(&ctx, "saved-timetables");
         return;
     }
     let entries = state.saved_timetables().to_vec();
     let mut view = None;
     let mut delete = None;
-    let ((), dismiss) = widgets::modal(ui.ctx(), "saved-timetables", |ui| {
-        widgets::title(ui, "Saved timetables");
-        ui.add_space(4.0);
-        if entries.is_empty() {
-            widgets::body(
-                ui,
-                "No saved timetables yet. Import an exported timetable to save it here.",
-            );
-            return;
-        }
-        for entry in &entries {
-            widgets::card(ui, |ui| {
-                widgets::title(ui, &entry.owner);
-                widgets::caption(
+    let out = sheet::show(
+        &ctx,
+        Spec {
+            id: "saved-timetables",
+            title: "Saved timetables",
+            left: None,
+            right: Some("Done"),
+            medium: 0.62,
+            right_closes: true,
+        },
+        |ui| {
+            if entries.is_empty() {
+                ui.add_space(8.0);
+                sheet_note(
                     ui,
-                    &format!(
+                    "No saved timetables yet. Import an exported timetable to save it here.",
+                );
+                return;
+            }
+            for entry in &entries {
+                ui.add_space(14.0);
+                kit::group(ui, |ui| {
+                    let info = format!(
                         "{} class(es) · saved {}",
                         entry.classes.len(),
                         saved_date(&entry.saved_at)
-                    ),
-                );
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if theme::small_button(ui, "View") {
+                    );
+                    let open = kit::row(
+                        ui,
+                        &kit::Row {
+                            glyph: None,
+                            title: &entry.owner,
+                            subtitle: &info,
+                            trailing: kit::Trailing::Chevron,
+                        },
+                    );
+                    if open.clicked() {
                         view = Some(entry.id.clone());
                     }
-                    if theme::small_button(ui, "Delete") {
+                    kit::separator(ui, 0.0);
+                    if kit::action_row(ui, "Delete", theme::danger()).clicked() {
                         delete = Some(entry.id.clone());
                     }
                 });
-            });
-            ui.add_space(6.0);
-        }
-    });
+            }
+        },
+    );
     if let Some(id) = view {
         state.open_saved_view(&id);
     } else if let Some(id) = delete {
         let _ = state.delete_saved_timetable(&id);
-    } else if dismiss {
+    } else if out.closed {
         state.dismiss_overlay();
     }
 }
 
 fn saved_view_modal(ui: &mut Ui, state: &mut AppState) {
+    let ctx = ui.ctx().clone();
     let Some(id) = state.saved_view().map(str::to_owned) else {
+        sheet::reset(&ctx, "saved-person");
         return;
     };
     let Some(entry) = state.saved_timetable(&id).cloned() else {
@@ -1030,32 +1136,46 @@ fn saved_view_modal(ui: &mut Ui, state: &mut AppState) {
         .filter_map(|class| apprewrite_api::model::class_on_date(class, today))
         .collect();
     classes.sort_by_key(|class| clock_minutes(&class.start).unwrap_or(u32::MAX));
-    let ((), dismiss) = widgets::modal(ui.ctx(), ("saved-person", id.clone()), |ui| {
-        widgets::title(ui, &entry.owner);
-        widgets::caption(ui, "Classes today");
-        ui.add_space(4.0);
-        if classes.is_empty() {
-            widgets::body(ui, "No classes today.");
-            return;
-        }
-        for class in &classes {
-            widgets::card(ui, |ui| {
-                widgets::title(ui, &class.subject);
-                widgets::labelled(ui, "Time", &format!("{} – {}", class.start, class.end));
-                widgets::labelled(
-                    ui,
-                    "Location",
-                    if class.location.trim().is_empty() {
+    let out = sheet::show(
+        &ctx,
+        Spec {
+            id: "saved-person",
+            title: &entry.owner,
+            left: None,
+            right: Some("Done"),
+            medium: 0.62,
+            right_closes: true,
+        },
+        |ui| {
+            sheet_note(ui, "Classes today");
+            if classes.is_empty() {
+                ui.add_space(8.0);
+                sheet_note(ui, "No classes today.");
+                return;
+            }
+            for class in &classes {
+                ui.add_space(14.0);
+                kit::group(ui, |ui| {
+                    let place = if class.location.trim().is_empty() {
                         "—"
                     } else {
-                        &class.location
-                    },
-                );
-            });
-            ui.add_space(6.0);
-        }
-    });
-    if dismiss {
+                        class.location.as_str()
+                    };
+                    let detail = format!("{} – {} · {}", class.start, class.end, place);
+                    kit::row(
+                        ui,
+                        &kit::Row {
+                            glyph: None,
+                            title: &class.subject,
+                            subtitle: &detail,
+                            trailing: kit::Trailing::None,
+                        },
+                    );
+                });
+            }
+        },
+    );
+    if out.closed {
         state.dismiss_overlay();
     }
 }
@@ -1407,5 +1527,44 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn every_timetable_sheet_draws_and_survives_a_few_frames() {
+        let ctx = egui::Context::default();
+        apprewrite_theme::apply(&ctx, apprewrite_theme::ThemePreference::Dark, None);
+        let mut state = AppState::new(None);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(390.0, 844.0));
+        let frame = |state: &mut AppState| {
+            for step in 0..4 {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(f64::from(step) * 0.016),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    add_modal(ui, state);
+                    export_modal(ui, state);
+                    import_modal(ui, state);
+                    saved_list_modal(ui, state);
+                });
+                output.textures_delta.clear();
+            }
+        };
+        state.open_add_modal();
+        frame(&mut state);
+        assert!(state.add_open(), "the sheet stays open while it animates in");
+        state.dismiss_overlay();
+        state.open_export_modal();
+        frame(&mut state);
+        assert!(state.export_open());
+        state.dismiss_overlay();
+        state.open_import_modal();
+        frame(&mut state);
+        assert!(state.import_open());
+        state.dismiss_overlay();
+        state.open_saved_list();
+        frame(&mut state);
+        assert!(state.saved_list_open());
     }
 }

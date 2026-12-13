@@ -61,6 +61,7 @@ final class GlassSegmentLayer {
 
     private var views: [UInt32: UISegmentedControl] = [:]
     private var titles: [UInt32: [String]] = [:]
+    private var dragHaptics: [UInt32: DragHaptics] = [:]
     private var lastSpecs: [Spec] = []
     private var lastDark: Bool?
     private weak var lastHost: UIView?
@@ -86,10 +87,17 @@ final class GlassSegmentLayer {
         lastHost = host
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
+        // Hidden, not destroyed: coming back to a tab reuses the glass view (see GlassButtons).
         for id in stale {
-            views[id]?.removeFromSuperview()
-            views[id] = nil
-            titles[id] = nil
+            views[id]?.isHidden = true
+        }
+        if views.count > 48 {
+            for id in stale {
+                views[id]?.removeFromSuperview()
+                views[id] = nil
+                titles[id] = nil
+                dragHaptics[id] = nil
+            }
         }
         for spec in specs {
             let view: UISegmentedControl
@@ -134,10 +142,14 @@ final class GlassSegmentLayer {
         let font = UIFont.systemFont(ofSize: 14, weight: .semibold)
         control.setTitleTextAttributes([.font: font], for: .normal)
         control.setTitleTextAttributes([.font: font], for: .selected)
+        let drag = DragHaptics(on: control) { [weak control] in control?.numberOfSegments ?? 0 }
+        dragHaptics[id] = drag
         control.addAction(
-            UIAction { [weak control] _ in
+            UIAction { [weak control, weak drag] _ in
                 guard let control else { return }
-                Haptics.selection()
+                if drag?.justTicked(control.selectedSegmentIndex) != true {
+                    Haptics.selection()
+                }
                 npgo_ios_on_glass_segment(id, Int32(control.selectedSegmentIndex))
             },
             for: .valueChanged

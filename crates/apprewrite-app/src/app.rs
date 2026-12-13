@@ -865,7 +865,7 @@ impl NpgoApp {
     /// `UiContext` borrows the service mutably.
     /// Whether the iOS Liquid Glass style is active (native tab bar and header buttons).
     fn glass_on(&self) -> bool {
-        apprewrite_platform::HAS_NATIVE_NAV && self.state.liquid_glass()
+        apprewrite_platform::HAS_NATIVE_NAV
     }
 
     fn show_scroll_body(
@@ -927,7 +927,6 @@ impl NpgoApp {
             apprewrite_platform::set_haptics_enabled(haptics);
         }
         // Glass controls and the glass skin follow the Style setting.
-        theme::set_glass_skin(self.glass_on());
         widgets::glass_begin_frame(self.glass_on());
         // Taps on the native bottom bar arrive as a tab index.
         if let Some(index) = apprewrite_platform::take_native_nav_tap() {
@@ -1038,6 +1037,7 @@ impl eframe::App for NpgoApp {
             });
         panel_frame.inner_margin =
             panel_frame.inner_margin + self.safe_area_margin(ui.ctx().pixels_per_point());
+        widgets::set_safe_area(f32::from(self.safe_area.top), f32::from(self.safe_area.bottom));
         // With the native glass bar the scroll area runs to the bottom edge (under the bar
         // and the home indicator) instead of stopping at the safe area.
         let native_nav = self.glass_on() && !wide;
@@ -1055,9 +1055,7 @@ impl eframe::App for NpgoApp {
                 sw: 0,
                 se: 0,
             };
-            if theme::glass_skin() {
-                panel_frame.stroke = egui::Stroke::new(1.0, theme::glass_rim());
-            }
+            panel_frame.stroke = egui::Stroke::new(1.0, theme::glass_rim());
         }
         let safe_bottom = f32::from(self.safe_area.bottom);
         if native_nav {
@@ -1187,7 +1185,7 @@ impl eframe::App for NpgoApp {
         widgets::glass_end_frame(theme::is_dark(), self.state.glass_refraction());
         // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
         // A dialog covers the whole app, tab bar included: the native bar steps aside.
-        let native_nav_state = if sheet || widgets::modal_open(ui.ctx()) {
+        let native_nav_state = if sheet || widgets::modal_open(ui.ctx()) || widgets::sheet_shown() {
             None
         } else {
             native_nav_state

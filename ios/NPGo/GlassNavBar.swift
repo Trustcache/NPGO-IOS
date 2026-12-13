@@ -72,6 +72,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
     }
 
     private var bar: UITabBar?
+    private var dragHaptics: DragHaptics?
     private var items: [UITabBarItem] = []
     private var applied: Config?
     /// The tab Rust last asked to show as selected (-1 for none).
@@ -158,6 +159,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         items = created
         view.items = created
         view.delegate = self
+        dragHaptics = DragHaptics(on: view) { [weak self] in self?.items.count ?? 0 }
         bar = view
         return view
     }
@@ -185,8 +187,10 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
         let index = item.tag
         guard index >= 0, index < items.count else { return }
-        // One tick for every tab, whether it was tapped or the lens was slid onto it.
-        Haptics.selection()
+        // One tick for every tab: a tap ticks here, a slide already ticked on each tab it crossed.
+        if dragHaptics?.justTicked(index) != true {
+            Haptics.selection()
+        }
         npgo_ios_on_nav_tap(Int32(index))
         if index == scanTabIndex {
             // Scan opens the scanner rather than a page: let the lens settle, then put the
