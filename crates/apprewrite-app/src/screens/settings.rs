@@ -180,9 +180,9 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     open_colors.then_some(Screen::Colors)
 }
 
-/// The "Colour" page: every colour theme as a tile. Opened from Settings → Appearance.
+/// The "Themes" page: every colour theme as a tile. Opened from Settings → Appearance.
 pub fn colors(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
-    if widgets::header(ui, "Colour", "", true, false) == HeaderAction::Back {
+    if widgets::header(ui, "Themes", "", true, false) == HeaderAction::Back {
         state.back();
         return None;
     }
@@ -190,8 +190,11 @@ pub fn colors(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     widgets::error_banner(ui, state.last_error());
     let current_theme = state.color_theme().to_owned();
     let mut chosen_theme = None;
-    widgets::card(ui, |ui| {
+    ui.add_space(8.0);
+    crate::kit::group(ui, |ui| {
+        ui.add_space(14.0);
         chosen_theme = theme_grid(ui, &current_theme);
+        ui.add_space(6.0);
     });
     if let Some((id, name)) = chosen_theme {
         state.set_color_theme(id, name);
@@ -202,7 +205,7 @@ pub fn colors(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     None
 }
 
-/// Row that opens the Colour page: the name of the current theme and a chevron.
+/// Row that opens the Themes page: the name of the current theme and a chevron.
 fn colour_row(ui: &mut Ui, current: &str) -> bool {
     let name = crate::color_themes::THEMES
         .iter()
@@ -213,7 +216,7 @@ fn colour_row(ui: &mut Ui, current: &str) -> bool {
         ui.allocate_exact_size(egui::vec2(width, theme::TOUCH), egui::Sense::click());
     let painter = ui.painter();
     let label = painter.layout_no_wrap(
-        "Colour".to_owned(),
+        "Themes".to_owned(),
         theme::font_semi(13.5),
         theme::text_strong(),
     );

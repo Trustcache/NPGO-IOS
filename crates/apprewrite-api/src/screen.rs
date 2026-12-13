@@ -39,7 +39,7 @@ impl Screen {
             Self::McSubmit => "Submit medical certificate",
             Self::More => "More",
             Self::Settings => "Settings",
-            Self::Colors => "Colour",
+            Self::Colors => "Themes",
             Self::Diagnostics => "Diagnostics",
         }
     }

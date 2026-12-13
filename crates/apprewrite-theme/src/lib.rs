@@ -469,12 +469,9 @@ pub const RADIUS_CONTROL: u8 = 14;
 pub const RADIUS_HERO: u8 = 20;
 /// Fully rounded chips and pills. `CornerRadius` is an integer pixel value.
 pub const RADIUS_PILL: u8 = 255;
-pub const NAV_HEIGHT: f32 = 68.0;
 pub const SPACE_XS: f32 = 4.0;
 pub const SPACE_SM: f32 = 8.0;
 pub const SPACE_MD: f32 = 12.0;
-pub const SPACE_LG: f32 = 16.0;
-pub const SPACE_XL: f32 = 24.0;
 /// Content is centred on tablets instead of stretching edge to edge.
 pub const MAX_CONTENT_WIDTH: f32 = 760.0;
 
@@ -866,16 +863,6 @@ pub fn card() -> egui::Frame {
         .corner_radius(CornerRadius::same(RADIUS_GLASS_CARD))
         .stroke(Stroke::new(1.0, glass_rim()))
         .shadow(soft_shadow())
-        .inner_margin(egui::Margin::symmetric(18, 16))
-}
-
-pub fn soft_card() -> egui::Frame {
-    let tint = primary();
-    let alpha = if is_dark() { 52 } else { 40 };
-    egui::Frame::new()
-        .fill(Color32::from_rgba_unmultiplied(tint.r(), tint.g(), tint.b(), alpha))
-        .corner_radius(CornerRadius::same(RADIUS_GLASS_CARD))
-        .stroke(Stroke::new(1.0, glass_rim()))
         .inner_margin(egui::Margin::symmetric(18, 16))
 }
 
