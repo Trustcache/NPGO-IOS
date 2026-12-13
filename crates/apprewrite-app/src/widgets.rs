@@ -730,10 +730,23 @@ enum Gate {
 }
 
 fn gate(glass: &GlassFrame, rect: Rect) -> Gate {
-    match glass.behind {
-        None => Gate::Front,
-        Some(behind) if rect.shrink(1.0).intersects(behind.cover) => Gate::Covered,
-        Some(behind) => Gate::Behind((1.0 - behind.dim).clamp(0.0, 1.0)),
+    let Some(behind) = glass.behind else {
+        return Gate::Front;
+    };
+    // A native view cannot be clipped, so a control the front page is sliding over fades out
+    // in proportion to how much of it is covered instead of popping away.
+    let area = (rect.width() * rect.height()).max(1.0);
+    let hidden = rect.intersect(behind.cover);
+    let covered = if hidden.is_positive() {
+        hidden.width() * hidden.height() / area
+    } else {
+        0.0
+    };
+    let open = (1.0 - covered * 1.6).clamp(0.0, 1.0);
+    if open <= 0.02 {
+        Gate::Covered
+    } else {
+        Gate::Behind(open * (1.0 - behind.dim).clamp(0.0, 1.0))
     }
 }
 

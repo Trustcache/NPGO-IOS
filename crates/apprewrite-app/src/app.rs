@@ -1016,6 +1016,14 @@ impl eframe::App for NpgoApp {
         self.handle_back(ui.ctx());
 
         let wide = ui.available_width() >= 760.0;
+        // iOS-style page motion: the whole page slides or fades as one layer. It runs before
+        // anything below reads the current screen, because finishing a swipe or a sheet pull
+        // changes the screen: reading it first drew the revealed page for one frame with the
+        // old page's scroll position and sheet frame (the flash seen when a swipe ended).
+        let sheet_grab_bottom = (!wide && *self.state.screen() == apprewrite_api::Screen::Notifications)
+            .then(|| f32::from(self.safe_area.top) + 4.0 + 140.0);
+        let (page_offset, page_opacity) =
+            self.drive_page_motion(ui.ctx(), ui.max_rect().size(), sheet_grab_bottom);
         let unread = screens::unread_count(&self.state);
         // Each screen owns its scroll position; without this salt, opening
         // Settings from a scrolled More list would hide the heading.
@@ -1067,10 +1075,6 @@ impl eframe::App for NpgoApp {
         if !native_nav {
             self.nav_clearance = 0.0;
         }
-        // iOS-style page motion: the whole page slides or fades as one layer.
-        let sheet_grab_bottom = sheet.then(|| f32::from(self.safe_area.top) + 4.0 + 140.0);
-        let (page_offset, page_opacity) =
-            self.drive_page_motion(ui.ctx(), ui.max_rect().size(), sheet_grab_bottom);
         let page_dx = page_offset.x;
         ui.ctx().set_transform_layer(
             ui.layer_id(),
