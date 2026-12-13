@@ -102,10 +102,19 @@ final class GlassButtonLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.alpha = spec.alpha
+            // Only what changed is written: a page scrolling under a finger reports new
+            // positions every frame, and untouched properties cost UIKit layout passes.
+            if view.alpha != spec.alpha {
+                view.alpha = spec.alpha
+            }
             // bounds + center (not frame) so a press-scale transform never skews placement.
-            view.bounds = CGRect(origin: .zero, size: spec.frame.size)
-            view.center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            if view.bounds.size != spec.frame.size {
+                view.bounds = CGRect(origin: .zero, size: spec.frame.size)
+            }
+            let center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            if view.center != center {
+                view.center = center
+            }
             view.update(symbol: spec.symbol, badge: spec.badge, dark: dark)
         }
     }
@@ -149,6 +158,7 @@ private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
     private let button = UIButton(type: .system)
     private let badgeLabel = UILabel()
     private var symbol = ""
+    private var shownBadge = -1
     private static let symbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
 
     init(id: UInt32) {
@@ -185,7 +195,10 @@ private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
     }
 
     func update(symbol: String, badge: Int, dark: Bool) {
-        overrideUserInterfaceStyle = dark ? .dark : .light
+        let style: UIUserInterfaceStyle = dark ? .dark : .light
+        if overrideUserInterfaceStyle != style {
+            overrideUserInterfaceStyle = style
+        }
         if symbol != self.symbol {
             self.symbol = symbol
             var configuration = button.configuration ?? UIButton.Configuration.glass()
@@ -196,10 +209,13 @@ private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
             button.configuration = configuration
             button.accessibilityLabel = glassButtonLabel(for: symbol)
         }
-        badgeLabel.isHidden = badge <= 0
-        badgeLabel.text = badge > 9 ? "9+" : "\(badge)"
-        accessibilityValue = badge > 0 ? "\(badge) unread" : nil
-        setNeedsLayout()
+        if badge != shownBadge {
+            shownBadge = badge
+            badgeLabel.isHidden = badge <= 0
+            badgeLabel.text = badge > 9 ? "9+" : "\(badge)"
+            accessibilityValue = badge > 0 ? "\(badge) unread" : nil
+            setNeedsLayout()
+        }
     }
 
     // A little more reach than the circle itself, matching the 48pt touch square.

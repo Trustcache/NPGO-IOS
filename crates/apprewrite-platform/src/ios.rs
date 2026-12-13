@@ -106,6 +106,7 @@ unsafe extern "C" {
         accent: u32,
         muted: u32,
         dark: bool,
+        hide: f32,
     );
 }
 
@@ -611,9 +612,10 @@ pub fn set_native_nav(state: Option<NativeNav>) {
                 pack_rgba(nav.accent),
                 pack_rgba(nav.muted),
                 nav.dark,
+                nav.hide,
             )
         },
-        None => unsafe { npgo_ios_set_native_nav(false, 0.0, 0.0, 0.0, 0.0, -1, 0, 0, 0, false) },
+        None => unsafe { npgo_ios_set_native_nav(false, 0.0, 0.0, 0.0, 0.0, -1, 0, 0, 0, false, 0.0) },
     }
 }
 

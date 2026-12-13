@@ -110,12 +110,17 @@ final class GlassSegmentLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.alpha = spec.alpha
+            if view.alpha != spec.alpha {
+                view.alpha = spec.alpha
+            }
             // A touch in progress owns the control; never move or restyle it under the finger.
             if view.isTracking {
                 continue
             }
-            view.overrideUserInterfaceStyle = dark ? .dark : .light
+            let style: UIUserInterfaceStyle = dark ? .dark : .light
+            if view.overrideUserInterfaceStyle != style {
+                view.overrideUserInterfaceStyle = style
+            }
             if titles[spec.id] != spec.labels {
                 titles[spec.id] = spec.labels
                 view.removeAllSegments()
@@ -131,8 +136,13 @@ final class GlassSegmentLayer {
             // The control is centred in the space egui reserved for it.
             let height = min(spec.frame.height, 40)
             let size = CGSize(width: spec.frame.width, height: height)
-            view.bounds = CGRect(origin: .zero, size: size)
-            view.center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            if view.bounds.size != size {
+                view.bounds = CGRect(origin: .zero, size: size)
+            }
+            let center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            if view.center != center {
+                view.center = center
+            }
         }
     }
 

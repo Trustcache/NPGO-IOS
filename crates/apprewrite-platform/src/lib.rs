@@ -279,6 +279,8 @@ pub struct NativeNav {
     pub height: f32,
     /// Selected tab index, if any tab matches the current screen.
     pub selected: Option<usize>,
+    /// 0 = resting, 1 = slid fully off the bottom (a sheet is covering the screen).
+    pub hide: f32,
     /// Unread badge for the last tab ("More").
     pub unread: usize,
     /// `[r, g, b, a]`

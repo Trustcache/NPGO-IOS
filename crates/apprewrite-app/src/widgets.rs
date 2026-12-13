@@ -866,7 +866,7 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             apprewrite_platform::set_glass_refraction(refraction);
         }
     });
-    let (buttons, segments, switches, pills, sliders, backdrop) = GLASS.with(|glass| {
+    let (mut buttons, segments, switches, pills, sliders, backdrop) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.behind = None;
         (
@@ -878,6 +878,15 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             glass.backdrop.take(),
         )
     });
+    // A page that slides behind a sheet keeps the very same native button when the front page
+    // has none with that id (the bell under the notifications sheet), so the press and release
+    // animation of the tapped button finishes instead of being swapped for a fresh view.
+    let taken: Vec<u32> = buttons.iter().map(|button| button.id).collect();
+    for button in &mut buttons {
+        if button.id >= BEHIND_BUTTON_ID && !taken.contains(&(button.id - BEHIND_BUTTON_ID)) {
+            button.id -= BEHIND_BUTTON_ID;
+        }
+    }
     apprewrite_platform::set_glass_backdrop(backdrop, dark);
     apprewrite_platform::set_glass_buttons(&buttons, dark);
     apprewrite_platform::set_glass_switches(&switches, dark);

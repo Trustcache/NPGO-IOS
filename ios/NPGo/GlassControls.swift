@@ -209,11 +209,21 @@ final class GlassPillLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.alpha = spec.alpha
-            view.isUserInteractionEnabled = spec.alpha > 0.3
+            if view.alpha != spec.alpha {
+                view.alpha = spec.alpha
+            }
+            let interactive = spec.alpha > 0.3
+            if view.isUserInteractionEnabled != interactive {
+                view.isUserInteractionEnabled = interactive
+            }
             // bounds + center (not frame) so a press-scale transform never skews placement.
-            view.bounds = CGRect(origin: .zero, size: spec.frame.size)
-            view.center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            if view.bounds.size != spec.frame.size {
+                view.bounds = CGRect(origin: .zero, size: spec.frame.size)
+            }
+            let center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            if view.center != center {
+                view.center = center
+            }
             // A press in progress owns the button; never restyle it under the finger.
             if !view.isPressed {
                 view.update(spec, accent: accent, dark: dark)
@@ -257,9 +267,38 @@ final class GlassPillView: UIView {
         return hit === self ? button : hit
     }
 
+    /// What the button currently shows. Scrolling moves a pill every frame but never changes
+    /// this, and rebuilding the glass configuration each frame was needless work.
+    private struct Content: Equatable {
+        let label: String
+        let symbol: String
+        let menu: String
+        let prominent: Bool
+        let dark: Bool
+        let accent: UIColor
+    }
+    private var content: Content?
+
     func update(_ spec: GlassPillLayer.Spec, accent: UIColor, dark: Bool) {
-        overrideUserInterfaceStyle = dark ? .dark : .light
-        button.frame = bounds
+        let style: UIUserInterfaceStyle = dark ? .dark : .light
+        if overrideUserInterfaceStyle != style {
+            overrideUserInterfaceStyle = style
+        }
+        if button.frame != bounds {
+            button.frame = bounds
+        }
+        let wanted = Content(
+            label: spec.label,
+            symbol: spec.symbol,
+            menu: spec.menu,
+            prominent: spec.prominent,
+            dark: dark,
+            accent: accent
+        )
+        if content == wanted {
+            return
+        }
+        content = wanted
         var config = Self.baseConfiguration(prominent: spec.prominent, accent: accent)
         config.cornerStyle = .capsule
         if !spec.label.isEmpty {
@@ -466,13 +505,20 @@ final class GlassSliderLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.alpha = spec.alpha
+            if view.alpha != spec.alpha {
+                view.alpha = spec.alpha
+            }
             // A touch in progress owns the slider; never move or restyle it under the finger.
             if view.isTracking {
                 continue
             }
-            view.overrideUserInterfaceStyle = dark ? .dark : .light
-            view.minimumTrackTintColor = accent
+            let style: UIUserInterfaceStyle = dark ? .dark : .light
+            if view.overrideUserInterfaceStyle != style {
+                view.overrideUserInterfaceStyle = style
+            }
+            if view.minimumTrackTintColor != accent {
+                view.minimumTrackTintColor = accent
+            }
             steps[spec.id] = spec.step
             if view.minimumValue != spec.minimum { view.minimumValue = spec.minimum }
             if view.maximumValue != spec.maximum { view.maximumValue = spec.maximum }
@@ -482,8 +528,13 @@ final class GlassSliderLayer {
             }
             // Full slot width, centred in the slot at the slider's natural height.
             let natural = max(view.intrinsicContentSize.height, 34)
-            view.bounds = CGRect(x: 0, y: 0, width: spec.frame.width, height: natural)
-            view.center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            if view.bounds.size != CGSize(width: spec.frame.width, height: natural) {
+                view.bounds = CGRect(x: 0, y: 0, width: spec.frame.width, height: natural)
+            }
+            let center = CGPoint(x: spec.frame.midX, y: spec.frame.midY)
+            if view.center != center {
+                view.center = center
+            }
         }
     }
 

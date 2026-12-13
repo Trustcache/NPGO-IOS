@@ -99,12 +99,17 @@ final class GlassSwitchLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.alpha = spec.alpha
+            if view.alpha != spec.alpha {
+                view.alpha = spec.alpha
+            }
             // A touch in progress owns the switch; never move or restyle it under the finger.
             if view.isTracking {
                 continue
             }
-            view.overrideUserInterfaceStyle = dark ? .dark : .light
+            let style: UIUserInterfaceStyle = dark ? .dark : .light
+            if view.overrideUserInterfaceStyle != style {
+                view.overrideUserInterfaceStyle = style
+            }
             let recentlyFlipped = (userChange[spec.id]).map { now - $0 < 0.6 } ?? false
             if view.isOn != spec.on, !recentlyFlipped {
                 view.setOn(spec.on, animated: true)
@@ -112,10 +117,13 @@ final class GlassSwitchLayer {
             // The switch keeps its own size, right-aligned and centred in the slot. bounds and
             // center (not frame) so the thumb's press transform never skews placement.
             let size = view.bounds.size
-            view.center = CGPoint(
+            let center = CGPoint(
                 x: spec.frame.maxX - size.width / 2,
                 y: spec.frame.midY
             )
+            if view.center != center {
+                view.center = center
+            }
         }
     }
 

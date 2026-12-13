@@ -22,7 +22,8 @@ public func npgo_ios_set_native_nav(
     _ unread: Int32,
     _ accent: UInt32,
     _ muted: UInt32,
-    _ dark: Bool
+    _ dark: Bool,
+    _ hide: Float
 ) {
     // The system sizes and places the bar itself; only these values matter.
     _ = (x, y, width, height, muted)
@@ -31,7 +32,8 @@ public func npgo_ios_set_native_nav(
         selected: Int(selected),
         unread: Int(unread),
         accent: glassColor(rgba: accent),
-        dark: dark
+        dark: dark,
+        hide: CGFloat(min(max(hide, 0), 1))
     )
     if Thread.isMainThread {
         GlassNavBar.shared.apply(config)
@@ -69,7 +71,12 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         var unread: Int
         var accent: UIColor
         var dark: Bool
+        /// 0 = resting, 1 = slid off the bottom under a sheet.
+        var hide: CGFloat = 0
     }
+
+    /// How far the bar slides to leave the screen (bar height, home indicator and margin).
+    private static let travel: CGFloat = 170
 
     private var bar: UITabBar?
     private var dragHaptics: DragHaptics?
@@ -94,6 +101,16 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
             host.bringSubviewToFront(view)
         }
         fadeIn(view)
+        // A sheet pushes the bar off the bottom edge as it rises and lets it back up as the
+        // sheet falls, so the bar is never caught half-faded over the sheet.
+        let shift = config.hide * GlassNavBar.travel
+        if view.transform.ty != shift {
+            view.transform = shift > 0.5 ? CGAffineTransform(translationX: 0, y: shift) : .identity
+        }
+        let interactive = config.hide < 0.5
+        if view.isUserInteractionEnabled != interactive {
+            view.isUserInteractionEnabled = interactive
+        }
         if applied == config {
             return
         }

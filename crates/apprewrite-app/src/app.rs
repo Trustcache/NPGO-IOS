@@ -1089,6 +1089,19 @@ impl eframe::App for NpgoApp {
             backdrop_frame.inner_margin.bottom = 0;
         }
         let mut native_nav_state: Option<apprewrite_platform::NativeNav> = None;
+        // Under the notifications sheet the tab bar keeps the page it came from selected and
+        // slides away with the sheet's rise (and back with its fall), instead of fading late.
+        let nav_selected = if sheet {
+            self.state.history().last().and_then(widgets::nav_selected_index)
+        } else {
+            widgets::nav_selected_index(self.state.screen())
+        };
+        let nav_hide = if sheet {
+            let rise = 1.0 - (page_offset.y / ui.max_rect().height().max(1.0)).clamp(0.0, 1.0);
+            (rise * 10.0).min(1.0)
+        } else {
+            0.0
+        };
         if !native_nav {
             self.nav_clearance = 0.0;
         }
@@ -1157,7 +1170,8 @@ impl eframe::App for NpgoApp {
                         y: bar.top(),
                         width: bar.width(),
                         height: bar.height(),
-                        selected: widgets::nav_selected_index(self.state.screen()),
+                        selected: nav_selected,
+                        hide: nav_hide,
                         unread,
                         accent: [accent.r(), accent.g(), accent.b(), accent.a()],
                         muted: [muted.r(), muted.g(), muted.b(), muted.a()],
@@ -1217,7 +1231,7 @@ impl eframe::App for NpgoApp {
         widgets::glass_end_frame(theme::is_dark(), self.state.glass_refraction());
         // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
         // A dialog covers the whole app, tab bar included: the native bar steps aside.
-        let native_nav_state = if sheet || widgets::modal_open(ui.ctx()) || widgets::sheet_shown() {
+        let native_nav_state = if widgets::modal_open(ui.ctx()) || widgets::sheet_shown() {
             None
         } else {
             native_nav_state
