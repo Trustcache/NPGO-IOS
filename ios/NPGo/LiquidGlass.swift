@@ -136,6 +136,7 @@ enum MetalSync {
         if let layer = metalLayer(in: view.layer) {
             layer.presentsWithTransaction = true
             done = true
+            GlassWarmUp.schedule(on: view)
         }
     }
 
@@ -145,5 +146,42 @@ enum MetalSync {
             if let found = metalLayer(in: sub) { return found }
         }
         return nil
+    }
+}
+
+// MARK: - Warming up the native controls
+//
+// The first time a glass switch, slider, segmented control or button is shown, UIKit builds it
+// and the system compiles its glass shaders: a hitch of several frames, which used to land on
+// the first visit to Settings. A moment after launch one of each is shown, nearly invisible and
+// out of reach of touches, so that cost is paid while nothing is moving.
+
+enum GlassWarmUp {
+    private static var started = false
+
+    static func schedule(on host: UIView) {
+        if started { return }
+        started = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak host] in
+            guard let host else { return }
+            let slider = UISlider()
+            let segments = UISegmentedControl(items: ["A", "B"])
+            let pill = GlassPillView(id: 0xFFFF_FFF0)
+            let views: [UIView] = [UISwitch(), slider, segments, pill]
+            for (index, view) in views.enumerated() {
+                if !(view is UISwitch) {
+                    view.bounds = CGRect(x: 0, y: 0, width: 96, height: 44)
+                }
+                view.center = CGPoint(x: host.bounds.midX, y: host.bounds.midY + CGFloat(index) * 56)
+                view.alpha = 0.02
+                view.isUserInteractionEnabled = false
+                host.addSubview(view)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) {
+                for view in views {
+                    view.removeFromSuperview()
+                }
+            }
+        }
     }
 }

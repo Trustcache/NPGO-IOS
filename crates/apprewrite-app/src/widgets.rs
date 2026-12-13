@@ -709,6 +709,9 @@ struct GlassFrame {
     /// sliders): everything before it belongs to the page under the sheet.
     sheet_start: Option<[usize; 5]>,
     sheet_rect: Option<Rect>,
+    /// A page is sliding (a push, a swipe back, a sheet): switches and sliders are drawn by egui
+    /// in Apple's look instead of as live glass, which is far cheaper to move.
+    moving: bool,
 }
 
 /// Where the page in front sits (screen points) and how dark the page behind is (0..=1).
@@ -774,6 +777,11 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn test_tap(id: u32) {
     GLASS.with(|glass| glass.borrow_mut().taps.push(id));
+}
+
+/// Tell the glass layer whether a page is in motion this frame (see `GlassFrame::moving`).
+pub fn set_page_moving(moving: bool) {
+    GLASS.with(|glass| glass.borrow_mut().moving = moving);
 }
 
 /// Start of a frame: say whether glass buttons are in use and collect last frame's taps.
@@ -1216,29 +1224,17 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
         if glass_covered(ui, rect) {
             return Some(None);
         }
-        let (alpha, behind) = match gate_clipped(&glass, rect) {
-            Gate::Covered => return Some(None),
-            Gate::Behind(factor) => (alpha * factor, true),
-            Gate::Front => (alpha, false),
-        };
+        // A page that is moving, or the page behind one, shows egui's look-alike: it moves with
+        // the page for free, is cut cleanly by the page edge, and the live switch takes over
+        // (same size, same colours) once everything is still.
+        if glass.moving || glass.behind.is_some() {
+            return None;
+        }
         if alpha <= 0.01 {
             return Some(None);
         }
         // A flip made on the native switch since the last frame wins over the stored value.
         let mut latest = None;
-        if behind {
-            glass.switches.retain(|existing| existing.id != id);
-            glass.switches.push(apprewrite_platform::GlassSwitch {
-                id,
-                x: rect.left(),
-                y: rect.top(),
-                width: rect.width(),
-                height: rect.height(),
-                alpha: if behind { -alpha } else { alpha },
-                on,
-            });
-            return Some(None);
-        }
         glass.switch_changes.retain(|(change_id, value)| {
             if *change_id == id {
                 latest = Some(*value);
@@ -1254,7 +1250,7 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
             y: rect.top(),
             width: rect.width(),
             height: rect.height(),
-            alpha: if behind { -alpha } else { alpha },
+            alpha: alpha,
             on: latest.unwrap_or(on),
         });
         Some(latest)
@@ -1410,32 +1406,15 @@ fn glass_slider(
         if glass_covered(ui, rect) {
             return Some(None);
         }
-        let (alpha, behind) = match gate_clipped(&glass, rect) {
-            Gate::Covered => return Some(None),
-            Gate::Behind(factor) => (alpha * factor, true),
-            Gate::Front => (alpha, false),
-        };
+        // See `glass_switch`: while pages move, egui draws a look-alike slider.
+        if glass.moving || glass.behind.is_some() {
+            return None;
+        }
         if alpha <= 0.01 {
             return Some(None);
         }
         // The most recent value from the native slider wins over the stored one.
         let mut latest = None;
-        if behind {
-            glass.sliders.retain(|existing| existing.id != id);
-            glass.sliders.push(apprewrite_platform::GlassSlider {
-                id,
-                x: rect.left(),
-                y: rect.top(),
-                width: rect.width(),
-                height: rect.height(),
-                alpha: if behind { -alpha } else { alpha },
-                min: range.0,
-                max: range.1,
-                value,
-                step,
-            });
-            return Some(None);
-        }
         glass.slider_changes.retain(|(change_id, new_value)| {
             if *change_id == id {
                 latest = Some(*new_value);
@@ -1451,7 +1430,7 @@ fn glass_slider(
             y: rect.top(),
             width: rect.width(),
             height: rect.height(),
-            alpha: if behind { -alpha } else { alpha },
+            alpha: alpha,
             min: range.0,
             max: range.1,
             value: latest.unwrap_or(value),
@@ -1495,7 +1474,10 @@ pub fn slider(ui: &mut egui::Ui, value: &mut f32, range: (f32, f32), step: f32, 
         }
         return;
     }
-    let radius = 11.0;
+    // Apple's iOS 26 slider (what stands in while a page moves): a 6pt track and a 37x24 pill
+    // thumb whose centre travels from half a thumb inside each end.
+    let native_like = apprewrite_platform::HAS_NATIVE_NAV;
+    let radius = if native_like { 18.5 } else { 11.0 };
     let left = rect.left() + radius;
     let right = rect.right() - radius;
     if let Some(pos) = response.interact_pointer_pos() {
@@ -1506,6 +1488,19 @@ pub fn slider(ui: &mut egui::Ui, value: &mut f32, range: (f32, f32), step: f32, 
     let knob_x = left + (right - left) * t;
     let y = rect.center().y;
     let painter = ui.painter();
+    if native_like {
+        let track = Rect::from_min_max(egui::pos2(rect.left(), y - 3.0), egui::pos2(rect.right(), y + 3.0));
+        let empty = Color32::from_rgba_unmultiplied(120, 120, 128, if theme::is_dark() { 46 } else { 56 });
+        painter.rect_filled(track, 3.0, empty);
+        let filled = Rect::from_min_max(track.min, egui::pos2(knob_x, track.max.y));
+        painter.rect_filled(filled, 3.0, theme::accent());
+        painter.rect_filled(
+            Rect::from_center_size(egui::pos2(knob_x, y), Vec2::new(37.0, 24.0)),
+            CornerRadius::same(12),
+            Color32::WHITE,
+        );
+        return;
+    }
     let track = Rect::from_min_max(egui::pos2(left, y - 3.0), egui::pos2(right, y + 3.0));
     painter.rect_filled(track, 3.0, theme::divider());
     let filled = Rect::from_min_max(track.min, egui::pos2(knob_x, track.max.y));
@@ -2130,7 +2125,8 @@ fn switch_in(
     // Stand-in for Apple's switch (also what a backdrop page shows): the same size, colours and
     // placement, so nothing changes when the real one takes over.
     let native_like = apprewrite_platform::HAS_NATIVE_NAV;
-    let track_size = if native_like { Vec2::new(51.0, 31.0) } else { Vec2::new(46.0, 28.0) };
+    // Apple's iOS 26 switch: a 63x28 track with a wide 37x24 pill for the thumb.
+    let track_size = if native_like { Vec2::new(63.0, 28.0) } else { Vec2::new(46.0, 28.0) };
     let track = Rect::from_center_size(
         egui::pos2(rect.right() - track_size.x / 2.0, rect.center().y),
         track_size,
@@ -2151,16 +2147,28 @@ fn switch_in(
     };
     ui.painter()
         .rect_filled(track, CornerRadius::same((track_size.y / 2.0) as u8), fill);
-    let radius = if native_like { 13.5 } else { 11.0 };
-    let inset = if native_like { 2.0 } else { 3.0 };
-    let left = track.left() + radius + inset;
-    let right = track.right() - radius - inset;
-    let knob_x = left + (right - left) * progress;
-    ui.painter().circle_filled(
-        egui::pos2(knob_x, track.center().y),
-        radius,
-        if native_like { Color32::WHITE } else { theme::on_primary() },
-    );
+    if native_like {
+        let thumb = Vec2::new(37.0, 24.0);
+        let left = track.left() + 2.0 + thumb.x / 2.0;
+        let right = track.right() - 2.0 - thumb.x / 2.0;
+        let x = left + (right - left) * progress;
+        ui.painter().rect_filled(
+            Rect::from_center_size(egui::pos2(x, track.center().y), thumb),
+            CornerRadius::same(12),
+            Color32::WHITE,
+        );
+    } else {
+        let radius = 11.0;
+        let inset = 3.0;
+        let left = track.left() + radius + inset;
+        let right = track.right() - radius - inset;
+        let knob_x = left + (right - left) * progress;
+        ui.painter().circle_filled(
+            egui::pos2(knob_x, track.center().y),
+            radius,
+            theme::on_primary(),
+        );
+    }
     if response.has_focus() {
         ui.painter().rect_stroke(
             track.expand(2.0),
@@ -3621,6 +3629,27 @@ mod tests {
         assert_eq!(ids, vec![1, 3], "the covered page control is gone");
         assert!(segments[0].alpha < 0.0, "the page control above the sheet cannot be touched");
         assert!(segments[1].alpha > 0.0, "the sheet's own control is live");
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn switches_and_sliders_are_drawn_by_egui_while_a_page_moves_and_native_at_rest() {
+        let ctx = egui::Context::default();
+        for (moving, native) in [(false, true), (true, false)] {
+            glass_begin_frame(true);
+            set_page_moving(moving);
+            let mut output = ctx.run_ui(glass_input(), |ui| {
+                let mut on = true;
+                let _ = toggle(ui, "Haptics", &mut on);
+                let mut value = 50.0;
+                slider(ui, &mut value, (0.0, 100.0), 5.0, 300.0);
+            });
+            output.textures_delta.clear();
+            let (switches, sliders) =
+                GLASS.with(|glass| (glass.borrow().switches.len(), glass.borrow().sliders.len()));
+            assert_eq!((switches, sliders), if native { (1, 1) } else { (0, 0) });
+        }
+        set_page_moving(false);
         glass_begin_frame(false);
     }
 }

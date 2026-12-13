@@ -1048,6 +1048,7 @@ impl eframe::App for NpgoApp {
             .then(|| f32::from(self.safe_area.top) + 4.0 + 140.0);
         let (page_offset, page_opacity) =
             self.drive_page_motion(ui.ctx(), ui.max_rect().size(), sheet_grab_bottom);
+        widgets::set_page_moving(page_offset.x.abs() > 0.5 || page_offset.y.abs() > 0.5);
         let unread = screens::unread_count(&self.state);
         // Each screen owns its scroll position; without this salt, opening
         // Settings from a scrolled More list would hide the heading.

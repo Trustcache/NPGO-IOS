@@ -342,7 +342,7 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
             ui.painter().rect_filled(
                 sheet_rect,
                 corner,
-                Color32::from_rgba_unmultiplied(base.r(), base.g(), base.b(), 246),
+                Color32::from_rgb(base.r(), base.g(), base.b()),
             );
             ui.painter().rect_stroke(
                 sheet_rect,
