@@ -20,6 +20,8 @@
 	<string>2.6.1</string>
 	<key>CFBundleVersion</key>
 	<string>16909825</string>
+	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSCameraUsageDescription</key>

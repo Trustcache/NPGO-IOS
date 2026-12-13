@@ -43,12 +43,19 @@ enum LiquidGlass {
 
     /// The view the native glass controls float over: the app's main (egui) view, or nil
     /// while a full-screen sheet such as sign-in or the scanner covers it.
+    private static weak var cachedRoot: UIViewController?
+
     static func hostView() -> UIView? {
+        // Every glass layer asks for the host several times per frame; remember it.
+        if let root = cachedRoot, root.view.window != nil {
+            return root.presentedViewController == nil ? root.view : nil
+        }
         guard let root = activeKeyWindow()?.rootViewController,
               root.presentedViewController == nil
         else {
             return nil
         }
+        cachedRoot = root
         MetalSync.ensure(root.view)
         return root.view
     }
