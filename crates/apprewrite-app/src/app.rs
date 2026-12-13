@@ -123,6 +123,12 @@ struct PageMotion {
     /// lands between two touch samples is not a repeat of the one before it.
     drag_velocity: f32,
     drag_stamp: f64,
+    /// The clock every transition runs on: real time, except that one frame can only advance it
+    /// by `MAX_MOTION_STEP`. A page's first frame is its most expensive (text layout, new
+    /// controls); on the real clock that one slow frame ate the start of the animation and the
+    /// page lurched ahead.
+    clock: f64,
+    last_real: Option<f64>,
     settle: Option<Settle>,
     /// Last state sent to the native edge-swipe recogniser.
     swipe_armed: Option<bool>,
@@ -132,9 +138,16 @@ struct PageMotion {
     sheet_settle: Option<Settle>,
 }
 
+/// The most one frame may advance a page transition (about two frames at 60 Hz).
+const MAX_MOTION_STEP: f64 = 1.0 / 30.0;
 const PUSH_SECONDS: f64 = 0.38;
 const POP_SECONDS: f64 = 0.34;
 const SHEET_SECONDS: f64 = 0.46;
+
+/// Distance the notifications sheet travels to go from fully on-screen to fully off it.
+fn sheet_reach(ctx: &egui::Context, page: egui::Vec2) -> f32 {
+    ctx.viewport_rect().height().max(page.y).max(1.0)
+}
 
 fn ease_out(t: f64) -> f64 {
     let t = t.clamp(0.0, 1.0);
@@ -181,9 +194,16 @@ impl NpgoApp {
         size: egui::Vec2,
         sheet_grab_bottom: Option<f32>,
     ) -> (egui::Vec2, f32) {
-        let now = ctx.input(|input| input.time);
+        let real = ctx.input(|input| input.time);
+        let step = self.motion.last_real.map_or(0.0, |last| (real - last).clamp(0.0, MAX_MOTION_STEP));
+        self.motion.last_real = Some(real);
+        self.motion.clock += step;
+        let now = self.motion.clock;
         let width = size.x.max(1.0);
-        let height = size.y.max(1.0);
+        // How far the notifications sheet has to travel to be completely off the screen. The
+        // page's own height falls short (the sheet sits below the status bar), which left a
+        // strip of it showing at the bottom that then popped away at the end of the animation.
+        let reach = sheet_reach(ctx, size);
         self.drive_sheet_pull(ctx, size, sheet_grab_bottom, now);
 
         for event in apprewrite_platform::take_swipe_back_events() {
@@ -257,12 +277,12 @@ impl NpgoApp {
 
         // Pulling the notifications sheet down moves it with the finger.
         if let Some(pull) = self.motion.sheet_drag {
-            offset_y = pull.clamp(0.0, height);
+            offset_y = pull.clamp(0.0, reach);
             animating = true;
         } else if let Some(settle) = self.motion.sheet_settle {
             let t = ((now - settle.started) / settle.duration).clamp(0.0, 1.0);
             let eased = ease_out(t) as f32;
-            offset_y = (settle.from + (settle.to - settle.from) * eased).clamp(0.0, height);
+            offset_y = (settle.from + (settle.to - settle.from) * eased).clamp(0.0, reach);
             animating = true;
         }
 
@@ -311,7 +331,7 @@ impl NpgoApp {
                         offset = -(1.0 - eased) * width * 0.25;
                         opacity = 0.5 + 0.5 * eased;
                     }
-                    MotionKind::Sheet => offset_y = (1.0 - eased) * height,
+                    MotionKind::Sheet => offset_y = (1.0 - eased) * reach,
                 }
                 animating = true;
             }
@@ -349,6 +369,7 @@ impl NpgoApp {
             return;
         };
         let height = size.y.max(1.0);
+        let reach = sheet_reach(ctx, size);
         // The X button and the system back gesture close the sheet the way a pull-down does.
         if widgets::take_sheet_dismiss(ctx)
             && self.motion.sheet_drag.is_none()
@@ -356,7 +377,7 @@ impl NpgoApp {
         {
             self.motion.sheet_settle = Some(Settle {
                 from: 0.0,
-                to: height,
+                to: reach,
                 started: now,
                 duration: 0.38,
                 commit: true,
@@ -408,7 +429,7 @@ impl NpgoApp {
                 } else {
                     let pulled = self.motion.sheet_drag.take().unwrap_or(0.0);
                     let commit = pulled > height * 0.2 || velocity.y > 700.0;
-                    let to = if commit { height } else { 0.0 };
+                    let to = if commit { reach } else { 0.0 };
                     let distance = (to - pulled).abs();
                     self.motion.sheet_settle = Some(Settle {
                         from: pulled,
@@ -1779,5 +1800,17 @@ mod tests {
 
         assert_eq!(default_calls, 1, "default body runs for a declined route");
         assert_eq!(state.screen(), &Screen::Timetable);
+    }
+
+    #[test]
+    fn the_notifications_sheet_travels_all_the_way_off_the_screen() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |_ui| {});
+        output.textures_delta.clear();
+        let page = egui::vec2(402.0, 700.0);
+        let reach = sheet_reach(&ctx, page);
+        // The sheet sits below the status bar, so the page's own height is not enough.
+        assert!(reach >= ctx.viewport_rect().height());
+        assert!(reach >= page.y);
     }
 }

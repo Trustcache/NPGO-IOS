@@ -625,7 +625,18 @@ final class GlassBackdropLayer {
             host.addSubview(view)
         }
         host.bringSubviewToFront(view)
-        view.frame = host.bounds
+        // A bottom sheet covers the lower part of the screen with an opaque surface, so only the
+        // strip above it needs blurring. The blur is redrawn every frame the page behind it is
+        // presented, and its cost grows with its area: a full-screen blur at 120 Hz starved the
+        // app of GPU time and the sheet crawled along at a few frames a second.
+        let screen = host.bounds
+        var area = screen
+        if hole.minX <= 1, hole.maxX >= screen.width - 1, hole.maxY >= screen.height - 1 {
+            area.size.height = min(max(hole.minY + radius + 4, 1), screen.height)
+        }
+        if view.frame != area {
+            view.frame = area
+        }
         view.overrideUserInterfaceStyle = dark ? .dark : .light
         dim.frame = view.bounds
         dim.backgroundColor = UIColor.black.withAlphaComponent(dark ? 0.32 : 0.16)
