@@ -702,6 +702,9 @@ struct GlassFrame {
     /// glass (so nothing swaps when the page comes to the front) wherever the page in front
     /// does not cover them.
     behind: Option<Behind>,
+    /// Uncovered part of the screen while a page behind was drawn this frame; the native layer
+    /// clips the controls of that page to it, exactly like the page edge clips egui's drawing.
+    behind_clip: Option<Rect>,
 }
 
 /// Where the page in front sits (screen points) and how dark the page behind is (0..=1).
@@ -709,6 +712,8 @@ struct GlassFrame {
 struct Behind {
     cover: Rect,
     dim: f32,
+    /// The part of the screen the page in front leaves uncovered (screen points).
+    visible: Rect,
 }
 
 /// Header buttons of the page behind use ids apart from the front page's, so both pages can
@@ -744,6 +749,20 @@ fn gate(glass: &GlassFrame, rect: Rect) -> Gate {
     }
 }
 
+/// Gate for a control inside the page behind (segments, switches, sliders, pills). Unlike a
+/// header button it never fades with the covered share: the native layer clips it to the
+/// uncovered part of the screen, so it stays whole under the page edge as the page slides.
+fn gate_clipped(glass: &GlassFrame, rect: Rect) -> Gate {
+    let Some(behind) = glass.behind else {
+        return Gate::Front;
+    };
+    let shown = rect.intersect(behind.visible);
+    if shown.width() < 0.5 || shown.height() < 0.5 {
+        return Gate::Covered;
+    }
+    Gate::Behind((1.0 - behind.dim).clamp(0.0, 1.0))
+}
+
 thread_local! {
     static GLASS: std::cell::RefCell<GlassFrame> = std::cell::RefCell::new(GlassFrame::default());
 }
@@ -764,6 +783,7 @@ pub fn glass_begin_frame(enabled: bool) {
         let mut glass = glass.borrow_mut();
         glass.enabled = enabled;
         glass.behind = None;
+        glass.behind_clip = None;
         glass.sheet = false;
         glass.buttons.clear();
         glass.segments.clear();
@@ -789,7 +809,18 @@ pub fn glass_begin_frame(enabled: bool) {
 /// how far it is darkened). `None` ends it. See [`Behind`].
 pub fn glass_behind(behind: Option<(Rect, f32)>) {
     GLASS.with(|glass| {
-        glass.borrow_mut().behind = behind.map(|(cover, dim)| Behind { cover, dim });
+        let mut glass = glass.borrow_mut();
+        glass.behind = behind.map(|(cover, dim)| {
+            const FAR: f32 = 10_000.0;
+            let slides = cover.left() > 1.0 || cover.top() > 1.0;
+            let right = if cover.left() > 1.0 { cover.left() } else if slides { FAR } else { 0.0 };
+            let bottom = if cover.top() > 1.0 { cover.top() } else if slides { FAR } else { 0.0 };
+            let visible = Rect::from_min_max(egui::pos2(-FAR, -FAR), egui::pos2(right, bottom));
+            Behind { cover, dim, visible }
+        });
+        if let Some(behind) = glass.behind {
+            glass.behind_clip = Some(behind.visible);
+        }
     });
 }
 
@@ -871,7 +902,7 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             apprewrite_platform::set_glass_refraction(refraction);
         }
     });
-    let (mut buttons, segments, switches, pills, sliders, backdrop) = GLASS.with(|glass| {
+    let (mut buttons, segments, switches, pills, sliders, backdrop, clip) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.behind = None;
         (
@@ -881,8 +912,11 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             std::mem::take(&mut glass.pills),
             std::mem::take(&mut glass.sliders),
             glass.backdrop.take(),
+            glass.behind_clip.take(),
         )
     });
+    // Before the controls, so each one is clipped by this frame's page edge, not last frame's.
+    apprewrite_platform::set_glass_behind_clip(clip.map(|rect| [rect.left(), rect.top(), rect.right(), rect.bottom()]));
     // A page that slides behind a sheet keeps the very same native button when the front page
     // has none with that id (the bell under the notifications sheet), so the press and release
     // animation of the tapped button finishes instead of being swapped for a fresh view.
@@ -980,8 +1014,8 @@ fn hold_header_button(ui: &egui::Ui, rect: Rect, alpha: f32) -> (Rect, f32) {
     }
     let width = ui.ctx().content_rect().width().max(1.0);
     let slide = (shift / width).clamp(0.0, 1.0);
-    // Invisible while the page is mostly off screen, fully there once it is nearly home.
-    let fade = ((0.8 - slide) / 0.55).clamp(0.0, 1.0);
+    // Invisible until the page is close to home (no bubble hovering over the sliding title), then fades in.
+    let fade = ((0.4 - slide) / 0.4).clamp(0.0, 1.0);
     (rect.translate(Vec2::new(-shift, 0.0)), alpha * fade * fade * (3.0 - 2.0 * fade))
 }
 
@@ -1075,7 +1109,7 @@ fn glass_segmented(
         if glass_covered(ui, rect) {
             return Some(None);
         }
-        let (alpha, behind) = match gate(&glass, rect) {
+        let (alpha, behind) = match gate_clipped(&glass, rect) {
             Gate::Covered => return Some(None),
             Gate::Behind(factor) => (alpha * factor, true),
             Gate::Front => (alpha, false),
@@ -1090,7 +1124,7 @@ fn glass_segmented(
             y: rect.top(),
             width: rect.width(),
             height: rect.height(),
-            alpha,
+            alpha: if behind { -alpha } else { alpha },
             selected,
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
         });
@@ -1120,7 +1154,7 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
         if glass_covered(ui, rect) {
             return Some(None);
         }
-        let (alpha, behind) = match gate(&glass, rect) {
+        let (alpha, behind) = match gate_clipped(&glass, rect) {
             Gate::Covered => return Some(None),
             Gate::Behind(factor) => (alpha * factor, true),
             Gate::Front => (alpha, false),
@@ -1138,7 +1172,7 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
                 y: rect.top(),
                 width: rect.width(),
                 height: rect.height(),
-                alpha,
+                alpha: if behind { -alpha } else { alpha },
                 on,
             });
             return Some(None);
@@ -1158,7 +1192,7 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
             y: rect.top(),
             width: rect.width(),
             height: rect.height(),
-            alpha,
+            alpha: if behind { -alpha } else { alpha },
             on: latest.unwrap_or(on),
         });
         Some(latest)
@@ -1254,7 +1288,7 @@ fn glass_pill(
             tapped: false,
             pick: None,
         };
-        let (alpha, behind) = match gate(&glass, rect) {
+        let (alpha, behind) = match gate_clipped(&glass, rect) {
             Gate::Covered => return Some(neutral()),
             Gate::Behind(factor) => (alpha * factor, true),
             Gate::Front => (alpha, false),
@@ -1269,7 +1303,7 @@ fn glass_pill(
             y: rect.top(),
             width: rect.width(),
             height: rect.height(),
-            alpha,
+            alpha: if behind { -alpha } else { alpha },
             label: label.to_owned(),
             symbol: symbol.to_owned(),
             menu: menu.to_owned(),
@@ -1314,7 +1348,7 @@ fn glass_slider(
         if glass_covered(ui, rect) {
             return Some(None);
         }
-        let (alpha, behind) = match gate(&glass, rect) {
+        let (alpha, behind) = match gate_clipped(&glass, rect) {
             Gate::Covered => return Some(None),
             Gate::Behind(factor) => (alpha * factor, true),
             Gate::Front => (alpha, false),
@@ -1332,7 +1366,7 @@ fn glass_slider(
                 y: rect.top(),
                 width: rect.width(),
                 height: rect.height(),
-                alpha,
+                alpha: if behind { -alpha } else { alpha },
                 min: range.0,
                 max: range.1,
                 value,
@@ -1355,7 +1389,7 @@ fn glass_slider(
             y: rect.top(),
             width: rect.width(),
             height: rect.height(),
-            alpha,
+            alpha: if behind { -alpha } else { alpha },
             min: range.0,
             max: range.1,
             value: latest.unwrap_or(value),
@@ -3331,7 +3365,7 @@ mod tests {
         let mut output = ctx.run_ui(glass_input(), |ui| {
             let width = ui.ctx().content_rect().width();
             let rest = Rect::from_min_size(egui::pos2(20.0, 60.0), Vec2::splat(48.0));
-            for (fraction, visible) in [(0.0, true), (0.5, true), (0.9, false)] {
+            for (fraction, visible) in [(0.0, true), (0.2, true), (0.5, false), (0.9, false)] {
                 let shift = width * fraction;
                 ui.ctx().set_transform_layer(
                     ui.layer_id(),
@@ -3344,8 +3378,8 @@ mod tests {
                 } else {
                     assert!(alpha < 0.01, "gone at {fraction}: {alpha}");
                 }
-                if fraction == 0.5 {
-                    assert!(alpha < 1.0, "half way in it is still fading");
+                if fraction == 0.2 {
+                    assert!(alpha < 1.0, "close to home it is still fading in");
                 }
             }
         });
@@ -3466,6 +3500,38 @@ mod tests {
                 assert!((button.alpha - 0.5).abs() < 0.01, "dimmed with the page");
             }
             assert_eq!(taps, vec![GLASS_BELL], "the tap is left for the front page");
+        }
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn a_wide_control_behind_a_sliding_page_stays_whole_and_is_clipped_not_faded() {
+        let ctx = egui::Context::default();
+        let screen = glass_input().screen_rect.expect("screen rect");
+        // The front page's left edge sits 60 points inside the control, as in a swipe back
+        // from Themes: the control must keep its full (dimmed) opacity and be marked "behind".
+        let edge = screen.left() + 60.0;
+        for (cover_left, expect_listed) in [(edge, true), (screen.left() + 0.5, false)] {
+            glass_begin_frame(true);
+            glass_behind(Some((
+                Rect::from_min_max(egui::pos2(cover_left, screen.top()), screen.max + Vec2::new(cover_left, 0.0)),
+                0.2,
+            )));
+            let mut output = ctx.run_ui(glass_input(), |ui| {
+                let rect = Rect::from_min_size(egui::pos2(16.0, 100.0), Vec2::new(300.0, 40.0));
+                let _ = glass_segmented(ui, 77, rect, &["System", "Light", "Dark"], 0);
+            });
+            output.textures_delta.clear();
+            let clip = GLASS.with(|glass| glass.borrow().behind_clip);
+            glass_behind(None);
+            let segments = GLASS.with(|glass| glass.borrow().segments.clone());
+            assert_eq!(segments.len(), usize::from(expect_listed));
+            if let Some(segment) = segments.first() {
+                assert!((segment.alpha + 0.8).abs() < 0.01, "behind is flagged by a negative alpha");
+                assert_eq!(segment.width, 300.0, "never shrunk or moved");
+                let clip = clip.expect("the clip is published for the native layer");
+                assert_eq!(clip.right(), edge);
+            }
         }
         glass_begin_frame(false);
     }

@@ -88,6 +88,7 @@ unsafe extern "C" {
         out_height: *mut i32,
     ) -> bool;
     fn npgo_ios_set_swipe_back_enabled(enabled: bool);
+    fn npgo_ios_set_glass_behind_clip(active: bool, left: f32, top: f32, right: f32, bottom: f32);
     fn npgo_ios_set_glass_segments(
         segments: *const RawGlassSegments,
         count: i32,
@@ -711,6 +712,15 @@ struct RawGlassSegments {
     labels: *const std::os::raw::c_char,
 }
 
+/// The uncovered part of the screen (`[left, top, right, bottom]`, points) while a page behind
+/// the front one is drawn; `None` otherwise. Native controls flagged "behind" (negative alpha)
+/// are clipped to it.
+pub fn set_glass_behind_clip(clip: Option<[f32; 4]>) {
+    let [left, top, right, bottom] = clip.unwrap_or([0.0; 4]);
+    // SAFETY: plain values.
+    unsafe { npgo_ios_set_glass_behind_clip(clip.is_some(), left, top, right, bottom) };
+}
+
 /// Replace the set of floating glass segmented controls (empty removes them all).
 pub fn set_glass_segments(segments: &[GlassSegments], accent: [u8; 4], dark: bool) {
     // Titles never contain NUL; strip it anyway so the C string can always be built.
@@ -730,7 +740,7 @@ pub fn set_glass_segments(segments: &[GlassSegments], accent: [u8; 4], dark: boo
             y: segment.y,
             width: segment.width,
             height: segment.height,
-            alpha: segment.alpha.clamp(0.0, 1.0),
+            alpha: segment.alpha.clamp(-1.0, 1.0),
             selected: segment.selected.min(i32::MAX as usize) as i32,
             labels: labels.as_ptr(),
         })
@@ -829,7 +839,7 @@ pub fn set_glass_switches(switches: &[GlassSwitch], dark: bool) {
             y: s.y,
             width: s.width,
             height: s.height,
-            alpha: s.alpha.clamp(0.0, 1.0),
+            alpha: s.alpha.clamp(-1.0, 1.0),
             on: i32::from(s.on),
         })
         .collect();
@@ -889,7 +899,7 @@ pub fn set_glass_pills(pills: &[GlassPill], accent: [u8; 4], dark: bool) {
             y: pill.y,
             width: pill.width,
             height: pill.height,
-            alpha: pill.alpha.clamp(0.0, 1.0),
+            alpha: pill.alpha.clamp(-1.0, 1.0),
             prominent: i32::from(pill.prominent),
             label: label.as_ptr(),
             symbol: symbol.as_ptr(),
@@ -946,7 +956,7 @@ pub fn set_glass_sliders(sliders: &[GlassSlider], accent: [u8; 4], dark: bool) {
             y: s.y,
             width: s.width,
             height: s.height,
-            alpha: s.alpha.clamp(0.0, 1.0),
+            alpha: s.alpha.clamp(-1.0, 1.0),
             min: s.min,
             max: s.max,
             value: s.value,

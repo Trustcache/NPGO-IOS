@@ -418,7 +418,7 @@ pub struct SwipeBackEvent {
 
 #[cfg(target_os = "ios")]
 pub use ios::{
-    render_symbol, set_glass_buttons, set_glass_refraction, set_glass_segments,
+    render_symbol, set_glass_behind_clip, set_glass_buttons, set_glass_refraction, set_glass_segments,
     set_glass_switches, set_native_nav, set_swipe_back_enabled, system_font,
     take_glass_segment_picks, take_glass_switch_changes, take_glass_taps, take_native_nav_tap,
     take_swipe_back_events,
@@ -442,6 +442,10 @@ pub struct GlassBackdrop {
 /// No native blur off iOS: the dialog keeps its plain egui scrim.
 #[cfg(not(target_os = "ios"))]
 pub fn set_glass_backdrop(_backdrop: Option<GlassBackdrop>, _dark: bool) {}
+
+/// No native clip off iOS.
+#[cfg(not(target_os = "ios"))]
+pub fn set_glass_behind_clip(_clip: Option<[f32; 4]>) {}
 
 /// No native pills off iOS: the egui buttons are used.
 #[cfg(not(target_os = "ios"))]

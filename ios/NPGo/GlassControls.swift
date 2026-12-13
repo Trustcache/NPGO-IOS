@@ -131,7 +131,8 @@ public func npgo_ios_set_glass_pills(
                         width: CGFloat(raw.width),
                         height: CGFloat(raw.height)
                     ),
-                    alpha: CGFloat(raw.alpha),
+                    alpha: CGFloat(abs(raw.alpha)),
+                    behind: raw.alpha < 0,
                     label: raw.label.map { String(cString: $0) } ?? "",
                     symbol: raw.symbol.map { String(cString: $0) } ?? "",
                     menu: raw.menu.map { String(cString: $0) } ?? "",
@@ -155,6 +156,7 @@ final class GlassPillLayer {
         let id: UInt32
         let frame: CGRect
         let alpha: CGFloat
+        let behind: Bool
         let label: String
         let symbol: String
         let menu: String
@@ -165,6 +167,7 @@ final class GlassPillLayer {
     private var lastSpecs: [Spec] = []
     private var lastDark: Bool?
     private var lastAccent: UIColor?
+    private var lastClip: CGRect?
     private weak var lastHost: UIView?
 
     func apply(_ specs: [Spec], accent: UIColor, dark: Bool) {
@@ -175,17 +178,19 @@ final class GlassPillLayer {
             }
             lastSpecs = []
             lastHost = nil
+            lastClip = nil
             return
         }
         // egui reports the same buttons every frame; only real changes touch the views.
         let touching = views.values.contains { $0.isPressed }
-        if !touching, specs == lastSpecs, dark == lastDark, accent == lastAccent, host === lastHost {
+        if !touching, specs == lastSpecs, dark == lastDark, accent == lastAccent, host === lastHost, BehindClip.rect == lastClip {
             return
         }
         lastSpecs = touching ? [] : specs
         lastDark = dark
         lastAccent = accent
         lastHost = host
+        lastClip = BehindClip.rect
         let wanted = Set(specs.map { $0.id })
         // Hidden, not destroyed: coming back to a tab reuses the view (see GlassButtons).
         let stale = views.keys.filter { !wanted.contains($0) }
@@ -212,7 +217,7 @@ final class GlassPillLayer {
             if view.alpha != spec.alpha {
                 view.alpha = spec.alpha
             }
-            let interactive = spec.alpha > 0.3
+            let interactive = spec.alpha > 0.3 && !spec.behind
             if view.isUserInteractionEnabled != interactive {
                 view.isUserInteractionEnabled = interactive
             }
@@ -224,6 +229,7 @@ final class GlassPillLayer {
             if view.center != center {
                 view.center = center
             }
+            BehindClip.apply(to: view, behind: spec.behind, host: host)
             // A press in progress owns the button; never restyle it under the finger.
             if !view.isPressed {
                 view.update(spec, accent: accent, dark: dark)
@@ -422,7 +428,8 @@ public func npgo_ios_set_glass_sliders(
                         width: CGFloat(raw.width),
                         height: CGFloat(raw.height)
                     ),
-                    alpha: CGFloat(raw.alpha),
+                    alpha: CGFloat(abs(raw.alpha)),
+                    behind: raw.alpha < 0,
                     minimum: raw.min,
                     maximum: raw.max,
                     value: raw.value,
@@ -446,6 +453,7 @@ final class GlassSliderLayer {
         let id: UInt32
         let frame: CGRect
         let alpha: CGFloat
+        let behind: Bool
         let minimum: Float
         let maximum: Float
         let value: Float
@@ -459,6 +467,7 @@ final class GlassSliderLayer {
     private var lastSpecs: [Spec] = []
     private var lastDark: Bool?
     private var lastAccent: UIColor?
+    private var lastClip: CGRect?
     private weak var lastHost: UIView?
 
     func apply(_ specs: [Spec], accent: UIColor, dark: Bool) {
@@ -469,17 +478,19 @@ final class GlassSliderLayer {
             }
             lastSpecs = []
             lastHost = nil
+            lastClip = nil
             return
         }
         // egui reports the same sliders every frame; only real changes touch the views.
         let touching = views.values.contains { $0.isTracking }
-        if !touching, specs == lastSpecs, dark == lastDark, accent == lastAccent, host === lastHost {
+        if !touching, specs == lastSpecs, dark == lastDark, accent == lastAccent, host === lastHost, BehindClip.rect == lastClip {
             return
         }
         lastSpecs = touching ? [] : specs
         lastDark = dark
         lastAccent = accent
         lastHost = host
+        lastClip = BehindClip.rect
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
         for id in stale {
@@ -535,6 +546,10 @@ final class GlassSliderLayer {
             if view.center != center {
                 view.center = center
             }
+            if view.isUserInteractionEnabled == spec.behind {
+                view.isUserInteractionEnabled = !spec.behind
+            }
+            BehindClip.apply(to: view, behind: spec.behind, host: host)
         }
     }
 

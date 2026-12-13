@@ -35,7 +35,8 @@ public func npgo_ios_set_glass_segments(
                     ),
                     labels: titles,
                     selected: Int(raw.selected),
-                    alpha: CGFloat(raw.alpha)
+                    alpha: CGFloat(abs(raw.alpha)),
+                    behind: raw.alpha < 0
                 )
             )
         }
@@ -57,6 +58,8 @@ final class GlassSegmentLayer {
         let labels: [String]
         let selected: Int
         let alpha: CGFloat
+        /// Belongs to the page behind a sliding page: clipped to the uncovered part.
+        let behind: Bool
     }
 
     private var views: [UInt32: UISegmentedControl] = [:]
@@ -64,6 +67,7 @@ final class GlassSegmentLayer {
     private var dragHaptics: [UInt32: DragHaptics] = [:]
     private var lastSpecs: [Spec] = []
     private var lastDark: Bool?
+    private var lastClip: CGRect?
     private weak var lastHost: UIView?
 
     func apply(_ specs: [Spec], dark: Bool) {
@@ -74,17 +78,19 @@ final class GlassSegmentLayer {
             }
             lastSpecs = []
             lastHost = nil
+            lastClip = nil
             return
         }
         // egui reports the same controls every frame; only real changes touch the views.
         // A control being touched is skipped below, so such a frame is never marked applied.
         let touching = views.values.contains { $0.isTracking }
-        if !touching, specs == lastSpecs, dark == lastDark, host === lastHost {
+        if !touching, specs == lastSpecs, dark == lastDark, host === lastHost, BehindClip.rect == lastClip {
             return
         }
         lastSpecs = touching ? [] : specs
         lastDark = dark
         lastHost = host
+        lastClip = BehindClip.rect
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
         // Hidden, not destroyed: coming back to a tab reuses the glass view (see GlassButtons).
@@ -143,6 +149,10 @@ final class GlassSegmentLayer {
             if view.center != center {
                 view.center = center
             }
+            if view.isUserInteractionEnabled == spec.behind {
+                view.isUserInteractionEnabled = !spec.behind
+            }
+            BehindClip.apply(to: view, behind: spec.behind, host: host)
         }
     }
 

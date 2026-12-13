@@ -51,3 +51,65 @@ enum LiquidGlass {
         return root.view
     }
 }
+
+// MARK: - Clipping the page behind
+//
+// While one page slides over another (a push, a swipe back, a sheet) the page behind keeps its
+// real glass controls. A native view cannot be cut by egui's page edge, so Rust sends the
+// uncovered part of the screen each frame and every control that belongs to the page behind
+// is masked to it: a full-width control stays whole, and only the part under the sliding page
+// disappears, like everything egui draws.
+
+@_cdecl("npgo_ios_set_glass_behind_clip")
+public func npgo_ios_set_glass_behind_clip(
+    _ active: Bool,
+    _ left: Float,
+    _ top: Float,
+    _ right: Float,
+    _ bottom: Float
+) {
+    let rect: CGRect? = active
+        ? CGRect(
+            x: CGFloat(left),
+            y: CGFloat(top),
+            width: CGFloat(max(0, right - left)),
+            height: CGFloat(max(0, bottom - top))
+        )
+        : nil
+    if Thread.isMainThread {
+        BehindClip.rect = rect
+    } else {
+        DispatchQueue.main.async { BehindClip.rect = rect }
+    }
+}
+
+enum BehindClip {
+    /// The uncovered part of the screen in host coordinates, nil when nothing is behind.
+    static var rect: CGRect?
+
+    /// Clip `view` (a child of `host`) to the uncovered part when it belongs to the page
+    /// behind; remove any clip otherwise. Cheap when nothing changes.
+    static func apply(to view: UIView, behind: Bool, host: UIView) {
+        guard behind, let rect else {
+            if view.layer.mask != nil {
+                view.layer.mask = nil
+            }
+            return
+        }
+        let local = view.convert(rect, from: host)
+        let mask: CALayer
+        if let existing = view.layer.mask {
+            mask = existing
+        } else {
+            mask = CALayer()
+            mask.backgroundColor = UIColor.black.cgColor
+            view.layer.mask = mask
+        }
+        if mask.frame != local {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            mask.frame = local
+            CATransaction.commit()
+        }
+    }
+}

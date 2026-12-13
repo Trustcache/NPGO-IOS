@@ -27,7 +27,8 @@ public func npgo_ios_set_glass_switches(
                         height: CGFloat(raw.height)
                     ),
                     on: raw.on != 0,
-                    alpha: CGFloat(raw.alpha)
+                    alpha: CGFloat(abs(raw.alpha)),
+                    behind: raw.alpha < 0
                 )
             )
         }
@@ -47,6 +48,7 @@ final class GlassSwitchLayer {
         let frame: CGRect
         let on: Bool
         let alpha: CGFloat
+        let behind: Bool
     }
 
     private var views: [UInt32: UISwitch] = [:]
@@ -54,6 +56,7 @@ final class GlassSwitchLayer {
     private var userChange: [UInt32: CFTimeInterval] = [:]
     private var lastSpecs: [Spec] = []
     private var lastDark: Bool?
+    private var lastClip: CGRect?
     private weak var lastHost: UIView?
 
     func apply(_ specs: [Spec], dark: Bool) {
@@ -64,16 +67,18 @@ final class GlassSwitchLayer {
             }
             lastSpecs = []
             lastHost = nil
+            lastClip = nil
             return
         }
         // egui reports the same switches every frame; only real changes touch the views.
         let touching = views.values.contains { $0.isTracking }
-        if !touching, specs == lastSpecs, dark == lastDark, host === lastHost {
+        if !touching, specs == lastSpecs, dark == lastDark, host === lastHost, BehindClip.rect == lastClip {
             return
         }
         lastSpecs = touching ? [] : specs
         lastDark = dark
         lastHost = host
+        lastClip = BehindClip.rect
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
         // Hidden, not destroyed: coming back to a tab reuses the switch (see GlassButtons).
@@ -124,6 +129,10 @@ final class GlassSwitchLayer {
             if view.center != center {
                 view.center = center
             }
+            if view.isUserInteractionEnabled == spec.behind {
+                view.isUserInteractionEnabled = !spec.behind
+            }
+            BehindClip.apply(to: view, behind: spec.behind, host: host)
         }
     }
 
