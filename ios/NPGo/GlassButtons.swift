@@ -29,7 +29,8 @@ public func npgo_ios_set_glass_buttons(
                     ),
                     symbol: String(cString: symbol),
                     badge: Int(raw.badge),
-                    alpha: CGFloat(raw.alpha)
+                    alpha: CGFloat(abs(raw.alpha)),
+                    behind: raw.alpha < 0
                 )
             )
         }
@@ -50,6 +51,8 @@ final class GlassButtonLayer {
         let symbol: String
         let badge: Int
         let alpha: CGFloat
+        /// Under a sheet: kept in place but cannot be touched.
+        let behind: Bool
     }
 
     private var views: [UInt32: any GlassHeaderButton] = [:]
@@ -106,6 +109,9 @@ final class GlassButtonLayer {
             // positions every frame, and untouched properties cost UIKit layout passes.
             if view.alpha != spec.alpha {
                 view.alpha = spec.alpha
+            }
+            if view.isUserInteractionEnabled == spec.behind {
+                view.isUserInteractionEnabled = !spec.behind
             }
             // bounds + center (not frame) so a press-scale transform never skews placement.
             if view.bounds.size != spec.frame.size {
@@ -224,7 +230,7 @@ private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard !isHidden, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
+        guard !isHidden, isUserInteractionEnabled, alpha > 0.01, self.point(inside: point, with: event) else { return nil }
         return button
     }
 

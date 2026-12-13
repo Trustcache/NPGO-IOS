@@ -174,7 +174,7 @@ final class GlassPillLayer {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
             // Nothing to show, or a full-screen sheet covers the app.
             for view in views.values {
-                view.alpha = 0
+                view.center = LiquidGlass.parkedCenter
             }
             lastSpecs = []
             lastHost = nil
@@ -195,7 +195,7 @@ final class GlassPillLayer {
         // Hidden, not destroyed: coming back to a tab reuses the view (see GlassButtons).
         let stale = views.keys.filter { !wanted.contains($0) }
         for id in stale {
-            views[id]?.alpha = 0
+            views[id]?.center = LiquidGlass.parkedCenter
         }
         if views.count > 48 {
             for id in stale {
@@ -474,7 +474,7 @@ final class GlassSliderLayer {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
             // Nothing to show, or a full-screen sheet covers the app.
             for view in views.values {
-                view.alpha = 0
+                view.center = LiquidGlass.parkedCenter
             }
             lastSpecs = []
             lastHost = nil
@@ -494,7 +494,7 @@ final class GlassSliderLayer {
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
         for id in stale {
-            views[id]?.alpha = 0
+            views[id]?.center = LiquidGlass.parkedCenter
         }
         if views.count > 48 {
             for id in stale {
@@ -640,9 +640,14 @@ final class GlassBackdropLayer {
         if !shown {
             shown = true
             view.layer.removeAllAnimations()
-            view.alpha = 0
-            UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-                view.alpha = 1
+            // The blur itself grows in (animating the effect), instead of a half-transparent
+            // blur view that only looks blurred once it is nearly opaque.
+            view.alpha = 1
+            view.effect = nil
+            dim.alpha = 0
+            UIView.animate(withDuration: 0.32, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+                view.effect = UIBlurEffect(style: .systemUltraThinMaterial)
+                self.dim.alpha = 1
             }
         }
     }
@@ -651,8 +656,11 @@ final class GlassBackdropLayer {
         guard shown, let view = blur else { return }
         shown = false
         UIView.animate(
-            withDuration: 0.2, delay: 0, options: [.curveEaseIn, .allowUserInteraction],
-            animations: { view.alpha = 0 },
+            withDuration: 0.25, delay: 0, options: [.curveEaseIn, .allowUserInteraction],
+            animations: {
+                view.effect = nil
+                self.dim.alpha = 0
+            },
             completion: { [weak self] _ in
                 if self?.shown == false { view.removeFromSuperview() }
             }
@@ -660,8 +668,10 @@ final class GlassBackdropLayer {
     }
 
     private func makeView() -> UIVisualEffectView {
-        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterial))
+        let view = UIVisualEffectView(effect: nil)
         view.isUserInteractionEnabled = false
+        // Always above the page's glass controls, whatever order the views were added in.
+        view.layer.zPosition = 500
         view.contentView.addSubview(dim)
         view.layer.mask = mask
         blur = view

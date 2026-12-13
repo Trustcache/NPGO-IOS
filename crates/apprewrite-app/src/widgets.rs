@@ -705,6 +705,10 @@ struct GlassFrame {
     /// Uncovered part of the screen while a page behind was drawn this frame; the native layer
     /// clips the controls of that page to it, exactly like the page edge clips egui's drawing.
     behind_clip: Option<Rect>,
+    /// Where the sheet's own controls begin in each list (buttons, segments, switches, pills,
+    /// sliders): everything before it belongs to the page under the sheet.
+    sheet_start: Option<[usize; 5]>,
+    sheet_rect: Option<Rect>,
 }
 
 /// Where the page in front sits (screen points) and how dark the page behind is (0..=1).
@@ -784,6 +788,8 @@ pub fn glass_begin_frame(enabled: bool) {
         glass.enabled = enabled;
         glass.behind = None;
         glass.behind_clip = None;
+        glass.sheet_start = None;
+        glass.sheet_rect = None;
         glass.sheet = false;
         glass.buttons.clear();
         glass.segments.clear();
@@ -839,11 +845,28 @@ pub fn sheet_shown() -> bool {
     GLASS.with(|glass| glass.borrow().sheet)
 }
 
+/// The sheet's own contents start here: controls registered before this call belong to the page
+/// under the sheet (see [`glass_end_frame`]).
+pub fn glass_sheet_begin() {
+    GLASS.with(|glass| {
+        let mut glass = glass.borrow_mut();
+        let start = [
+            glass.buttons.len(),
+            glass.segments.len(),
+            glass.switches.len(),
+            glass.pills.len(),
+            glass.sliders.len(),
+        ];
+        glass.sheet_start = Some(start);
+    });
+}
+
 /// A sheet is up: remember that, and ask for the native blur around `rect` (the sheet itself).
 pub fn mark_sheet(rect: Rect) {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.sheet = true;
+        glass.sheet_rect = Some(rect);
         if apprewrite_platform::HAS_NATIVE_NAV && glass.enabled {
             glass.backdrop = Some(apprewrite_platform::GlassBackdrop {
                 x: rect.left(),
@@ -890,6 +913,44 @@ pub fn sheet_pill(ui: &mut egui::Ui, key: &str, rect: Rect, label: &str, promine
     response.clicked()
 }
 
+/// While a sheet is up, the controls of the page under it keep their place under the blur but
+/// can no longer be touched (negative alpha = "behind"), and the ones the sheet covers go away:
+/// a native control floats above everything egui draws, so it would show through the sheet.
+fn sheet_takes_over(glass: &mut GlassFrame) {
+    let (Some(start), Some(sheet)) = (glass.sheet_start, glass.sheet_rect) else {
+        return;
+    };
+    fn page_part<T>(
+        items: &mut Vec<T>,
+        start: usize,
+        sheet: Rect,
+        rect_of: impl Fn(&T) -> Rect,
+        alpha_of: impl Fn(&mut T) -> &mut f32,
+    ) {
+        let mut index = 0;
+        items.retain_mut(|item| {
+            let own = index >= start;
+            index += 1;
+            if own {
+                return true;
+            }
+            // Covered once the sheet's top edge is above the control's middle.
+            if rect_of(item).center().y >= sheet.top() {
+                return false;
+            }
+            let alpha = alpha_of(item);
+            *alpha = -alpha.abs();
+            true
+        });
+    }
+    let rect = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, h));
+    page_part(&mut glass.buttons, start[0], sheet, |b| rect(b.x, b.y, b.width, b.height), |b| &mut b.alpha);
+    page_part(&mut glass.segments, start[1], sheet, |b| rect(b.x, b.y, b.width, b.height), |b| &mut b.alpha);
+    page_part(&mut glass.switches, start[2], sheet, |b| rect(b.x, b.y, b.width, b.height), |b| &mut b.alpha);
+    page_part(&mut glass.pills, start[3], sheet, |b| rect(b.x, b.y, b.width, b.height), |b| &mut b.alpha);
+    page_part(&mut glass.sliders, start[4], sheet, |b| rect(b.x, b.y, b.width, b.height), |b| &mut b.alpha);
+}
+
 /// End of a frame: publish the buttons this frame registered (none removes them all).
 pub fn glass_end_frame(dark: bool, refraction: u8) {
     // Only a changed value crosses into the native layer.
@@ -905,6 +966,7 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
     let (mut buttons, segments, switches, pills, sliders, backdrop, clip) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.behind = None;
+        sheet_takes_over(&mut glass);
         (
             std::mem::take(&mut glass.buttons),
             std::mem::take(&mut glass.segments),
@@ -3533,6 +3595,32 @@ mod tests {
                 assert_eq!(clip.right(), edge);
             }
         }
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn a_sheet_hides_the_controls_it_covers_and_locks_the_rest() {
+        let ctx = egui::Context::default();
+        glass_begin_frame(true);
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            // Page controls: one above the sheet's top edge, one under it.
+            let above = Rect::from_min_size(egui::pos2(16.0, 20.0), Vec2::new(300.0, 40.0));
+            let below = Rect::from_min_size(egui::pos2(16.0, 200.0), Vec2::new(300.0, 40.0));
+            let _ = glass_segmented(ui, 1, above, &["A", "B"], 0);
+            let _ = glass_segmented(ui, 2, below, &["A", "B"], 0);
+            glass_sheet_begin();
+            // The sheet's own control sits inside the sheet and stays live.
+            let inside = Rect::from_min_size(egui::pos2(16.0, 260.0), Vec2::new(300.0, 40.0));
+            let _ = glass_segmented(ui, 3, inside, &["Mon", "Tue"], 0);
+            mark_sheet(Rect::from_min_max(egui::pos2(0.0, 120.0), egui::pos2(400.0, 400.0)));
+        });
+        output.textures_delta.clear();
+        GLASS.with(|glass| sheet_takes_over(&mut glass.borrow_mut()));
+        let segments = GLASS.with(|glass| glass.borrow().segments.clone());
+        let ids: Vec<u32> = segments.iter().map(|segment| segment.id).collect();
+        assert_eq!(ids, vec![1, 3], "the covered page control is gone");
+        assert!(segments[0].alpha < 0.0, "the page control above the sheet cannot be touched");
+        assert!(segments[1].alpha > 0.0, "the sheet's own control is live");
         glass_begin_frame(false);
     }
 }

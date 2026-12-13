@@ -326,6 +326,7 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
         .constrain(false)
         .interactable(true)
         .show(ctx, |ui| {
+            widgets::glass_sheet_begin();
             ui.set_clip_rect(sheet_rect);
             let base = theme::surface();
             let corner = CornerRadius { nw: CORNER, ne: CORNER, sw: 0, se: 0 };

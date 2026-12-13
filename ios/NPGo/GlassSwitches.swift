@@ -63,7 +63,7 @@ final class GlassSwitchLayer {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
             // Nothing to show, or a full-screen sheet covers the app.
             for view in views.values {
-                view.alpha = 0
+                view.center = LiquidGlass.parkedCenter
             }
             lastSpecs = []
             lastHost = nil
@@ -83,7 +83,7 @@ final class GlassSwitchLayer {
         let stale = views.keys.filter { !wanted.contains($0) }
         // Hidden, not destroyed: coming back to a tab reuses the switch (see GlassButtons).
         for id in stale {
-            views[id]?.alpha = 0
+            views[id]?.center = LiquidGlass.parkedCenter
         }
         if views.count > 48 {
             for id in stale {

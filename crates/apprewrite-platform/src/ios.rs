@@ -668,7 +668,7 @@ pub fn set_glass_buttons(buttons: &[GlassButton], dark: bool) {
             y: b.y,
             width: b.width,
             height: b.height,
-            alpha: b.alpha.clamp(0.0, 1.0),
+            alpha: b.alpha.clamp(-1.0, 1.0),
             badge: b.badge.min(i32::MAX as u32) as i32,
             symbol: symbol_name(b.symbol).as_ptr(),
         })

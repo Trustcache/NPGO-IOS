@@ -1,4 +1,5 @@
 import UIKit
+import QuartzCore
 
 // MARK: - Liquid Glass helpers
 //
@@ -48,8 +49,14 @@ enum LiquidGlass {
         else {
             return nil
         }
+        MetalSync.ensure(root.view)
         return root.view
     }
+
+    /// Where a glass view waits while its control is not on screen. Moving it out of sight keeps
+    /// the view alive and visible to the system, so it never has to fade or materialise again
+    /// (the blob that used to bloom when a hidden glass view came back).
+    static let parkedCenter = CGPoint(x: -10_000, y: -10_000)
 }
 
 // MARK: - Clipping the page behind
@@ -111,5 +118,32 @@ enum BehindClip {
             mask.frame = local
             CATransaction.commit()
         }
+    }
+}
+
+// MARK: - Keeping the native glass and egui in the same frame
+//
+// egui draws into a CAMetalLayer; the glass controls are UIKit views. Presented the usual way a
+// Metal frame reaches the screen a frame or two after UIKit's own changes, so during a swipe
+// the glass drifted off the page it belongs to. `presentsWithTransaction` makes the drawable
+// appear in the very same Core Animation transaction as the glass views moved in that frame.
+
+enum MetalSync {
+    private static var done = false
+
+    static func ensure(_ view: UIView) {
+        if done { return }
+        if let layer = metalLayer(in: view.layer) {
+            layer.presentsWithTransaction = true
+            done = true
+        }
+    }
+
+    private static func metalLayer(in layer: CALayer) -> CAMetalLayer? {
+        if let metal = layer as? CAMetalLayer { return metal }
+        for sub in layer.sublayers ?? [] {
+            if let found = metalLayer(in: sub) { return found }
+        }
+        return nil
     }
 }
