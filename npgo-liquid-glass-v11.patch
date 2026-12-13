@@ -1,0 +1,463 @@
+diff --git a/crates/apprewrite-app/src/app.rs b/crates/apprewrite-app/src/app.rs
+index c7af0e7..98eddfb 100644
+--- a/crates/apprewrite-app/src/app.rs
++++ b/crates/apprewrite-app/src/app.rs
+@@ -436,11 +436,12 @@ impl NpgoApp {
+         screen: apprewrite_api::Screen,
+         frame: egui::Frame,
+         darkness: f32,
++        cover: egui::Rect,
+     ) {
+         let rect = child.max_rect();
+         child.set_clip_rect(rect);
+         let nav_clearance = self.nav_clearance;
+-        widgets::glass_suspend(true);
++        widgets::glass_behind(Some((cover, darkness)));
+         let Self { state, barcode, .. } = self;
+         frame.show(child, |ui| {
+             ui.set_max_width(ui.available_width().min(theme::MAX_CONTENT_WIDTH));
+@@ -464,7 +465,7 @@ impl NpgoApp {
+                 );
+             });
+         });
+-        widgets::glass_suspend(false);
++        widgets::glass_behind(None);
+         if darkness > 0.003 {
+             child
+                 .painter()
+@@ -1095,7 +1096,17 @@ impl eframe::App for NpgoApp {
+                 .layout(Layout::top_down(Align::Min)),
+         );
+         if let Some((behind, _, darkness)) = backdrop {
+-            self.paint_backdrop(&mut backdrop_ui, behind, backdrop_frame, darkness);
++            // Where the page in front sits on screen: its controls hide anything of the page
++            // behind that it covers.
++            let sheet_top = if sheet { f32::from(self.safe_area.top) + 4.0 } else { 0.0 };
++            let cover = egui::Rect::from_min_max(
++                egui::pos2(
++                    screen_rect.min.x + page_offset.x,
++                    screen_rect.min.y + page_offset.y + sheet_top,
++                ),
++                screen_rect.max + page_offset,
++            );
++            self.paint_backdrop(&mut backdrop_ui, behind, backdrop_frame, darkness, cover);
+         }
+         egui::CentralPanel::default()
+             .frame(panel_frame)
+diff --git a/crates/apprewrite-app/src/widgets.rs b/crates/apprewrite-app/src/widgets.rs
+index 8208c0e..0ecfb9e 100644
+--- a/crates/apprewrite-app/src/widgets.rs
++++ b/crates/apprewrite-app/src/widgets.rs
+@@ -110,7 +110,10 @@ impl PullRefresh {
+         // The page drawn behind the front one lives under a different parent id, so its
+         // ScrollArea cannot share state with the real page; mirror the offset by hand.
+         let mem = egui::Id::unique(("scroll_mem", &id_salt));
+-        let mirror = GLASS.with(|glass| glass.borrow().suspended);
++        let mirror = GLASS.with(|glass| {
++            let glass = glass.borrow();
++            glass.suspended || glass.behind.is_some()
++        });
+         let mut area = egui::ScrollArea::vertical()
+             .id_salt(id_salt)
+             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+@@ -701,6 +704,37 @@ struct GlassFrame {
+     /// True while a page that is only a backdrop (behind a sheet or a sliding page) is drawn:
+     /// it uses plain egui controls so no native control floats above the page in front.
+     suspended: bool,
++    /// Set while the page behind a sliding page or a sheet is drawn: its controls stay real
++    /// glass (so nothing swaps when the page comes to the front) wherever the page in front
++    /// does not cover them.
++    behind: Option<Behind>,
++}
++
++/// Where the page in front sits (screen points) and how dark the page behind is (0..=1).
++#[derive(Clone, Copy)]
++struct Behind {
++    cover: Rect,
++    dim: f32,
++}
++
++/// Header buttons of the page behind use ids apart from the front page's, so both pages can
++/// own a native button at the same time and a page changing roles only changes opacity.
++const BEHIND_BUTTON_ID: u32 = 0x100;
++
++enum Gate {
++    Front,
++    /// The page behind, with the opacity factor its controls get.
++    Behind(f32),
++    /// The page in front covers it: nothing to show.
++    Covered,
++}
++
++fn gate(glass: &GlassFrame, rect: Rect) -> Gate {
++    match glass.behind {
++        None => Gate::Front,
++        Some(behind) if rect.shrink(1.0).intersects(behind.cover) => Gate::Covered,
++        Some(behind) => Gate::Behind((1.0 - behind.dim).clamp(0.0, 1.0)),
++    }
+ }
+ 
+ thread_local! {
+@@ -718,6 +752,7 @@ pub fn glass_begin_frame(enabled: bool) {
+         let mut glass = glass.borrow_mut();
+         glass.enabled = enabled;
+         glass.suspended = false;
++        glass.behind = None;
+         glass.sheet = false;
+         glass.buttons.clear();
+         glass.segments.clear();
+@@ -745,6 +780,14 @@ pub fn glass_suspend(suspended: bool) {
+     GLASS.with(|glass| glass.borrow_mut().suspended = suspended);
+ }
+ 
++/// Draw a page behind the front one (`cover` = the front page's rect in screen points, `dim` =
++/// how far it is darkened). `None` ends it. See [`Behind`].
++pub fn glass_behind(behind: Option<(Rect, f32)>) {
++    GLASS.with(|glass| {
++        glass.borrow_mut().behind = behind.map(|(cover, dim)| Behind { cover, dim });
++    });
++}
++
+ /// Publish the safe-area insets (points) so sheets can keep clear of the status bar and the
+ /// home indicator.
+ pub fn set_safe_area(top: f32, bottom: f32) {
+@@ -826,6 +869,7 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
+     let (buttons, segments, switches, pills, sliders, backdrop) = GLASS.with(|glass| {
+         let mut glass = glass.borrow_mut();
+         glass.suspended = false;
++        glass.behind = None;
+         (
+             std::mem::take(&mut glass.buttons),
+             std::mem::take(&mut glass.segments),
+@@ -871,9 +915,15 @@ fn glass_button(
+         if glass_covered(ui, rect) {
+             return None;
+         }
++        let (alpha, behind) = match gate(&glass, rect) {
++            Gate::Covered => return Some(false),
++            Gate::Behind(factor) => (alpha * factor, true),
++            Gate::Front => (alpha, false),
++        };
+         if alpha <= 0.01 {
+             return Some(false);
+         }
++        let id = if behind { id + BEHIND_BUTTON_ID } else { id };
+         // The control is a 44pt circle centred in the 48pt touch square.
+         let circle = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(44.0)));
+         glass.buttons.retain(|existing| existing.id != id);
+@@ -887,6 +937,9 @@ fn glass_button(
+             badge: badge as u32,
+             alpha,
+         });
++        if behind {
++            return Some(false);
++        }
+         Some(match glass.taps.iter().position(|tap| *tap == id) {
+             Some(index) => {
+                 glass.taps.remove(index);
+@@ -974,6 +1027,11 @@ fn glass_segmented(
+         if glass_covered(ui, rect) {
+             return None;
+         }
++        let (alpha, behind) = match gate(&glass, rect) {
++            Gate::Covered => return Some(None),
++            Gate::Behind(factor) => (alpha * factor, true),
++            Gate::Front => (alpha, false),
++        };
+         if alpha <= 0.01 {
+             return Some(None);
+         }
+@@ -988,6 +1046,9 @@ fn glass_segmented(
+             selected,
+             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
+         });
++        if behind {
++            return Some(None);
++        }
+         Some(
+             glass
+                 .picks
+@@ -1011,11 +1072,29 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
+         if glass_covered(ui, rect) {
+             return None;
+         }
++        let (alpha, behind) = match gate(&glass, rect) {
++            Gate::Covered => return Some(None),
++            Gate::Behind(factor) => (alpha * factor, true),
++            Gate::Front => (alpha, false),
++        };
+         if alpha <= 0.01 {
+             return Some(None);
+         }
+         // A flip made on the native switch since the last frame wins over the stored value.
+         let mut latest = None;
++        if behind {
++            glass.switches.retain(|existing| existing.id != id);
++            glass.switches.push(apprewrite_platform::GlassSwitch {
++                id,
++                x: rect.left(),
++                y: rect.top(),
++                width: rect.width(),
++                height: rect.height(),
++                alpha,
++                on,
++            });
++            return Some(None);
++        }
+         glass.switch_changes.retain(|(change_id, value)| {
+             if *change_id == id {
+                 latest = Some(*value);
+@@ -1126,11 +1205,17 @@ fn glass_pill(
+         if glass_covered(ui, rect) {
+             return None;
+         }
++        let neutral = || PillEvent {
++            tapped: false,
++            pick: None,
++        };
++        let (alpha, behind) = match gate(&glass, rect) {
++            Gate::Covered => return Some(neutral()),
++            Gate::Behind(factor) => (alpha * factor, true),
++            Gate::Front => (alpha, false),
++        };
+         if alpha <= 0.01 {
+-            return Some(PillEvent {
+-                tapped: false,
+-                pick: None,
+-            });
++            return Some(neutral());
+         }
+         glass.pills.retain(|existing| existing.id != id);
+         glass.pills.push(apprewrite_platform::GlassPill {
+@@ -1145,6 +1230,9 @@ fn glass_pill(
+             menu: menu.to_owned(),
+             prominent,
+         });
++        if behind {
++            return Some(neutral());
++        }
+         let tapped = match glass.taps.iter().position(|tap| *tap == id) {
+             Some(index) => {
+                 glass.taps.remove(index);
+@@ -1181,11 +1269,32 @@ fn glass_slider(
+         if glass_covered(ui, rect) {
+             return None;
+         }
++        let (alpha, behind) = match gate(&glass, rect) {
++            Gate::Covered => return Some(None),
++            Gate::Behind(factor) => (alpha * factor, true),
++            Gate::Front => (alpha, false),
++        };
+         if alpha <= 0.01 {
+             return Some(None);
+         }
+         // The most recent value from the native slider wins over the stored one.
+         let mut latest = None;
++        if behind {
++            glass.sliders.retain(|existing| existing.id != id);
++            glass.sliders.push(apprewrite_platform::GlassSlider {
++                id,
++                x: rect.left(),
++                y: rect.top(),
++                width: rect.width(),
++                height: rect.height(),
++                alpha,
++                min: range.0,
++                max: range.1,
++                value,
++                step,
++            });
++            return Some(None);
++        }
+         glass.slider_changes.retain(|(change_id, new_value)| {
+             if *change_id == id {
+                 latest = Some(*new_value);
+@@ -3271,4 +3380,42 @@ mod tests {
+         assert!(none, "the backdrop uses plain egui drawing");
+         glass_begin_frame(false);
+     }
++
++    #[test]
++    fn a_page_behind_keeps_native_controls_unless_covered_and_never_reacts() {
++        let ctx = egui::Context::default();
++        let screen = glass_input().screen_rect.expect("screen rect");
++        for (covered, expected) in [(false, 1), (true, 0)] {
++            glass_begin_frame(true);
++            // A pending native tap on the front page's id must survive the page behind.
++            GLASS.with(|glass| {
++                let mut glass = glass.borrow_mut();
++                glass.taps.clear();
++                glass.taps.push(GLASS_BELL);
++            });
++            let cover = if covered {
++                screen
++            } else {
++                Rect::from_min_size(egui::pos2(5000.0, 0.0), Vec2::splat(10.0))
++            };
++            glass_behind(Some((cover, 0.5)));
++            let mut tapped = true;
++            let mut output = ctx.run_ui(glass_input(), |ui| {
++                let (_, bell) = header_bell(ui, "Home", "", false, 2);
++                tapped = bell;
++            });
++            output.textures_delta.clear();
++            glass_behind(None);
++            assert!(!tapped, "the page behind never reports taps");
++            let (buttons, taps) =
++                GLASS.with(|glass| (glass.borrow().buttons.clone(), glass.borrow().taps.clone()));
++            assert_eq!(buttons.len(), expected);
++            if let Some(button) = buttons.first() {
++                assert_eq!(button.id, GLASS_BELL + BEHIND_BUTTON_ID);
++                assert!((button.alpha - 0.5).abs() < 0.01, "dimmed with the page");
++            }
++            assert_eq!(taps, vec![GLASS_BELL], "the tap is left for the front page");
++        }
++        glass_begin_frame(false);
++    }
+ }
+diff --git a/ios/NPGo/GlassButtons.swift b/ios/NPGo/GlassButtons.swift
+index 5779d5d..98d15fd 100644
+--- a/ios/NPGo/GlassButtons.swift
++++ b/ios/NPGo/GlassButtons.swift
+@@ -61,7 +61,7 @@ final class GlassButtonLayer {
+         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
+             // Nothing to show, or a full-screen sheet covers the app.
+             for view in views.values {
+-                view.isHidden = true
++                view.alpha = 0
+             }
+             lastSpecs = []
+             lastHost = nil
+@@ -79,7 +79,7 @@ final class GlassButtonLayer {
+         // Views of other pages stay around hidden, so coming back to a tab reuses them instead of
+         // building (expensive) glass views again. Only a long tail is pruned.
+         for id in stale {
+-            views[id]?.isHidden = true
++            views[id]?.alpha = 0
+         }
+         if views.count > 48 {
+             for id in stale {
+@@ -102,7 +102,6 @@ final class GlassButtonLayer {
+             if view.superview !== host {
+                 host.addSubview(view)
+             }
+-            view.isHidden = false
+             view.alpha = spec.alpha
+             // bounds + center (not frame) so a press-scale transform never skews placement.
+             view.bounds = CGRect(origin: .zero, size: spec.frame.size)
+diff --git a/ios/NPGo/GlassControls.swift b/ios/NPGo/GlassControls.swift
+index 53a10dd..9e2b24c 100644
+--- a/ios/NPGo/GlassControls.swift
++++ b/ios/NPGo/GlassControls.swift
+@@ -171,7 +171,7 @@ final class GlassPillLayer {
+         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
+             // Nothing to show, or a full-screen sheet covers the app.
+             for view in views.values {
+-                view.isHidden = true
++                view.alpha = 0
+             }
+             lastSpecs = []
+             lastHost = nil
+@@ -190,7 +190,7 @@ final class GlassPillLayer {
+         // Hidden, not destroyed: coming back to a tab reuses the view (see GlassButtons).
+         let stale = views.keys.filter { !wanted.contains($0) }
+         for id in stale {
+-            views[id]?.isHidden = true
++            views[id]?.alpha = 0
+         }
+         if views.count > 48 {
+             for id in stale {
+@@ -209,7 +209,6 @@ final class GlassPillLayer {
+             if view.superview !== host {
+                 host.addSubview(view)
+             }
+-            view.isHidden = false
+             view.alpha = spec.alpha
+             view.isUserInteractionEnabled = spec.alpha > 0.3
+             // bounds + center (not frame) so a press-scale transform never skews placement.
+@@ -427,7 +426,7 @@ final class GlassSliderLayer {
+         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
+             // Nothing to show, or a full-screen sheet covers the app.
+             for view in views.values {
+-                view.isHidden = true
++                view.alpha = 0
+             }
+             lastSpecs = []
+             lastHost = nil
+@@ -445,7 +444,7 @@ final class GlassSliderLayer {
+         let wanted = Set(specs.map { $0.id })
+         let stale = views.keys.filter { !wanted.contains($0) }
+         for id in stale {
+-            views[id]?.isHidden = true
++            views[id]?.alpha = 0
+         }
+         if views.count > 48 {
+             for id in stale {
+@@ -467,7 +466,6 @@ final class GlassSliderLayer {
+             if view.superview !== host {
+                 host.addSubview(view)
+             }
+-            view.isHidden = false
+             view.alpha = spec.alpha
+             // A touch in progress owns the slider; never move or restyle it under the finger.
+             if view.isTracking {
+diff --git a/ios/NPGo/GlassSegments.swift b/ios/NPGo/GlassSegments.swift
+index 3e8e096..1d21be1 100644
+--- a/ios/NPGo/GlassSegments.swift
++++ b/ios/NPGo/GlassSegments.swift
+@@ -70,7 +70,7 @@ final class GlassSegmentLayer {
+         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
+             // Nothing to show, or a full-screen sheet covers the app.
+             for view in views.values {
+-                view.isHidden = true
++                view.alpha = 0
+             }
+             lastSpecs = []
+             lastHost = nil
+@@ -89,7 +89,7 @@ final class GlassSegmentLayer {
+         let stale = views.keys.filter { !wanted.contains($0) }
+         // Hidden, not destroyed: coming back to a tab reuses the glass view (see GlassButtons).
+         for id in stale {
+-            views[id]?.isHidden = true
++            views[id]?.alpha = 0
+         }
+         if views.count > 48 {
+             for id in stale {
+@@ -110,7 +110,6 @@ final class GlassSegmentLayer {
+             if view.superview !== host {
+                 host.addSubview(view)
+             }
+-            view.isHidden = false
+             view.alpha = spec.alpha
+             // A touch in progress owns the control; never move or restyle it under the finger.
+             if view.isTracking {
+diff --git a/ios/NPGo/GlassSwitches.swift b/ios/NPGo/GlassSwitches.swift
+index 7291a12..6c76ffa 100644
+--- a/ios/NPGo/GlassSwitches.swift
++++ b/ios/NPGo/GlassSwitches.swift
+@@ -60,7 +60,7 @@ final class GlassSwitchLayer {
+         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
+             // Nothing to show, or a full-screen sheet covers the app.
+             for view in views.values {
+-                view.isHidden = true
++                view.alpha = 0
+             }
+             lastSpecs = []
+             lastHost = nil
+@@ -78,7 +78,7 @@ final class GlassSwitchLayer {
+         let stale = views.keys.filter { !wanted.contains($0) }
+         // Hidden, not destroyed: coming back to a tab reuses the switch (see GlassButtons).
+         for id in stale {
+-            views[id]?.isHidden = true
++            views[id]?.alpha = 0
+         }
+         if views.count > 48 {
+             for id in stale {
+@@ -99,7 +99,6 @@ final class GlassSwitchLayer {
+             if view.superview !== host {
+                 host.addSubview(view)
+             }
+-            view.isHidden = false
+             view.alpha = spec.alpha
+             // A touch in progress owns the switch; never move or restyle it under the finger.
+             if view.isTracking {
