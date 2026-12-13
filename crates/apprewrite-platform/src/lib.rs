@@ -269,6 +269,9 @@ pub fn cookie_names(header: &str) -> String {
 /// Whether the shell draws its bottom navigation natively (iOS Liquid Glass) instead of in egui.
 pub const HAS_NATIVE_NAV: bool = cfg!(target_os = "ios");
 
+/// `NativeNav::clip_y` when nothing covers the bar.
+pub const NAV_NOT_COVERED: f32 = 100_000.0;
+
 /// What the native bottom bar needs each frame. Coordinates are egui points, which are
 /// UIKit points on iOS (origin top-left of the window).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -279,8 +282,9 @@ pub struct NativeNav {
     pub height: f32,
     /// Selected tab index, if any tab matches the current screen.
     pub selected: Option<usize>,
-    /// 0 = resting, 1 = slid fully off the bottom (a sheet is covering the screen).
-    pub hide: f32,
+    /// Screen y (points) of the top edge of a sheet covering the bottom of the screen; the bar is
+    /// cut off below it, as if the sheet were lying on top of it. `NAV_NOT_COVERED` = no sheet.
+    pub clip_y: f32,
     /// Unread badge for the last tab ("More").
     pub unread: usize,
     /// `[r, g, b, a]`

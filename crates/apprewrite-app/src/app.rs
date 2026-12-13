@@ -1104,11 +1104,13 @@ impl eframe::App for NpgoApp {
         } else {
             widgets::nav_selected_index(self.state.screen())
         };
-        let nav_hide = if sheet {
-            let rise = 1.0 - (page_offset.y / ui.max_rect().height().max(1.0)).clamp(0.0, 1.0);
-            (rise * 10.0).min(1.0)
+        // The notifications sheet lies on top of the tab bar: the bar is cut off below the
+        // sheet's top edge, so it is covered as the sheet rises and uncovered, bit by bit, as the
+        // sheet falls (nothing slides or fades).
+        let nav_clip = if sheet {
+            ui.max_rect().top() + page_offset.y + f32::from(self.safe_area.top) + 4.0
         } else {
-            0.0
+            apprewrite_platform::NAV_NOT_COVERED
         };
         if !native_nav {
             self.nav_clearance = 0.0;
@@ -1179,7 +1181,7 @@ impl eframe::App for NpgoApp {
                         width: bar.width(),
                         height: bar.height(),
                         selected: nav_selected,
-                        hide: nav_hide,
+                        clip_y: nav_clip,
                         unread,
                         accent: [accent.r(), accent.g(), accent.b(), accent.a()],
                         muted: [muted.r(), muted.g(), muted.b(), muted.a()],
@@ -1242,10 +1244,16 @@ impl eframe::App for NpgoApp {
         }
         // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
         // A dialog covers the whole app, tab bar included: the native bar steps aside.
-        let native_nav_state = if widgets::modal_open(ui.ctx()) || widgets::sheet_shown() {
+        let native_nav_state = if widgets::modal_open(ui.ctx()) {
             None
         } else {
-            native_nav_state
+            // A sheet drawn this frame (Add class, Export, ...) covers the bar the same way.
+            native_nav_state.map(|mut nav| {
+                if let Some(top) = widgets::sheet_top() {
+                    nav.clip_y = nav.clip_y.min(top);
+                }
+                nav
+            })
         };
         if !ui.ctx().will_discard() {
             apprewrite_platform::set_native_nav(native_nav_state);

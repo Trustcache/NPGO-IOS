@@ -136,6 +136,10 @@ impl PullRefresh {
         *at_top = output.state.clamped_offset().y <= 0.5;
         if !mirror {
             let y = output.state.clamped_offset().y;
+            let before = ui.ctx().data(|d| d.get_temp::<f32>(mem)).unwrap_or(y);
+            if (y - before).abs() > 0.01 {
+                note_scroll(ui.ctx());
+            }
             ui.ctx().data_mut(|d| d.insert_temp(mem, y));
         }
         let triggered = pull.update(ui, output.inner_rect, was_at_top, *at_top, busy);
@@ -712,6 +716,8 @@ struct GlassFrame {
     /// A page is sliding (a push, a swipe back, a sheet): switches and sliders are drawn by egui
     /// in Apple's look instead of as live glass, which is far cheaper to move.
     moving: bool,
+    /// Egui time until which the page counts as scrolling (see `note_scroll`).
+    scrolling_until: f64,
 }
 
 /// Where the page in front sits (screen points) and how dark the page behind is (0..=1).
@@ -777,6 +783,23 @@ thread_local! {
 #[cfg(test)]
 pub(crate) fn test_tap(id: u32) {
     GLASS.with(|glass| glass.borrow_mut().taps.push(id));
+}
+
+/// The page's scroll offset changed: until a moment after it stops, controls are drawn by egui
+/// (cheap to scroll) rather than as live glass, which re-renders its blur every frame it moves.
+fn note_scroll(ctx: &egui::Context) {
+    let now = ctx.input(|input| input.time);
+    GLASS.with(|glass| glass.borrow_mut().scrolling_until = now + SCROLL_HOLD);
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(SCROLL_HOLD + 0.02));
+}
+
+/// How long after the last scroll movement the egui look-alikes stay.
+const SCROLL_HOLD: f64 = 0.15;
+
+/// True while the page's content is scrolling (or has only just stopped).
+fn scroll_standin(ui: &egui::Ui) -> bool {
+    let now = ui.ctx().input(|input| input.time);
+    GLASS.with(|glass| now < glass.borrow().scrolling_until)
 }
 
 /// Tell the glass layer whether a page is in motion this frame (see `GlassFrame::moving`).
@@ -867,6 +890,11 @@ pub fn glass_sheet_begin() {
         ];
         glass.sheet_start = Some(start);
     });
+}
+
+/// Top edge (screen points) of the sheet drawn this frame, if any.
+pub fn sheet_top() -> Option<f32> {
+    GLASS.with(|glass| glass.borrow().sheet_rect.map(|rect| rect.top()))
 }
 
 /// A sheet is up: remember that, and ask for the native blur around `rect` (the sheet itself).
@@ -1221,13 +1249,14 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
         }
         let alpha = glass_visible_fraction(ui, rect);
         let rect = glass_to_screen(ui, rect);
+        let now = ui.ctx().input(|input| input.time);
         if glass_covered(ui, rect) {
             return Some(None);
         }
         // A page that is moving, or the page behind one, shows egui's look-alike: it moves with
         // the page for free, is cut cleanly by the page edge, and the live switch takes over
         // (same size, same colours) once everything is still.
-        if glass.moving || glass.behind.is_some() {
+        if glass.moving || glass.behind.is_some() || now < glass.scrolling_until {
             return None;
         }
         if alpha <= 0.01 {
@@ -1403,11 +1432,12 @@ fn glass_slider(
         }
         let alpha = glass_visible_fraction(ui, rect);
         let rect = glass_to_screen(ui, rect);
+        let now = ui.ctx().input(|input| input.time);
         if glass_covered(ui, rect) {
             return Some(None);
         }
-        // See `glass_switch`: while pages move, egui draws a look-alike slider.
-        if glass.moving || glass.behind.is_some() {
+        // See `glass_switch`: while pages move or scroll, egui draws a look-alike slider.
+        if glass.moving || glass.behind.is_some() || now < glass.scrolling_until {
             return None;
         }
         if alpha <= 0.01 {
@@ -1540,7 +1570,12 @@ pub fn glass_button_labelled(
         (galley.size().x + 40.0).max(HEIGHT)
     };
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, HEIGHT), Sense::click());
-    if let Some(event) = glass_pill(ui, glass_id_for(response.id), rect, label, symbol, "", false) {
+    // While the list scrolls the button is drawn by egui (see `note_scroll`).
+    let scrolling = scroll_standin(ui);
+    if let Some(event) = (!scrolling)
+        .then(|| glass_pill(ui, glass_id_for(response.id), rect, label, symbol, "", false))
+        .flatten()
+    {
         return event.tapped;
     }
     let corner = CornerRadius::same(theme::RADIUS_PILL);
@@ -2866,7 +2901,12 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], selected: usize) -> Option<
         ui.next_widget_position(),
         Vec2::new(width, theme::TOUCH),
     );
-    if let Some(pick) = glass_segmented(ui, glass_id, glass_rect, labels, selected) {
+    // While the list scrolls the control is drawn by egui (see `note_scroll`).
+    let scrolling = scroll_standin(ui);
+    if let Some(pick) = (!scrolling)
+        .then(|| glass_segmented(ui, glass_id, glass_rect, labels, selected))
+        .flatten()
+    {
         // The native control draws itself; keep the layout space it floats over.
         ui.allocate_exact_size(Vec2::new(width, theme::TOUCH), Sense::hover());
         return pick;
@@ -3650,6 +3690,50 @@ mod tests {
             assert_eq!((switches, sliders), if native { (1, 1) } else { (0, 0) });
         }
         set_page_moving(false);
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn controls_in_a_scrolling_list_are_drawn_by_egui_and_native_once_it_rests() {
+        let ctx = egui::Context::default();
+        let native_count = |scroll: Option<f32>| -> usize {
+            glass_begin_frame(true);
+            let mut output = ctx.run_ui(glass_input(), |ui| {
+                let mut pull = PullRefresh::default();
+                let mut at_top = true;
+                let _ = PullRefresh::body(ui, "scroll_test", &mut pull, &mut at_top, Some(60.0), false, |ui| {
+                    ui.allocate_space(Vec2::new(10.0, 2000.0));
+                    if let Some(y) = scroll {
+                        ui.scroll_with_delta(Vec2::new(0.0, -y));
+                    }
+                });
+                let mut on = true;
+                let _ = toggle(ui, "Haptics", &mut on);
+                let mut value = 50.0;
+                slider(ui, &mut value, (0.0, 100.0), 5.0, 300.0);
+                let _ = segmented(ui, &["Light", "Dark"], 0);
+            });
+            output.textures_delta.clear();
+            GLASS.with(|glass| {
+                let glass = glass.borrow();
+                glass.switches.len() + glass.sliders.len() + glass.segments.len()
+            })
+        };
+        // At rest everything is live glass.
+        assert_eq!(native_count(None), 3);
+        // The frame the offset changes, the next frame already draws the look-alikes...
+        let _ = native_count(Some(120.0));
+        assert_eq!(native_count(None), 0, "controls must be egui-drawn right after a scroll");
+        // ...and once the hold has passed, glass is back.
+        let mut settled = 0;
+        for _ in 0..30 {
+            GLASS.with(|glass| glass.borrow_mut().scrolling_until = 0.0);
+            settled = native_count(None);
+            if settled == 3 {
+                break;
+            }
+        }
+        assert_eq!(settled, 3);
         glass_begin_frame(false);
     }
 }

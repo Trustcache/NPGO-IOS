@@ -23,7 +23,7 @@ public func npgo_ios_set_native_nav(
     _ accent: UInt32,
     _ muted: UInt32,
     _ dark: Bool,
-    _ hide: Float
+    _ clipY: Float
 ) {
     // The system sizes and places the bar itself; only these values matter.
     _ = (x, y, width, height, muted)
@@ -33,7 +33,7 @@ public func npgo_ios_set_native_nav(
         unread: Int(unread),
         accent: glassColor(rgba: accent),
         dark: dark,
-        hide: CGFloat(min(max(hide, 0), 1))
+        clipY: CGFloat(clipY)
     )
     if Thread.isMainThread {
         GlassNavBar.shared.apply(config)
@@ -71,12 +71,10 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         var unread: Int
         var accent: UIColor
         var dark: Bool
-        /// 0 = resting, 1 = slid off the bottom under a sheet.
-        var hide: CGFloat = 0
+        /// Screen y of the top edge of a sheet lying over the bottom of the screen. The bar is
+        /// cut off below it, so the sheet covers it as it rises and uncovers it as it falls.
+        var clipY: CGFloat = 100_000
     }
-
-    /// How far the bar slides to leave the screen (bar height, home indicator and margin).
-    private static let travel: CGFloat = 170
 
     private var bar: UITabBar?
     private var dragHaptics: DragHaptics?
@@ -101,20 +99,15 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
             host.bringSubviewToFront(view)
         }
         fadeIn(view)
-        // A sheet pushes the bar off the bottom edge as it rises and lets it back up as the
-        // sheet falls, so the bar is never caught half-faded over the sheet.
-        let shift = config.hide * GlassNavBar.travel
-        if view.transform.ty != shift {
-            view.transform = shift > 0.5 ? CGAffineTransform(translationX: 0, y: shift) : .identity
-        }
-        let interactive = config.hide < 0.5
-        if view.isUserInteractionEnabled != interactive {
-            view.isUserInteractionEnabled = interactive
-        }
-        if applied == config {
+        // A sheet lies over the bar: it is cut off at the sheet's top edge.
+        applyCover(config.clipY, to: view, host: host)
+        // The cover moves every frame of a sheet; it must not re-run the work below.
+        var stable = config
+        stable.clipY = 0
+        if applied == stable {
             return
         }
-        applied = config
+        applied = stable
         view.overrideUserInterfaceStyle = config.dark ? .dark : .light
         view.tintColor = config.accent
         if let more = items.last {
@@ -125,6 +118,38 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         }
         wantedSelection = config.selected
         showWantedSelection(on: view)
+    }
+
+    private let coverMask = CALayer()
+
+    private func applyCover(_ clipY: CGFloat, to view: UITabBar, host: UIView) {
+        let frame = view.frame
+        let visible = clipY - frame.minY
+        if visible >= frame.height || frame.height <= 0 {
+            if view.layer.mask != nil {
+                view.layer.mask = nil
+            }
+            if !view.isUserInteractionEnabled {
+                view.isUserInteractionEnabled = true
+            }
+            return
+        }
+        if view.layer.mask !== coverMask {
+            coverMask.backgroundColor = UIColor.black.cgColor
+            view.layer.mask = coverMask
+        }
+        // Everything above and beside the bar stays (its glass edge and shadow reach outside).
+        let rect = CGRect(x: -100, y: -400, width: frame.width + 200, height: max(visible, 0) + 400)
+        if coverMask.frame != rect {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            coverMask.frame = rect
+            CATransaction.commit()
+        }
+        let interactive = visible >= frame.height
+        if view.isUserInteractionEnabled != interactive {
+            view.isUserInteractionEnabled = interactive
+        }
     }
 
     /// The bar eases away (a sheet or dialog opening) instead of vanishing in one frame.
