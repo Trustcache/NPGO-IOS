@@ -171,7 +171,7 @@ final class GlassPillLayer {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
             // Nothing to show, or a full-screen sheet covers the app.
             for view in views.values {
-                view.isHidden = true
+                view.alpha = 0
             }
             lastSpecs = []
             lastHost = nil
@@ -190,7 +190,7 @@ final class GlassPillLayer {
         // Hidden, not destroyed: coming back to a tab reuses the view (see GlassButtons).
         let stale = views.keys.filter { !wanted.contains($0) }
         for id in stale {
-            views[id]?.isHidden = true
+            views[id]?.alpha = 0
         }
         if views.count > 48 {
             for id in stale {
@@ -209,7 +209,6 @@ final class GlassPillLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.isHidden = false
             view.alpha = spec.alpha
             view.isUserInteractionEnabled = spec.alpha > 0.3
             // bounds + center (not frame) so a press-scale transform never skews placement.
@@ -427,7 +426,7 @@ final class GlassSliderLayer {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
             // Nothing to show, or a full-screen sheet covers the app.
             for view in views.values {
-                view.isHidden = true
+                view.alpha = 0
             }
             lastSpecs = []
             lastHost = nil
@@ -445,7 +444,7 @@ final class GlassSliderLayer {
         let wanted = Set(specs.map { $0.id })
         let stale = views.keys.filter { !wanted.contains($0) }
         for id in stale {
-            views[id]?.isHidden = true
+            views[id]?.alpha = 0
         }
         if views.count > 48 {
             for id in stale {
@@ -467,7 +466,6 @@ final class GlassSliderLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.isHidden = false
             view.alpha = spec.alpha
             // A touch in progress owns the slider; never move or restyle it under the finger.
             if view.isTracking {

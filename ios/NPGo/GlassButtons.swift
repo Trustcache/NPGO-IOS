@@ -61,7 +61,7 @@ final class GlassButtonLayer {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
             // Nothing to show, or a full-screen sheet covers the app.
             for view in views.values {
-                view.isHidden = true
+                view.alpha = 0
             }
             lastSpecs = []
             lastHost = nil
@@ -79,7 +79,7 @@ final class GlassButtonLayer {
         // Views of other pages stay around hidden, so coming back to a tab reuses them instead of
         // building (expensive) glass views again. Only a long tail is pruned.
         for id in stale {
-            views[id]?.isHidden = true
+            views[id]?.alpha = 0
         }
         if views.count > 48 {
             for id in stale {
@@ -102,7 +102,6 @@ final class GlassButtonLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.isHidden = false
             view.alpha = spec.alpha
             // bounds + center (not frame) so a press-scale transform never skews placement.
             view.bounds = CGRect(origin: .zero, size: spec.frame.size)

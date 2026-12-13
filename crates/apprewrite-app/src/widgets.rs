@@ -110,7 +110,10 @@ impl PullRefresh {
         // The page drawn behind the front one lives under a different parent id, so its
         // ScrollArea cannot share state with the real page; mirror the offset by hand.
         let mem = egui::Id::unique(("scroll_mem", &id_salt));
-        let mirror = GLASS.with(|glass| glass.borrow().suspended);
+        let mirror = GLASS.with(|glass| {
+            let glass = glass.borrow();
+            glass.suspended || glass.behind.is_some()
+        });
         let mut area = egui::ScrollArea::vertical()
             .id_salt(id_salt)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -701,6 +704,37 @@ struct GlassFrame {
     /// True while a page that is only a backdrop (behind a sheet or a sliding page) is drawn:
     /// it uses plain egui controls so no native control floats above the page in front.
     suspended: bool,
+    /// Set while the page behind a sliding page or a sheet is drawn: its controls stay real
+    /// glass (so nothing swaps when the page comes to the front) wherever the page in front
+    /// does not cover them.
+    behind: Option<Behind>,
+}
+
+/// Where the page in front sits (screen points) and how dark the page behind is (0..=1).
+#[derive(Clone, Copy)]
+struct Behind {
+    cover: Rect,
+    dim: f32,
+}
+
+/// Header buttons of the page behind use ids apart from the front page's, so both pages can
+/// own a native button at the same time and a page changing roles only changes opacity.
+const BEHIND_BUTTON_ID: u32 = 0x100;
+
+enum Gate {
+    Front,
+    /// The page behind, with the opacity factor its controls get.
+    Behind(f32),
+    /// The page in front covers it: nothing to show.
+    Covered,
+}
+
+fn gate(glass: &GlassFrame, rect: Rect) -> Gate {
+    match glass.behind {
+        None => Gate::Front,
+        Some(behind) if rect.shrink(1.0).intersects(behind.cover) => Gate::Covered,
+        Some(behind) => Gate::Behind((1.0 - behind.dim).clamp(0.0, 1.0)),
+    }
 }
 
 thread_local! {
@@ -718,6 +752,7 @@ pub fn glass_begin_frame(enabled: bool) {
         let mut glass = glass.borrow_mut();
         glass.enabled = enabled;
         glass.suspended = false;
+        glass.behind = None;
         glass.sheet = false;
         glass.buttons.clear();
         glass.segments.clear();
@@ -743,6 +778,14 @@ pub fn glass_begin_frame(enabled: bool) {
 /// native). Set around a page that is only a backdrop.
 pub fn glass_suspend(suspended: bool) {
     GLASS.with(|glass| glass.borrow_mut().suspended = suspended);
+}
+
+/// Draw a page behind the front one (`cover` = the front page's rect in screen points, `dim` =
+/// how far it is darkened). `None` ends it. See [`Behind`].
+pub fn glass_behind(behind: Option<(Rect, f32)>) {
+    GLASS.with(|glass| {
+        glass.borrow_mut().behind = behind.map(|(cover, dim)| Behind { cover, dim });
+    });
 }
 
 /// Publish the safe-area insets (points) so sheets can keep clear of the status bar and the
@@ -826,6 +869,7 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
     let (buttons, segments, switches, pills, sliders, backdrop) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.suspended = false;
+        glass.behind = None;
         (
             std::mem::take(&mut glass.buttons),
             std::mem::take(&mut glass.segments),
@@ -871,9 +915,15 @@ fn glass_button(
         if glass_covered(ui, rect) {
             return None;
         }
+        let (alpha, behind) = match gate(&glass, rect) {
+            Gate::Covered => return Some(false),
+            Gate::Behind(factor) => (alpha * factor, true),
+            Gate::Front => (alpha, false),
+        };
         if alpha <= 0.01 {
             return Some(false);
         }
+        let id = if behind { id + BEHIND_BUTTON_ID } else { id };
         // The control is a 44pt circle centred in the 48pt touch square.
         let circle = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(44.0)));
         glass.buttons.retain(|existing| existing.id != id);
@@ -887,6 +937,9 @@ fn glass_button(
             badge: badge as u32,
             alpha,
         });
+        if behind {
+            return Some(false);
+        }
         Some(match glass.taps.iter().position(|tap| *tap == id) {
             Some(index) => {
                 glass.taps.remove(index);
@@ -974,6 +1027,11 @@ fn glass_segmented(
         if glass_covered(ui, rect) {
             return None;
         }
+        let (alpha, behind) = match gate(&glass, rect) {
+            Gate::Covered => return Some(None),
+            Gate::Behind(factor) => (alpha * factor, true),
+            Gate::Front => (alpha, false),
+        };
         if alpha <= 0.01 {
             return Some(None);
         }
@@ -988,6 +1046,9 @@ fn glass_segmented(
             selected,
             labels: labels.iter().map(|label| (*label).to_owned()).collect(),
         });
+        if behind {
+            return Some(None);
+        }
         Some(
             glass
                 .picks
@@ -1011,11 +1072,29 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
         if glass_covered(ui, rect) {
             return None;
         }
+        let (alpha, behind) = match gate(&glass, rect) {
+            Gate::Covered => return Some(None),
+            Gate::Behind(factor) => (alpha * factor, true),
+            Gate::Front => (alpha, false),
+        };
         if alpha <= 0.01 {
             return Some(None);
         }
         // A flip made on the native switch since the last frame wins over the stored value.
         let mut latest = None;
+        if behind {
+            glass.switches.retain(|existing| existing.id != id);
+            glass.switches.push(apprewrite_platform::GlassSwitch {
+                id,
+                x: rect.left(),
+                y: rect.top(),
+                width: rect.width(),
+                height: rect.height(),
+                alpha,
+                on,
+            });
+            return Some(None);
+        }
         glass.switch_changes.retain(|(change_id, value)| {
             if *change_id == id {
                 latest = Some(*value);
@@ -1126,11 +1205,17 @@ fn glass_pill(
         if glass_covered(ui, rect) {
             return None;
         }
+        let neutral = || PillEvent {
+            tapped: false,
+            pick: None,
+        };
+        let (alpha, behind) = match gate(&glass, rect) {
+            Gate::Covered => return Some(neutral()),
+            Gate::Behind(factor) => (alpha * factor, true),
+            Gate::Front => (alpha, false),
+        };
         if alpha <= 0.01 {
-            return Some(PillEvent {
-                tapped: false,
-                pick: None,
-            });
+            return Some(neutral());
         }
         glass.pills.retain(|existing| existing.id != id);
         glass.pills.push(apprewrite_platform::GlassPill {
@@ -1145,6 +1230,9 @@ fn glass_pill(
             menu: menu.to_owned(),
             prominent,
         });
+        if behind {
+            return Some(neutral());
+        }
         let tapped = match glass.taps.iter().position(|tap| *tap == id) {
             Some(index) => {
                 glass.taps.remove(index);
@@ -1181,11 +1269,32 @@ fn glass_slider(
         if glass_covered(ui, rect) {
             return None;
         }
+        let (alpha, behind) = match gate(&glass, rect) {
+            Gate::Covered => return Some(None),
+            Gate::Behind(factor) => (alpha * factor, true),
+            Gate::Front => (alpha, false),
+        };
         if alpha <= 0.01 {
             return Some(None);
         }
         // The most recent value from the native slider wins over the stored one.
         let mut latest = None;
+        if behind {
+            glass.sliders.retain(|existing| existing.id != id);
+            glass.sliders.push(apprewrite_platform::GlassSlider {
+                id,
+                x: rect.left(),
+                y: rect.top(),
+                width: rect.width(),
+                height: rect.height(),
+                alpha,
+                min: range.0,
+                max: range.1,
+                value,
+                step,
+            });
+            return Some(None);
+        }
         glass.slider_changes.retain(|(change_id, new_value)| {
             if *change_id == id {
                 latest = Some(*new_value);
@@ -3269,6 +3378,44 @@ mod tests {
             glass.switches.is_empty() && glass.pills.is_empty() && glass.buttons.is_empty()
         });
         assert!(none, "the backdrop uses plain egui drawing");
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn a_page_behind_keeps_native_controls_unless_covered_and_never_reacts() {
+        let ctx = egui::Context::default();
+        let screen = glass_input().screen_rect.expect("screen rect");
+        for (covered, expected) in [(false, 1), (true, 0)] {
+            glass_begin_frame(true);
+            // A pending native tap on the front page's id must survive the page behind.
+            GLASS.with(|glass| {
+                let mut glass = glass.borrow_mut();
+                glass.taps.clear();
+                glass.taps.push(GLASS_BELL);
+            });
+            let cover = if covered {
+                screen
+            } else {
+                Rect::from_min_size(egui::pos2(5000.0, 0.0), Vec2::splat(10.0))
+            };
+            glass_behind(Some((cover, 0.5)));
+            let mut tapped = true;
+            let mut output = ctx.run_ui(glass_input(), |ui| {
+                let (_, bell) = header_bell(ui, "Home", "", false, 2);
+                tapped = bell;
+            });
+            output.textures_delta.clear();
+            glass_behind(None);
+            assert!(!tapped, "the page behind never reports taps");
+            let (buttons, taps) =
+                GLASS.with(|glass| (glass.borrow().buttons.clone(), glass.borrow().taps.clone()));
+            assert_eq!(buttons.len(), expected);
+            if let Some(button) = buttons.first() {
+                assert_eq!(button.id, GLASS_BELL + BEHIND_BUTTON_ID);
+                assert!((button.alpha - 0.5).abs() < 0.01, "dimmed with the page");
+            }
+            assert_eq!(taps, vec![GLASS_BELL], "the tap is left for the front page");
+        }
         glass_begin_frame(false);
     }
 }

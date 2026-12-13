@@ -436,11 +436,12 @@ impl NpgoApp {
         screen: apprewrite_api::Screen,
         frame: egui::Frame,
         darkness: f32,
+        cover: egui::Rect,
     ) {
         let rect = child.max_rect();
         child.set_clip_rect(rect);
         let nav_clearance = self.nav_clearance;
-        widgets::glass_suspend(true);
+        widgets::glass_behind(Some((cover, darkness)));
         let Self { state, barcode, .. } = self;
         frame.show(child, |ui| {
             ui.set_max_width(ui.available_width().min(theme::MAX_CONTENT_WIDTH));
@@ -464,7 +465,7 @@ impl NpgoApp {
                 );
             });
         });
-        widgets::glass_suspend(false);
+        widgets::glass_behind(None);
         if darkness > 0.003 {
             child
                 .painter()
@@ -1095,7 +1096,17 @@ impl eframe::App for NpgoApp {
                 .layout(Layout::top_down(Align::Min)),
         );
         if let Some((behind, _, darkness)) = backdrop {
-            self.paint_backdrop(&mut backdrop_ui, behind, backdrop_frame, darkness);
+            // Where the page in front sits on screen: its controls hide anything of the page
+            // behind that it covers.
+            let sheet_top = if sheet { f32::from(self.safe_area.top) + 4.0 } else { 0.0 };
+            let cover = egui::Rect::from_min_max(
+                egui::pos2(
+                    screen_rect.min.x + page_offset.x,
+                    screen_rect.min.y + page_offset.y + sheet_top,
+                ),
+                screen_rect.max + page_offset,
+            );
+            self.paint_backdrop(&mut backdrop_ui, behind, backdrop_frame, darkness, cover);
         }
         egui::CentralPanel::default()
             .frame(panel_frame)

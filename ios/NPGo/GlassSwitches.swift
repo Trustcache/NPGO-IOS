@@ -60,7 +60,7 @@ final class GlassSwitchLayer {
         guard !specs.isEmpty, let host = LiquidGlass.hostView() else {
             // Nothing to show, or a full-screen sheet covers the app.
             for view in views.values {
-                view.isHidden = true
+                view.alpha = 0
             }
             lastSpecs = []
             lastHost = nil
@@ -78,7 +78,7 @@ final class GlassSwitchLayer {
         let stale = views.keys.filter { !wanted.contains($0) }
         // Hidden, not destroyed: coming back to a tab reuses the switch (see GlassButtons).
         for id in stale {
-            views[id]?.isHidden = true
+            views[id]?.alpha = 0
         }
         if views.count > 48 {
             for id in stale {
@@ -99,7 +99,6 @@ final class GlassSwitchLayer {
             if view.superview !== host {
                 host.addSubview(view)
             }
-            view.isHidden = false
             view.alpha = spec.alpha
             // A touch in progress owns the switch; never move or restyle it under the finger.
             if view.isTracking {
