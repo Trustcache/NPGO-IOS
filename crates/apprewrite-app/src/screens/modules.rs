@@ -31,16 +31,10 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         semester_group(ui, &term.label, &term.grade_cap);
     }
 
-    let waiting = state.view().modules.is_empty() && state.modules_loading();
-    match loaders::hold(ui, "modules", waiting) {
-        loaders::Hold::Placeholder => {
-            for index in 0..5 {
-                loaders::module_row_skeleton(ui, index);
-            }
-            super::status(ui, state);
-            return None;
-        }
-        loaders::Hold::Content(opacity) => ui.multiply_opacity(opacity),
+    if state.view().modules.is_empty() && state.modules_loading() {
+        loaders::loading(ui, "Loading modules");
+        super::status(ui, state);
+        return None;
     }
     if state.view().modules.is_empty() {
         widgets::empty(ui, &super::empty_hint(&state.view().source, "modules"));
@@ -259,7 +253,7 @@ pub fn classes(ui: &mut Ui, state: &mut AppState, module_id: &str) -> Option<Scr
         if state.last_error().is_some() {
             widgets::empty(ui, "Attendance records could not be loaded.");
         } else {
-            loaders::module_detail_skeleton(ui);
+            loaders::loading(ui, "Loading attendance");
         }
         super::status(ui, state);
         return None;

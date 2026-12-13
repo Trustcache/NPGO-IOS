@@ -40,16 +40,10 @@ pub fn ui(
     let mut today_classes: Vec<&UiClass> =
         classes.iter().filter(|class| class.date == today).collect();
     today_classes.sort_by_key(|class| class.start.clone());
-    // While the schedule is in flight the braille loader (hero and today's
-    // rows) stands in for the live data.
-    let loading = state.home_loading();
-    match crate::loaders::hold(ui, "home", loading) {
-        crate::loaders::Hold::Placeholder => {
-            home_skeleton(ui);
-            super::status(ui, state);
-            return None;
-        }
-        crate::loaders::Hold::Content(opacity) => ui.multiply_opacity(opacity),
+    if state.home_loading() && classes.is_empty() {
+        crate::loaders::loading(ui, "Loading your schedule");
+        super::status(ui, state);
+        return None;
     }
     if let Some(class) = hero {
         next_up(ui, class, today, state.home_hero_mark(class));
@@ -235,33 +229,6 @@ fn shortened_name(name: &str) -> String {
         &words[..words.len().min(2)]
     };
     selected.join(" ")
-}
-
-/// Braille scan in the shape of the hero card and today's timeline while the
-/// schedule is on its way.
-fn home_skeleton(ui: &mut egui::Ui) {
-    let sweep = crate::loaders::BrailleSweep::track(ui, "home");
-    theme::hero_frame()
-        .inner_margin(egui::Margin::symmetric(18, 18))
-        .fill(theme::primary_tint())
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.set_min_height(118.0);
-            crate::loaders::braille_lines(ui, &[0.42], 1.0, &sweep, 0);
-            ui.add_space(8.0);
-            crate::loaders::braille_lines(ui, &[0.68], 1.5, &sweep, 0);
-            ui.add_space(8.0);
-            crate::loaders::braille_lines(ui, &[0.36], 1.0, &sweep, 0);
-        });
-    ui.add_space(10.0);
-    theme::section(ui, "Today");
-    for (index, widths) in [[0.62, 0.4], [0.5, 0.34], [0.58, 0.3]]
-        .into_iter()
-        .enumerate()
-    {
-        crate::loaders::braille_card(ui, &widths, &sweep, index + 1);
-        ui.add_space(6.0);
-    }
 }
 
 fn timeline_row(ui: &mut egui::Ui, class: &UiClass, mark: Option<AttendanceRowKind>) {

@@ -339,6 +339,21 @@ impl NpgoApp {
             return;
         };
         let height = size.y.max(1.0);
+        // The X button and the system back gesture close the sheet the way a pull-down does.
+        if widgets::take_sheet_dismiss(ctx)
+            && self.motion.sheet_drag.is_none()
+            && self.motion.sheet_settle.is_none()
+        {
+            self.motion.sheet_settle = Some(Settle {
+                from: 0.0,
+                to: height,
+                started: now,
+                duration: 0.38,
+                commit: true,
+            });
+            self.pull.reset();
+            ctx.request_repaint();
+        }
         if let Some(settle) = self.motion.sheet_settle {
             if now - settle.started >= settle.duration {
                 self.motion.sheet_settle = None;
@@ -555,7 +570,9 @@ impl NpgoApp {
         let escape = !back
             && !egui::Popup::is_any_open(ctx)
             && ctx.input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
-        if back || escape {
+        if (back || escape) && *self.state.screen() == apprewrite_api::Screen::Notifications {
+            widgets::request_sheet_dismiss(ctx);
+        } else if back || escape {
             self.state.handle_back();
             ctx.request_repaint();
         }

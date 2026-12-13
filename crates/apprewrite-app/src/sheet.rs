@@ -295,7 +295,6 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
         Mode::Dragging { .. } | Mode::Scrolling { .. } => animating = true,
     }
     let closed = state.mode == Mode::Closing && !animating;
-    let moving = animating || matches!(state.mode, Mode::Dragging { .. });
     let height = state.height.max(0.0);
 
     // --- scrim -----------------------------------------------------------------------------
@@ -353,9 +352,6 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
             // The sheet itself takes every touch that lands on bare background.
             ui.interact(sheet_rect, Id::NULL.with(("npgo_sheet_body", spec.id)), Sense::click_and_drag());
 
-            // Native glass buttons follow the sheet only while it rests; while it moves the
-            // egui capsules (which move with it exactly) stand in.
-            widgets::glass_suspend(moving);
             // Grabber.
             let grabber = Rect::from_center_size(
                 Pos2::new(sheet_rect.center().x, sheet_rect.top() + 8.0),
@@ -450,7 +446,6 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
             }
             state.max_scroll = (output.content_size.y - output.inner_rect.height()).max(0.0);
             state.at_top = state.scroll <= 1.0;
-            widgets::glass_suspend(false);
             result = Some((output.inner, left, right));
         });
 

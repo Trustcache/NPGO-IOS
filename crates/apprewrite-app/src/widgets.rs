@@ -110,10 +110,7 @@ impl PullRefresh {
         // The page drawn behind the front one lives under a different parent id, so its
         // ScrollArea cannot share state with the real page; mirror the offset by hand.
         let mem = egui::Id::unique(("scroll_mem", &id_salt));
-        let mirror = GLASS.with(|glass| {
-            let glass = glass.borrow();
-            glass.suspended || glass.behind.is_some()
-        });
+        let mirror = GLASS.with(|glass| glass.borrow().behind.is_some());
         let mut area = egui::ScrollArea::vertical()
             .id_salt(id_salt)
             .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
@@ -701,9 +698,6 @@ struct GlassFrame {
     switch_changes: Vec<(u32, bool)>,
     menu_picks: Vec<(u32, usize)>,
     slider_changes: Vec<(u32, f32)>,
-    /// True while a page that is only a backdrop (behind a sheet or a sliding page) is drawn:
-    /// it uses plain egui controls so no native control floats above the page in front.
-    suspended: bool,
     /// Set while the page behind a sliding page or a sheet is drawn: its controls stay real
     /// glass (so nothing swaps when the page comes to the front) wherever the page in front
     /// does not cover them.
@@ -742,7 +736,7 @@ fn gate(glass: &GlassFrame, rect: Rect) -> Gate {
     } else {
         0.0
     };
-    let open = (1.0 - covered * 1.6).clamp(0.0, 1.0);
+    let open = (1.0 - covered * 10.0).clamp(0.0, 1.0);
     if open <= 0.02 {
         Gate::Covered
     } else {
@@ -764,7 +758,6 @@ pub fn glass_begin_frame(enabled: bool) {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
         glass.enabled = enabled;
-        glass.suspended = false;
         glass.behind = None;
         glass.sheet = false;
         glass.buttons.clear();
@@ -785,12 +778,6 @@ pub fn glass_begin_frame(enabled: bool) {
             glass.slider_changes.clear();
         }
     });
-}
-
-/// While `true`, every glass control asks for its plain egui drawing (and registers nothing
-/// native). Set around a page that is only a backdrop.
-pub fn glass_suspend(suspended: bool) {
-    GLASS.with(|glass| glass.borrow_mut().suspended = suspended);
 }
 
 /// Draw a page behind the front one (`cover` = the front page's rect in screen points, `dim` =
@@ -881,7 +868,6 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
     });
     let (buttons, segments, switches, pills, sliders, backdrop) = GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        glass.suspended = false;
         glass.behind = None;
         (
             std::mem::take(&mut glass.buttons),
@@ -918,7 +904,7 @@ fn glass_button(
 ) -> Option<bool> {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        if !glass.enabled || glass.suspended {
+        if !glass.enabled {
             return None;
         }
         // Fade out while the header scrolls under the edge of its scroll area.
@@ -926,7 +912,7 @@ fn glass_button(
         // A sliding page carries its native controls with it.
         let rect = glass_to_screen(ui, rect);
         if glass_covered(ui, rect) {
-            return None;
+            return Some(false);
         }
         let (alpha, behind) = match gate(&glass, rect) {
             Gate::Covered => return Some(false),
@@ -976,6 +962,19 @@ pub fn modal_open(ctx: &egui::Context) -> bool {
     ctx.memory(|memory| memory.top_modal_layer().is_some())
 }
 
+/// Ask the app to close the notifications sheet with its slide-down (the X button and the
+/// system back gesture use this, so they look exactly like pulling the sheet down).
+pub fn request_sheet_dismiss(ctx: &egui::Context) {
+    ctx.data_mut(|data| data.insert_temp(egui::Id::unique("npgo_sheet_dismiss"), true));
+    ctx.request_repaint();
+}
+
+/// True once per request made with [`request_sheet_dismiss`].
+pub(crate) fn take_sheet_dismiss(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|data| data.remove_temp::<bool>(egui::Id::unique("npgo_sheet_dismiss")))
+        .unwrap_or(false)
+}
+
 /// Screens that are peers in the tab bar. They never slide in and never swipe back.
 pub fn is_top_level(screen: &Screen) -> bool {
     matches!(
@@ -988,9 +987,6 @@ pub fn is_top_level(screen: &Screen) -> bool {
 /// control must stay an ordinary egui widget underneath it (tooltips never count). The native
 /// control floats above all egui drawing, so even a partial overlap has to hand over.
 fn glass_covered(ui: &egui::Ui, rect: Rect) -> bool {
-    if modal_open(ui.ctx()) {
-        return true;
-    }
     let inset = 3.0_f32.min(rect.width() / 4.0).min(rect.height() / 4.0);
     let points = [
         rect.center(),
@@ -1000,12 +996,15 @@ fn glass_covered(ui: &egui::Ui, rect: Rect) -> bool {
         rect.right_bottom() + Vec2::new(-inset, -inset),
     ];
     // The page itself (the root layer and the layer this widget is drawn in) never counts as
-    // covering: only a floating layer above it, such as a dialog or a popup menu, does.
+    // covering, and neither does the sheet's full-screen scrim (a middle layer): controls
+    // above a sheet stay real glass under the native blur. A floating layer drawn over the
+    // control (a sheet, a dialog, a popup) does, and the control then simply steps aside.
     points.iter().any(|point| {
         ui.ctx().layer_id_at(*point).is_some_and(|layer| {
             layer != ui.layer_id()
                 && layer.order != egui::Order::Tooltip
                 && layer.order != egui::Order::Background
+                && layer.order != egui::Order::Middle
         })
     })
 }
@@ -1032,13 +1031,13 @@ fn glass_segmented(
 ) -> Option<Option<usize>> {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        if !glass.enabled || glass.suspended || labels.len() < 2 {
+        if !glass.enabled || labels.len() < 2 {
             return None;
         }
         let alpha = glass_visible_fraction(ui, rect);
         let rect = glass_to_screen(ui, rect);
         if glass_covered(ui, rect) {
-            return None;
+            return Some(None);
         }
         let (alpha, behind) = match gate(&glass, rect) {
             Gate::Covered => return Some(None),
@@ -1077,13 +1076,13 @@ fn glass_segmented(
 fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<bool>> {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        if !glass.enabled || glass.suspended {
+        if !glass.enabled {
             return None;
         }
         let alpha = glass_visible_fraction(ui, rect);
         let rect = glass_to_screen(ui, rect);
         if glass_covered(ui, rect) {
-            return None;
+            return Some(None);
         }
         let (alpha, behind) = match gate(&glass, rect) {
             Gate::Covered => return Some(None),
@@ -1132,10 +1131,7 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
 
 /// True when native glass controls are in use this frame.
 fn glass_enabled() -> bool {
-    GLASS.with(|glass| {
-        let glass = glass.borrow();
-        glass.enabled && !glass.suspended
-    })
+    GLASS.with(|glass| glass.borrow().enabled)
 }
 
 /// Stable native id for a widget (keeps clear of the small fixed header-button ids).
@@ -1210,13 +1206,13 @@ fn glass_pill(
 ) -> Option<PillEvent> {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        if !glass.enabled || glass.suspended {
+        if !glass.enabled {
             return None;
         }
         let alpha = glass_visible_fraction(ui, rect);
         let rect = glass_to_screen(ui, rect);
         if glass_covered(ui, rect) {
-            return None;
+            return Some(PillEvent { tapped: false, pick: None });
         }
         let neutral = || PillEvent {
             tapped: false,
@@ -1274,13 +1270,13 @@ fn glass_slider(
 ) -> Option<Option<f32>> {
     GLASS.with(|glass| {
         let mut glass = glass.borrow_mut();
-        if !glass.enabled || glass.suspended {
+        if !glass.enabled {
             return None;
         }
         let alpha = glass_visible_fraction(ui, rect);
         let rect = glass_to_screen(ui, rect);
         if glass_covered(ui, rect) {
-            return None;
+            return Some(None);
         }
         let (alpha, behind) = match gate(&glass, rect) {
             Gate::Covered => return Some(None),
@@ -2804,11 +2800,11 @@ mod tests {
     #[test]
     fn backdrop_page_mirrors_the_scroll_offset_of_the_front_page() {
         let ctx = egui::Context::default();
-        let offset_seen = |suspended: bool, scroll: Option<f32>| -> f32 {
+        let offset_seen = |behind: bool, scroll: Option<f32>| -> f32 {
             let mut seen = 0.0;
             let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
                 {
-                    glass_suspend(suspended);
+                    glass_behind(behind.then(|| (Rect::from_min_size(egui::pos2(9e3, 0.0), Vec2::splat(1.0)), 0.0)));
                     let mut pull = PullRefresh::default();
                     let mut at_top = true;
                     let _ = PullRefresh::body(ui, "t", &mut pull, &mut at_top, Some(200.0), false, |ui| {
@@ -2817,7 +2813,7 @@ mod tests {
                             ui.scroll_with_delta(Vec2::new(0.0, -y));
                         }
                     });
-                    glass_suspend(false);
+                    glass_behind(None);
                     seen = ui
                         .ctx()
                         .data(|d| d.get_temp::<f32>(egui::Id::unique(("scroll_mem", &"t"))))
@@ -2831,7 +2827,7 @@ mod tests {
         let _ = offset_seen(false, None);
         let stored = offset_seen(false, None);
         assert!(stored > 0.0, "the front page records its offset: {stored}");
-        // A mirrored (suspended) pass never overwrites what the front page stored.
+        // A mirrored (behind) pass never overwrites what the front page stored.
         assert_eq!(offset_seen(true, None), stored);
     }
 
@@ -3370,27 +3366,6 @@ mod tests {
         let after = GLASS.with(|glass| glass.borrow().sliders.clone());
         assert_eq!(after[0].value, 125.0, "the native slider keeps its position");
         assert!(native_slider_busy(&ctx) || !native_slider_busy(&ctx));
-        glass_begin_frame(false);
-    }
-
-    #[test]
-    fn a_suspended_page_never_registers_native_controls() {
-        let ctx = egui::Context::default();
-        glass_begin_frame(true);
-        glass_suspend(true);
-        let mut value = false;
-        let mut output = ctx.run_ui(glass_input(), |ui| {
-            toggle(ui, "Barcode on Home", &mut value);
-            glass_button_labelled(ui, "Replace…", "", "Replace…");
-            header_menu(ui, "Timetable", "", false, &[MenuItem::action("Add")]);
-        });
-        output.textures_delta.clear();
-        glass_suspend(false);
-        let none = GLASS.with(|glass| {
-            let glass = glass.borrow();
-            glass.switches.is_empty() && glass.pills.is_empty() && glass.buttons.is_empty()
-        });
-        assert!(none, "the backdrop uses plain egui drawing");
         glass_begin_frame(false);
     }
 

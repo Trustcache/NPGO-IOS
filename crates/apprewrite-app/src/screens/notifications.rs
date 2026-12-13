@@ -63,7 +63,7 @@ fn empty_state(ui: &mut Ui, hint: &str) {
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     // A sheet: the X on the right closes it, and so does a pull down from anywhere.
     if widgets::sheet_header(ui, "Notifications") == HeaderAction::Back {
-        state.back();
+        widgets::request_sheet_dismiss(ui.ctx());
         return None;
     }
     state.auto_load_notifications();

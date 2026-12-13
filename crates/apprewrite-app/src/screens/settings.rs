@@ -25,7 +25,6 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     let mut barcode_more = state.show_barcode_more();
     let mut haptics = state.haptics();
     group(ui, "Appearance", |ui| {
-        field_label(ui, "Theme");
         let labels: Vec<&str> = ThemeChoice::ALL
             .iter()
             .map(|choice| choice.label())

@@ -202,11 +202,30 @@ pub fn row_with(ui: &mut Ui, spec: &Row, leading: Option<Leading>) -> egui::Resp
     };
     let trailing_galley = match spec.trailing {
         Trailing::None | Trailing::Chevron => None,
-        Trailing::Value(text) => Some(ui.painter().layout_no_wrap(
-            text.to_owned(),
-            theme::font_bold(18.0),
-            theme::text_strong(),
-        )),
+        Trailing::Value(text) => {
+            // The value keeps to one line: it shrinks a little before the title is squeezed.
+            let title_width = ui
+                .painter()
+                .layout_no_wrap(spec.title.to_owned(), theme::font_semi(17.0), theme::text_strong())
+                .size()
+                .x;
+            let room = (width - glyph_width - title_width - 16.0).max(60.0);
+            let mut size = 18.0;
+            let mut galley = ui.painter().layout_no_wrap(
+                text.to_owned(),
+                theme::font_bold(size),
+                theme::text_strong(),
+            );
+            while galley.size().x > room && size > 12.0 {
+                size -= 1.0;
+                galley = ui.painter().layout_no_wrap(
+                    text.to_owned(),
+                    theme::font_bold(size),
+                    theme::text_strong(),
+                );
+            }
+            Some(galley)
+        }
         Trailing::Pill(text) => Some(ui.painter().layout_no_wrap(
             text.to_owned(),
             theme::font_semi(16.0),

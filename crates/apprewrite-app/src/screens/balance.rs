@@ -54,11 +54,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
                 }),
                 title: "Total outstanding",
                 subtitle: "",
-                trailing: Trailing::Value(if total.trim().is_empty() {
-                    "—"
-                } else {
-                    total.trim()
-                }),
+                trailing: Trailing::Value(&money(&total)),
             },
         );
     });
@@ -100,4 +96,32 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     });
     super::status(ui, state);
     None
+}
+
+/// The amount with a dollar sign ("1550.00" becomes "$1550.00"); a dash when there is none.
+fn money(total: &str) -> String {
+    let total = total.trim();
+    if total.is_empty() {
+        "—".to_owned()
+    } else if total.starts_with('$') {
+        total.to_owned()
+    } else if let Some(rest) = total.strip_prefix('-') {
+        format!("-${rest}")
+    } else {
+        format!("${total}")
+    }
+}
+
+#[cfg(test)]
+mod money_tests {
+    use super::money;
+
+    #[test]
+    fn amounts_get_a_dollar_sign() {
+        assert_eq!(money("1550.00"), "$1550.00");
+        assert_eq!(money(" 12.50 "), "$12.50");
+        assert_eq!(money("$3.00"), "$3.00");
+        assert_eq!(money("-4.00"), "-$4.00");
+        assert_eq!(money(""), "—");
+    }
 }

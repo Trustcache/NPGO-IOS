@@ -7,7 +7,6 @@ use crate::loaders;
 use crate::widgets::{self, HeaderAction, Icon};
 use apprewrite_api::Screen;
 use apprewrite_service::state::AppState;
-use apprewrite_theme as theme;
 
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     if widgets::header(ui, "Exam results", "GPA and module grades", true, false)
@@ -20,20 +19,8 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());
 
-    let loading = state.exams_loading();
-    let terminal = loaders::Terminal::track(ui, loading, || {
-        let exam = &state.view().exam;
-        (
-            exam.modules.is_empty() && state.last_error().is_some(),
-            exam.modules.len(),
-            exam.curr_gpa.clone(),
-        )
-    });
-    if let Some(terminal) = &terminal {
-        terminal.show(ui);
-    }
-    if loading {
-        exams_skeleton(ui);
+    if state.exams_loading() {
+        loaders::loading(ui, "Loading results");
         super::status(ui, state);
         return None;
     }
@@ -153,25 +140,6 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     }
     super::status(ui, state);
     None
-}
-
-fn exams_skeleton(ui: &mut Ui) {
-    let sweep = loaders::BrailleSweep::track(ui, "exams");
-    loaders::braille_card(ui, &[0.62, 0.38, 0.0, 0.8, 0.55], &sweep, 0);
-    ui.add_space(10.0);
-    ui.columns(3, |cols| {
-        loaders::braille_metric(&mut cols[0], theme::primary_text(), &sweep, 1);
-        loaders::braille_metric(&mut cols[1], theme::info(), &sweep, 1);
-        loaders::braille_metric(&mut cols[2], theme::success(), &sweep, 1);
-    });
-    theme::section(ui, "Module results");
-    for (index, widths) in [[0.7, 0.3], [0.55, 0.25], [0.66, 0.3], [0.5, 0.22]]
-        .into_iter()
-        .enumerate()
-    {
-        loaders::braille_card(ui, &widths, &sweep, index + 2);
-        ui.add_space(8.0);
-    }
 }
 
 fn value_or_dash(value: &str) -> &str {
