@@ -883,7 +883,8 @@ impl NpgoApp {
     /// `UiContext` borrows the service mutably.
     /// Whether the iOS Liquid Glass style is active (native tab bar and header buttons).
     fn glass_on(&self) -> bool {
-        apprewrite_platform::HAS_NATIVE_NAV
+        // Host tests drive the glass path too (taps are injected through the registry).
+        cfg!(test) || apprewrite_platform::HAS_NATIVE_NAV
     }
 
     fn show_scroll_body(
@@ -918,6 +919,12 @@ impl NpgoApp {
                 overrides.dispatch(&screen, ui, &mut cx, |_screen, ui, cx| {
                     screens::default_ui(ui, cx.service, barcode)
                 });
+                // A tap that changed the page (bell, a row, Back) cut this frame's drawing short,
+                // because screens return as soon as they navigate. Showing that half-drawn frame
+                // is the flash before a page opens; drawing it again from the top is not.
+                if *cx.service.screen() != screen {
+                    ui.ctx().request_discard("the page changed");
+                }
                 // The native bar floats over the bottom of the scroll area; leave room so
                 // the last row can scroll clear of it.
                 if nav_clearance > 0.0 {
@@ -1228,7 +1235,10 @@ impl eframe::App for NpgoApp {
 
         // Publish this frame's glass controls (none when the style is off) before the tab
         // bar, so the bar is always the topmost native view.
-        widgets::glass_end_frame(theme::is_dark(), self.state.glass_refraction());
+        // (A discarded pass is drawn again at once; its half-finished controls never go native.)
+        if !ui.ctx().will_discard() {
+            widgets::glass_end_frame(theme::is_dark(), self.state.glass_refraction());
+        }
         // Show (or hide, e.g. on a wide layout) the native bottom bar for this frame.
         // A dialog covers the whole app, tab bar included: the native bar steps aside.
         let native_nav_state = if widgets::modal_open(ui.ctx()) || widgets::sheet_shown() {
@@ -1236,7 +1246,9 @@ impl eframe::App for NpgoApp {
         } else {
             native_nav_state
         };
-        apprewrite_platform::set_native_nav(native_nav_state);
+        if !ui.ctx().will_discard() {
+            apprewrite_platform::set_native_nav(native_nav_state);
+        }
 
         if pull_refresh && !self.state.has_pending_work() && self.motion.sheet_drag.is_none() {
             self.state.refresh_current_screen();
@@ -1464,6 +1476,51 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("apprewrite-app-{tag}-{unique}"));
         std::fs::create_dir_all(&dir).unwrap();
         NpgoApp::new(Some(dir))
+    }
+
+    /// A tap that changes the page makes the screen return early; that half-drawn frame must
+    /// never reach the display (it was the flash before the notifications sheet opened).
+    #[test]
+    fn a_tap_that_changes_the_page_is_drawn_again_not_shown_half_done() {
+        let mut app = fresh_app("flash");
+        app.state.set_screen_fixture(Screen::Home);
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut time = 1.0_f64;
+        let mut run = |app: &mut NpgoApp, time: f64| -> (usize, usize) {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(430.0, 900.0))),
+                time: Some(time),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+            output.textures_delta.clear();
+            let passes = output.platform_output.num_completed_passes;
+            let vertices = ctx
+                .tessellate(output.shapes, 1.0)
+                .iter()
+                .map(|primitive| match &primitive.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) => mesh.vertices.len(),
+                    _ => 0,
+                })
+                .sum();
+            (vertices, passes)
+        };
+        let mut resting = 0;
+        for _ in 0..4 {
+            time += 0.016;
+            resting = run(&mut app, time).0;
+        }
+        assert!(resting > 100, "the home page has content to compare against");
+        widgets::test_tap(3);
+        time += 0.016;
+        let (vertices, passes) = run(&mut app, time);
+        assert_eq!(app.state.screen(), &Screen::Notifications);
+        assert_eq!(passes, 2, "the half-drawn pass is thrown away and drawn again");
+        assert!(
+            vertices >= resting,
+            "the frame that opens the sheet still shows the page ({vertices} < {resting})"
+        );
     }
 
     #[test]

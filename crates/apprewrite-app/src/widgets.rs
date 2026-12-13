@@ -748,6 +748,11 @@ thread_local! {
     static GLASS: std::cell::RefCell<GlassFrame> = std::cell::RefCell::new(GlassFrame::default());
 }
 
+#[cfg(test)]
+pub(crate) fn test_tap(id: u32) {
+    GLASS.with(|glass| glass.borrow_mut().taps.push(id));
+}
+
 /// Start of a frame: say whether glass buttons are in use and collect last frame's taps.
 pub fn glass_begin_frame(enabled: bool) {
     let taps = apprewrite_platform::take_glass_taps();
@@ -932,6 +937,11 @@ fn glass_button(
             return Some(false);
         }
         let id = if behind { id + BEHIND_BUTTON_ID } else { id };
+        // A page sliding in or out sideways does not carry its header buttons along: they stay
+        // where they will rest and fade in or out, as the buttons of an iOS navigation bar do.
+        // (A glass view dragged across the screen while it appears is what showed up as a
+        // ghost bubble stuck over the title during a push.)
+        let (rect, alpha) = if behind { (rect, alpha) } else { hold_header_button(ui, rect, alpha) };
         // The control is a 44pt circle centred in the 48pt touch square.
         let circle = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(44.0)));
         glass.buttons.retain(|existing| existing.id != id);
@@ -956,6 +966,23 @@ fn glass_button(
             None => false,
         })
     })
+}
+
+/// Undo the sideways shift of a sliding page for a header button (`rect` is in screen
+/// coordinates) and fade it with how far the page still has to travel.
+fn hold_header_button(ui: &egui::Ui, rect: Rect, alpha: f32) -> (Rect, f32) {
+    let shift = ui
+        .ctx()
+        .layer_transform_to_global(ui.layer_id())
+        .map_or(0.0, |transform| transform.translation.x);
+    if shift.abs() < 0.5 {
+        return (rect, alpha);
+    }
+    let width = ui.ctx().content_rect().width().max(1.0);
+    let slide = (shift / width).clamp(0.0, 1.0);
+    // Invisible while the page is mostly off screen, fully there once it is nearly home.
+    let fade = ((0.8 - slide) / 0.55).clamp(0.0, 1.0);
+    (rect.translate(Vec2::new(-shift, 0.0)), alpha * fade * fade * (3.0 - 2.0 * fade))
 }
 
 /// `rect` in screen coordinates: the page layer may be shifted by a transition or a swipe.
@@ -3296,6 +3323,33 @@ mod tests {
         let off = [MenuItem::toggle("Only", false)];
         // A divider before the very first entry would be an empty group: it is left out.
         assert_eq!(menu_text(&off), "0\tOnly\n");
+    }
+
+    #[test]
+    fn header_buttons_hold_still_and_fade_while_a_page_slides_sideways() {
+        let ctx = egui::Context::default();
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            let width = ui.ctx().content_rect().width();
+            let rest = Rect::from_min_size(egui::pos2(20.0, 60.0), Vec2::splat(48.0));
+            for (fraction, visible) in [(0.0, true), (0.5, true), (0.9, false)] {
+                let shift = width * fraction;
+                ui.ctx().set_transform_layer(
+                    ui.layer_id(),
+                    egui::emath::TSTransform::from_translation(Vec2::new(shift, 0.0)),
+                );
+                let (held, alpha) = hold_header_button(ui, glass_to_screen(ui, rest), 1.0);
+                assert!((held.left() - 20.0).abs() < 0.01, "the button stays where it rests");
+                if visible {
+                    assert!(alpha > 0.3, "visible at {fraction}: {alpha}");
+                } else {
+                    assert!(alpha < 0.01, "gone at {fraction}: {alpha}");
+                }
+                if fraction == 0.5 {
+                    assert!(alpha < 1.0, "half way in it is still fading");
+                }
+            }
+        });
+        output.textures_delta.clear();
     }
 
     #[test]
