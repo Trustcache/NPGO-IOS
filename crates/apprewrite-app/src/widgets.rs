@@ -787,7 +787,7 @@ pub(crate) fn test_tap(id: u32) {
 
 /// The page's scroll offset changed: until a moment after it stops, controls are drawn by egui
 /// (cheap to scroll) rather than as live glass, which re-renders its blur every frame it moves.
-fn note_scroll(ctx: &egui::Context) {
+pub fn note_scroll(ctx: &egui::Context) {
     let now = ctx.input(|input| input.time);
     GLASS.with(|glass| glass.borrow_mut().scrolling_until = now + SCROLL_HOLD);
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(SCROLL_HOLD + 0.02));
@@ -987,6 +987,11 @@ fn sheet_takes_over(glass: &mut GlassFrame) {
     page_part(&mut glass.sliders, start[4], sheet, |b| rect(b.x, b.y, b.width, b.height), |b| &mut b.alpha);
 }
 
+/// The part of the screen a sheet leaves uncovered: what the page under it may still show.
+fn sheet_clip(sheet: Rect) -> Rect {
+    Rect::from_min_max(egui::pos2(-10_000.0, -10_000.0), egui::pos2(10_000.0, sheet.top()))
+}
+
 /// End of a frame: publish the buttons this frame registered (none removes them all).
 pub fn glass_end_frame(dark: bool, refraction: u8) {
     // Only a changed value crosses into the native layer.
@@ -1010,7 +1015,9 @@ pub fn glass_end_frame(dark: bool, refraction: u8) {
             std::mem::take(&mut glass.pills),
             std::mem::take(&mut glass.sliders),
             glass.backdrop.take(),
-            glass.behind_clip.take(),
+            // A sheet cuts the controls of the page under it at its top edge, the same way a
+            // sliding page cuts them at its own edge.
+            glass.behind_clip.take().or_else(|| glass.sheet_rect.map(sheet_clip)),
         )
     });
     // Before the controls, so each one is clipped by this frame's page edge, not last frame's.
@@ -3735,5 +3742,14 @@ mod tests {
         }
         assert_eq!(settled, 3);
         glass_begin_frame(false);
+    }
+
+    #[test]
+    fn a_sheet_clips_the_page_under_it_at_its_top_edge() {
+        let sheet = Rect::from_min_max(egui::pos2(0.0, 300.0), egui::pos2(400.0, 800.0));
+        let clip = sheet_clip(sheet);
+        assert_eq!(clip.bottom(), 300.0);
+        assert!(clip.contains(egui::pos2(200.0, 299.0)));
+        assert!(!clip.contains(egui::pos2(200.0, 301.0)));
     }
 }

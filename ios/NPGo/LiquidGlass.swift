@@ -110,6 +110,14 @@ enum BehindClip {
             }
             return
         }
+        // A mask on a glass view makes the system render it in an extra offscreen pass every
+        // frame. Only a control the page edge (or a sheet's top edge) actually cuts needs one.
+        if rect.contains(view.frame) {
+            if view.layer.mask != nil {
+                view.layer.mask = nil
+            }
+            return
+        }
         let local = view.convert(rect, from: host)
         let mask: CALayer
         if let existing = view.layer.mask {

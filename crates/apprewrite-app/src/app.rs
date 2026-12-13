@@ -118,6 +118,11 @@ struct PageMotion {
     started: f64,
     /// Finger progress (fraction of the width) while an edge swipe is in progress.
     drag: Option<f32>,
+    /// The finger's speed (fraction of the width per second) and when the newest edge-swipe
+    /// event arrived: between events the page keeps moving at that speed, so a frame that
+    /// lands between two touch samples is not a repeat of the one before it.
+    drag_velocity: f32,
+    drag_stamp: f64,
     settle: Option<Settle>,
     /// Last state sent to the native edge-swipe recogniser.
     swipe_armed: Option<bool>,
@@ -187,10 +192,14 @@ impl NpgoApp {
                     self.motion.settle = None;
                     self.motion.kind = None;
                     self.motion.drag = Some(0.0);
+                    self.motion.drag_velocity = 0.0;
+                    self.motion.drag_stamp = now;
                 }
                 apprewrite_platform::SwipePhase::Moved => {
                     if self.motion.drag.is_some() {
                         self.motion.drag = Some(event.progress);
+                        self.motion.drag_velocity = event.velocity;
+                        self.motion.drag_stamp = now;
                     }
                 }
                 apprewrite_platform::SwipePhase::Committed => {
@@ -225,7 +234,8 @@ impl NpgoApp {
         let mut animating = false;
 
         if let Some(progress) = self.motion.drag {
-            offset = progress.clamp(0.0, 1.0) * width;
+            let ahead = (now - self.motion.drag_stamp).clamp(0.0, 1.0 / 30.0) as f32;
+            offset = (progress + self.motion.drag_velocity.clamp(-4.0, 4.0) * ahead).clamp(0.0, 1.0) * width;
             animating = true;
         } else if let Some(settle) = self.motion.settle {
             let t = ((now - settle.started) / settle.duration).clamp(0.0, 1.0);

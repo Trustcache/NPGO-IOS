@@ -91,12 +91,12 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
             return
         }
         let view = bar ?? makeBar()
-        if view.superview !== host {
+        if cover.superview !== host {
             install(view, in: host)
             applied = nil
-        } else if host.subviews.last !== view {
+        } else if host.subviews.last !== cover {
             // Keep the bar above every other native control.
-            host.bringSubviewToFront(view)
+            host.bringSubviewToFront(cover)
         }
         fadeIn(view)
         // A sheet lies over the bar: it is cut off at the sheet's top edge.
@@ -120,33 +120,32 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         showWantedSelection(on: view)
     }
 
-    private let coverMask = CALayer()
+    /// The bar lives inside this plain view, which cuts it off at the top edge of a sheet lying
+    /// over it. A rectangular clip is done by the compositor for free, unlike a layer mask,
+    /// which would make the glass bar render offscreen on every frame a sheet is up.
+    private let cover = CoverView()
 
     private func applyCover(_ clipY: CGFloat, to view: UITabBar, host: UIView) {
-        let frame = view.frame
-        let visible = clipY - frame.minY
-        if visible >= frame.height || frame.height <= 0 {
-            if view.layer.mask != nil {
-                view.layer.mask = nil
-            }
-            if !view.isUserInteractionEnabled {
-                view.isUserInteractionEnabled = true
-            }
+        let barFrame = view.convert(view.bounds, to: host)
+        guard barFrame.height > 0 else { return }
+        let visible = clipY - barFrame.minY
+        // Fully covered: nothing of the bar is drawn at all.
+        let covered = visible <= 0.5
+        if cover.isHidden != covered {
+            cover.isHidden = covered
+        }
+        if covered {
             return
         }
-        if view.layer.mask !== coverMask {
-            coverMask.backgroundColor = UIColor.black.cgColor
-            view.layer.mask = coverMask
+        let top = max(barFrame.minY - 300, 0)
+        let height = visible >= barFrame.height
+            ? host.bounds.height - top + 200
+            : max(clipY - top, 0)
+        let frame = CGRect(x: 0, y: top, width: host.bounds.width, height: height)
+        if cover.frame != frame {
+            cover.frame = frame
         }
-        // Everything above and beside the bar stays (its glass edge and shadow reach outside).
-        let rect = CGRect(x: -100, y: -400, width: frame.width + 200, height: max(visible, 0) + 400)
-        if coverMask.frame != rect {
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            coverMask.frame = rect
-            CATransaction.commit()
-        }
-        let interactive = visible >= frame.height
+        let interactive = visible >= barFrame.height
         if view.isUserInteractionEnabled != interactive {
             view.isUserInteractionEnabled = interactive
         }
@@ -208,7 +207,12 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
 
     private func install(_ view: UITabBar, in host: UIView) {
         view.removeFromSuperview()
-        host.addSubview(view)
+        cover.removeFromSuperview()
+        cover.clipsToBounds = true
+        cover.isHidden = false
+        cover.frame = host.bounds
+        host.addSubview(cover)
+        cover.addSubview(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
             view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
@@ -242,5 +246,13 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
                 self.showWantedSelection(on: bar)
             }
         }
+    }
+}
+
+/// Holds the tab bar. Touches that miss the bar fall through to the app underneath.
+private final class CoverView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
     }
 }
