@@ -156,8 +156,17 @@ final class GlassSegmentLayer {
         }
     }
 
+    /// Built ahead of time while the app is idle (see `GlassSwitchLayer.prepareSpares`).
+    private var spare: [UISegmentedControl] = []
+
+    func prepareSpares(_ count: Int) {
+        while spare.count < count {
+            spare.append(UISegmentedControl(items: []))
+        }
+    }
+
     private func makeControl(id: UInt32) -> UISegmentedControl {
-        let control = UISegmentedControl(items: [])
+        let control = spare.popLast() ?? UISegmentedControl(items: [])
         let font = UIFont.systemFont(ofSize: 14, weight: .semibold)
         control.setTitleTextAttributes([.font: font], for: .normal)
         control.setTitleTextAttributes([.font: font], for: .selected)

@@ -295,9 +295,10 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
         Mode::Dragging { .. } | Mode::Scrolling { .. } => animating = true,
     }
     // While the sheet moves or its content scrolls, its controls are drawn by egui so they stay
-    // exactly with the content (see `widgets::note_scroll`); native glass takes over at rest.
+    // exactly with the content (see `widgets::note_sheet_motion`); native glass takes over at
+    // rest. The page under the sheet stands still and keeps its real glass controls.
     if animating {
-        widgets::note_scroll(ctx);
+        widgets::note_sheet_motion(ctx);
     }
     let closed = state.mode == Mode::Closing && !animating;
     let height = state.height.max(0.0);

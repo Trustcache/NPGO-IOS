@@ -136,9 +136,24 @@ final class GlassSwitchLayer {
         }
     }
 
+    /// Switches built ahead of time while the app is idle, so the first visit to a page full of
+    /// them (Settings) does not spend its first frames constructing UIKit views.
+    private var spare: [UISwitch] = []
+
+    func prepareSpares(_ count: Int) {
+        while spare.count < count {
+            let control = UISwitch()
+            control.sizeToFit()
+            spare.append(control)
+        }
+    }
+
     private func makeSwitch(id: UInt32) -> UISwitch {
-        let control = UISwitch()
-        control.sizeToFit()
+        let control = spare.popLast() ?? {
+            let fresh = UISwitch()
+            fresh.sizeToFit()
+            return fresh
+        }()
         control.addAction(
             UIAction { [weak self, weak control] _ in
                 guard let control else { return }

@@ -718,6 +718,9 @@ struct GlassFrame {
     moving: bool,
     /// Egui time until which the page counts as scrolling (see `note_scroll`).
     scrolling_until: f64,
+    /// Egui time until which a moving sheet's own controls are drawn by egui. The page under
+    /// the sheet stands still, so its controls stay native glass the whole time.
+    sheet_until: f64,
 }
 
 /// Where the page in front sits (screen points) and how dark the page behind is (0..=1).
@@ -793,13 +796,26 @@ pub fn note_scroll(ctx: &egui::Context) {
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(SCROLL_HOLD + 0.02));
 }
 
+/// The sheet is moving or its content scrolls: only the controls inside the sheet (registered
+/// after `glass_sheet_begin`) switch to egui look-alikes; the page under it keeps real glass.
+pub fn note_sheet_motion(ctx: &egui::Context) {
+    let now = ctx.input(|input| input.time);
+    GLASS.with(|glass| glass.borrow_mut().sheet_until = now + SCROLL_HOLD);
+    ctx.request_repaint_after(std::time::Duration::from_secs_f64(SCROLL_HOLD + 0.02));
+}
+
+/// Whether controls registered right now are drawn by egui instead of as live glass.
+fn standin_now(glass: &GlassFrame, now: f64) -> bool {
+    now < glass.scrolling_until || (glass.sheet_start.is_some() && now < glass.sheet_until)
+}
+
 /// How long after the last scroll movement the egui look-alikes stay.
 const SCROLL_HOLD: f64 = 0.15;
 
 /// True while the page's content is scrolling (or has only just stopped).
 fn scroll_standin(ui: &egui::Ui) -> bool {
     let now = ui.ctx().input(|input| input.time);
-    GLASS.with(|glass| now < glass.borrow().scrolling_until)
+    GLASS.with(|glass| standin_now(&glass.borrow(), now))
 }
 
 /// Tell the glass layer whether a page is in motion this frame (see `GlassFrame::moving`).
@@ -1263,7 +1279,7 @@ fn glass_switch(ui: &egui::Ui, id: u32, rect: Rect, on: bool) -> Option<Option<b
         // A page that is moving, or the page behind one, shows egui's look-alike: it moves with
         // the page for free, is cut cleanly by the page edge, and the live switch takes over
         // (same size, same colours) once everything is still.
-        if glass.moving || glass.behind.is_some() || now < glass.scrolling_until {
+        if glass.moving || glass.behind.is_some() || standin_now(&glass, now) {
             return None;
         }
         if alpha <= 0.01 {
@@ -1444,7 +1460,7 @@ fn glass_slider(
             return Some(None);
         }
         // See `glass_switch`: while pages move or scroll, egui draws a look-alike slider.
-        if glass.moving || glass.behind.is_some() || now < glass.scrolling_until {
+        if glass.moving || glass.behind.is_some() || standin_now(&glass, now) {
             return None;
         }
         if alpha <= 0.01 {
@@ -3676,6 +3692,29 @@ mod tests {
         assert_eq!(ids, vec![1, 3], "the covered page control is gone");
         assert!(segments[0].alpha < 0.0, "the page control above the sheet cannot be touched");
         assert!(segments[1].alpha > 0.0, "the sheet's own control is live");
+        glass_begin_frame(false);
+    }
+
+    #[test]
+    fn a_moving_sheet_leaves_the_page_under_it_as_real_glass() {
+        let ctx = egui::Context::default();
+        glass_begin_frame(true);
+        set_page_moving(false);
+        let mut output = ctx.run_ui(glass_input(), |ui| {
+            note_sheet_motion(ui.ctx());
+            let page = Rect::from_min_size(egui::pos2(16.0, 20.0), Vec2::new(300.0, 40.0));
+            // The page's own segmented control, drawn before the sheet begins.
+            let _ = segmented(ui, &["Timetable", "CT & Exam"], 0);
+            let _ = page;
+            glass_sheet_begin();
+            // The sheet's own control, while the sheet moves.
+            let _ = segmented(ui, &["Mon", "Tue"], 0);
+            mark_sheet(Rect::from_min_max(egui::pos2(0.0, 300.0), egui::pos2(400.0, 700.0)));
+        });
+        output.textures_delta.clear();
+        let native = GLASS.with(|glass| glass.borrow().segments.len());
+        assert_eq!(native, 1, "only the page's control is real glass while the sheet moves");
+        GLASS.with(|glass| glass.borrow_mut().sheet_until = 0.0);
         glass_begin_frame(false);
     }
 

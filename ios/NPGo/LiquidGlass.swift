@@ -230,6 +230,16 @@ enum GlassWarmUp {
                     view.removeFromSuperview()
                 }
             }
+            // Spare switches and segmented controls, a few per run-loop turn so no single frame
+            // is held up: enough for the Settings page.
+            func stock(_ round: Int) {
+                GlassSwitchLayer.shared.prepareSpares(min(12, round * 3))
+                GlassSegmentLayer.shared.prepareSpares(min(4, round))
+                if round < 4 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { stock(round + 1) }
+                }
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { stock(1) }
         }
     }
 }

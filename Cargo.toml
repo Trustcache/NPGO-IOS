@@ -40,12 +40,10 @@ egui_extras = { version = "0.37", default-features = false, features = ["image"]
 eframe = { path = "vendor/eframe" }
 egui-wgpu = { path = "vendor/egui-wgpu" }
 
-# Speed: one codegen unit and full link-time optimisation make egui's per-frame work (layout,
-# tessellation) noticeably cheaper, which is what a 120 Hz frame budget (8.3 ms) is spent on.
-# Unwinding stays on: the scanner catches panics.
+# Release build: full optimisation, but the default parallel code generation and no link-time
+# optimisation. Fat LTO with one codegen unit tripled the CI build time (4 min -> 11-12 min) for
+# a gain too small to see. Unwinding stays on: the scanner catches panics.
 [profile.release]
 opt-level = 3
-lto = "fat"
-codegen-units = 1
 debug = false
 strip = true

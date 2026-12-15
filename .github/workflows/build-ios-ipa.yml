@@ -27,7 +27,12 @@ jobs:
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
             target/
-          key: ${{ runner.os }}-cargo-ios-${{ hashFiles('**/Cargo.lock') }}
+          # A fresh key per commit, so each run saves what it built; the next one starts from it
+          # (a fixed key is never saved again once it exists, so every build recompiled).
+          key: ${{ runner.os }}-cargo-ios-${{ hashFiles('**/Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-ios-${{ hashFiles('**/Cargo.lock', 'Cargo.toml') }}-
+            ${{ runner.os }}-cargo-ios-
 
       - name: Install XcodeGen
         run: brew install xcodegen
