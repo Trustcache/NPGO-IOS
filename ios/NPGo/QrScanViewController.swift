@@ -75,7 +75,10 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
     private let statusLabel = UILabel()
     private let zoomBadge = UILabel()
     private let errorLabel = UILabel()
-    private let rotateButton = UIButton(type: .system)
+    private let rotateButton = ScannerGlassButton(symbol: "rotate.right")
+    private let zoomButton = ScannerGlassButton(symbol: "plus.magnifyingglass")
+    /// What the zoom button zooms to (set in Settings): 2×, 3× or 4×.
+    private let zoomLevel: CGFloat
 
     private var isDecoding = false
     private let decodeLock = NSLock()
@@ -84,13 +87,17 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
     private var currentZoom: CGFloat = 1.0
     private var pinchStartZoom: CGFloat = 1.0
     private var lastAutoZoomAt: CFTimeInterval = 0
+    /// Set once the person zooms by hand (the button or a pinch): the automatic zoom of the
+    /// enhanced detector then leaves the zoom alone.
+    private var manualZoom = false
     private var lastLocatedAt: CFTimeInterval = 0
     private var previewQuarterTurns: Int = 0
     private let roiFraction: CGFloat = 0.85
 
-    init(enhancedDetection: Bool, speedupCam: Bool) {
+    init(enhancedDetection: Bool, speedupCam: Bool, zoomLevel: Int = 2) {
         self.enhancedDetection = enhancedDetection
         self.speedupCam = speedupCam
+        self.zoomLevel = CGFloat(min(max(zoomLevel, 2), 4))
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
     }
@@ -143,13 +150,10 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
         zoomBadge.clipsToBounds = true
         zoomBadge.translatesAutoresizingMaskIntoConstraints = false
 
-        rotateButton.setTitle("↻", for: .normal)
-        rotateButton.tintColor = .white
-        rotateButton.backgroundColor = UIColor.black.withAlphaComponent(0.55)
-        rotateButton.titleLabel?.font = .systemFont(ofSize: 18, weight: .medium)
-        rotateButton.layer.cornerRadius = 18
+        rotateButton.accessibilityLabel = "Rotate the camera view"
         rotateButton.addTarget(self, action: #selector(onRotateTapped), for: .touchUpInside)
-        rotateButton.translatesAutoresizingMaskIntoConstraints = false
+        zoomButton.accessibilityLabel = "Zoom"
+        zoomButton.addTarget(self, action: #selector(onZoomTapped), for: .touchUpInside)
 
         statusLabel.text = "Point camera at the class attendance QR code"
         statusLabel.textColor = .white
@@ -182,8 +186,9 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
         panel.addSubview(cancelBtn)
 
         view.addSubview(zoomBadge)
-        view.addSubview(rotateButton)
         view.addSubview(panel)
+        view.addSubview(rotateButton)
+        view.addSubview(zoomButton)
 
         NSLayoutConstraint.activate([
             overlay.topAnchor.constraint(equalTo: view.topAnchor),
@@ -196,10 +201,16 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
             zoomBadge.widthAnchor.constraint(greaterThanOrEqualToConstant: 56),
             zoomBadge.heightAnchor.constraint(equalToConstant: 28),
 
-            rotateButton.topAnchor.constraint(equalTo: safe.topAnchor, constant: 12),
-            rotateButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            rotateButton.widthAnchor.constraint(equalToConstant: 36),
-            rotateButton.heightAnchor.constraint(equalToConstant: 36),
+            // The two round glass buttons sit low, just above the bottom panel, where a thumb is.
+            zoomButton.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 28),
+            zoomButton.bottomAnchor.constraint(equalTo: panel.topAnchor, constant: -22),
+            zoomButton.widthAnchor.constraint(equalToConstant: 60),
+            zoomButton.heightAnchor.constraint(equalToConstant: 60),
+
+            rotateButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -28),
+            rotateButton.bottomAnchor.constraint(equalTo: panel.topAnchor, constant: -22),
+            rotateButton.widthAnchor.constraint(equalToConstant: 60),
+            rotateButton.heightAnchor.constraint(equalToConstant: 60),
 
             panel.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             panel.trailingAnchor.constraint(equalTo: view.trailingAnchor),
@@ -232,6 +243,14 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
         dismiss(animated: true)
     }
 
+    /// One tap zooms to the level chosen in Settings, the next tap returns to 1×.
+    @objc private func onZoomTapped() {
+        let target: CGFloat = currentZoom >= 1.5 ? 1.0 : zoomLevel
+        manualZoom = target > 1.0
+        applyZoom(target, rampRate: 5)
+        Haptics.light()
+    }
+
     @objc private func onRotateTapped() {
         previewQuarterTurns = (previewQuarterTurns + 1) % 4
         applyPreviewOrientation()
@@ -244,6 +263,7 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
         } else if gesture.state == .changed {
             let maxZ = min(device.activeFormat.videoMaxZoomFactor, 12.0)
             let next = min(max(pinchStartZoom * gesture.scale, 1.0), maxZ)
+            manualZoom = next > 1.05
             applyZoom(next, rampRate: 0)
         }
     }
@@ -402,6 +422,7 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
         currentZoom = clamped
         DispatchQueue.main.async { [weak self] in
             self?.zoomBadge.text = String(format: "%.1f×", clamped)
+            self?.zoomButton.setSymbol(clamped >= 1.5 ? "minus.magnifyingglass" : "plus.magnifyingglass")
         }
         sessionQueue.async {
             do {
@@ -491,6 +512,8 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
     }
 
     private func handleLocationFeedback(_ loc: [Float], width: Int, height: Int, roiSide: Int) {
+        // A zoom chosen by hand stays as it is.
+        if manualZoom { return }
         let now = CACurrentMediaTime()
         if loc[0] >= 0.5 {
             lastLocatedAt = now
@@ -528,11 +551,87 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
 }
 
 @_cdecl("npgo_ios_start_scan")
-public func npgo_ios_start_scan(_ enhanced: Bool, _ speedupCam: Bool) -> Bool {
+public func npgo_ios_start_scan(_ enhanced: Bool, _ speedupCam: Bool, _ zoomLevel: Int32) -> Bool {
     DispatchQueue.main.async {
         guard let presenter = topViewController() else { return }
-        let vc = QrScanViewController(enhancedDetection: enhanced, speedupCam: speedupCam)
+        let vc = QrScanViewController(
+            enhancedDetection: enhanced, speedupCam: speedupCam, zoomLevel: Int(zoomLevel)
+        )
         presenter.present(vc, animated: true)
     }
     return true
+}
+
+
+// MARK: - Round glass buttons for the scanner
+
+/// A round button for the scanner: Apple's glass button on iOS 26, a blurred circle before.
+final class ScannerGlassButton: UIButton {
+    private let blur: UIVisualEffectView
+    private var usesSystemGlass = false
+    private var shownSymbol = ""
+
+    /// `adaptive` follows the light or dark look of the screen it is on (the map); otherwise it
+    /// is always dark glass over the camera.
+    init(symbol: String, adaptive: Bool = false) {
+        blur = UIVisualEffectView(
+            effect: UIBlurEffect(style: adaptive ? .systemThinMaterial : .systemUltraThinMaterialDark)
+        )
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        let foreground: UIColor = adaptive ? .label : .white
+        if !adaptive {
+            // The camera behind is always dark enough for the dark glass.
+            overrideUserInterfaceStyle = .dark
+        }
+        tintColor = foreground
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            var configuration = UIButton.Configuration.glass()
+            configuration.cornerStyle = .capsule
+            configuration.contentInsets = .zero
+            configuration.baseForegroundColor = foreground
+            self.configuration = configuration
+            usesSystemGlass = true
+        }
+        #endif
+        if !usesSystemGlass {
+            blur.isUserInteractionEnabled = false
+            blur.clipsToBounds = true
+            insertSubview(blur, at: 0)
+            layer.borderWidth = 0.5
+            layer.borderColor = UIColor.white.withAlphaComponent(0.28).cgColor
+        }
+        setSymbol(symbol)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func setSymbol(_ name: String) {
+        guard name != shownSymbol else { return }
+        shownSymbol = name
+        let image = UIImage(
+            systemName: name,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold)
+        )
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *), usesSystemGlass, var configuration = self.configuration {
+            configuration.image = image
+            self.configuration = configuration
+            return
+        }
+        #endif
+        setImage(image, for: .normal)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !usesSystemGlass else { return }
+        blur.frame = bounds
+        blur.layer.cornerRadius = bounds.height / 2
+        layer.cornerRadius = bounds.height / 2
+        sendSubviewToBack(blur)
+    }
 }

@@ -128,6 +128,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     private var placeholder: UIViewController?
     private var settingsController: SettingsViewController?
     private var themesController: ThemesViewController?
+    private var mapController: CampusMapViewController?
     private var values = NativeSettingsValues(json: "{}")
     private(set) var theme = NativeSettingsTheme.fallback
     /// The page Rust last said is showing ("settings" or "colors").
@@ -146,6 +147,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         nav.view.tintColor = style.primary
         settingsController?.applyStyle()
         themesController?.applyStyle()
+        mapController?.applyStyle()
     }
 
     func open(json: String) {
@@ -168,12 +170,22 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         }
         openAttempts = 0
         let placeholder = UIViewController()
-        placeholder.title = "More"
         placeholder.view.backgroundColor = .clear
+        // The page underneath (drawn by the app) owns its own title, so the root's bar is
+        // invisible and empty. It is never hidden or shown again: toggling the bar in the middle
+        // of a swipe-back is what made the screen flicker and the page vanish. The back button on
+        // Settings reads "More", as in any iOS push.
+        let clearBar = UINavigationBarAppearance()
+        clearBar.configureWithTransparentBackground()
+        clearBar.shadowColor = .clear
+        placeholder.navigationItem.standardAppearance = clearBar
+        placeholder.navigationItem.scrollEdgeAppearance = clearBar
+        placeholder.navigationItem.compactAppearance = clearBar
+        placeholder.navigationItem.largeTitleDisplayMode = .never
+        placeholder.navigationItem.backButtonTitle = "More"
         let nav = UINavigationController(rootViewController: placeholder)
         nav.delegate = self
         nav.navigationBar.prefersLargeTitles = true
-        nav.setNavigationBarHidden(true, animated: false)
         nav.view.backgroundColor = .clear
         nav.overrideUserInterfaceStyle = theme.dark ? .dark : .light
         nav.view.tintColor = theme.primary
@@ -186,26 +198,34 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         self.placeholder = placeholder
         bottomInset = -1
         sawContent = false
+        startTracking()
         if let top = GlassNavBar.shared.barTop(in: host) {
             clearBar(at: top, in: host)
         }
 
-        let settings = SettingsViewController(values: values)
+        let screen = values.string("screen")
+        let wantsMap = screen == "map"
+        let wantsThemes = screen == "colors"
+        let settings: SettingsViewController? = wantsMap ? nil : SettingsViewController(values: values)
+        let map: CampusMapViewController? = wantsMap ? CampusMapViewController() : nil
         settingsController = settings
-        let wantsThemes = values.string("screen") == "colors"
-        reportedScreen = values.string("screen") == "colors" ? "colors" : "settings"
+        mapController = map
+        reportedScreen = wantsMap ? "map" : (wantsThemes ? "colors" : "settings")
         // UIKit only animates a push once the navigation controller is on screen, which takes a
         // moment after it is added: pushing at once would just appear. The page underneath shows
         // meanwhile.
         nav.view.layoutIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self, weak nav] in
             guard let self, let nav, self.nav === nav, nav.viewControllers.count == 1 else { return }
-            if wantsThemes {
-                nav.setViewControllers([placeholder, settings], animated: false)
-                nav.setNavigationBarHidden(false, animated: false)
-                self.pushThemes(animated: true)
-            } else {
-                nav.pushViewController(settings, animated: true)
+            if let map {
+                nav.pushViewController(map, animated: true)
+            } else if let settings {
+                if wantsThemes {
+                    nav.setViewControllers([placeholder, settings], animated: false)
+                    self.pushThemes(animated: true)
+                } else {
+                    nav.pushViewController(settings, animated: true)
+                }
             }
         }
     }
@@ -229,8 +249,30 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
 
     /// Remove the screens at once (the app moved to another page, for example by a tab tap).
     func close() {
-        guard nav != nil else { return }
-        tearDown()
+        guard let nav else { return }
+        // Taking the screens apart in the middle of UIKit's own transition leaves it half
+        // finished (and the app deaf to touches): wait until it is over.
+        if nav.transitionCoordinator != nil {
+            tearDownAfterTransition()
+        } else {
+            tearDown()
+        }
+    }
+
+    private func tearDownAfterTransition() {
+        guard let nav else { return }
+        let finish = { [weak self, weak nav] in
+            guard let self, let nav, self.nav === nav else { return }
+            // The coordinator is gone by the next turn of the run loop.
+            self.tearDown()
+        }
+        if let coordinator = nav.transitionCoordinator {
+            coordinator.animate(alongsideTransition: nil) { _ in
+                DispatchQueue.main.async(execute: finish)
+            }
+        } else {
+            DispatchQueue.main.async(execute: finish)
+        }
     }
 
     // MARK: Layout, called by the tab bar each frame
@@ -278,6 +320,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
 
     private func tearDown() {
         guard let nav else { return }
+        let host = nav.view.superview
+        stopTracking()
         nav.willMove(toParent: nil)
         nav.view.removeFromSuperview()
         nav.removeFromParent()
@@ -285,6 +329,65 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         placeholder = nil
         settingsController = nil
         themesController = nil
+        mapController = nil
+        // Whatever UIKit switched off for its transition, the app must answer touches again.
+        host?.isUserInteractionEnabled = true
+        host?.window?.isUserInteractionEnabled = true
+    }
+
+    // MARK: Following the slide (for the page underneath)
+
+    private var displayLink: CADisplayLink?
+    private var publishedProgress: CGFloat = -1
+
+    /// Tell the app, every frame of a push, pop or swipe, how far Settings has come in, so the
+    /// page underneath can trail it at a third of the speed and darken, as on an iPhone.
+    private func startTracking() {
+        if let displayLink {
+            displayLink.isPaused = false
+            return
+        }
+        let link = CADisplayLink(target: self, selector: #selector(trackSlide))
+        if #available(iOS 15.0, *) {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
+        }
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+    }
+
+    private func stopTracking() {
+        displayLink?.invalidate()
+        displayLink = nil
+        publish(0)
+    }
+
+    private func publish(_ progress: CGFloat) {
+        guard abs(progress - publishedProgress) > 0.0004 else { return }
+        publishedProgress = progress
+        npgo_ios_on_native_push(Float(progress))
+    }
+
+    @objc private func trackSlide() {
+        let front: UIViewController? = (settingsController as UIViewController?) ?? mapController
+        guard let nav, let page = front, page.isViewLoaded, page.view.window != nil else {
+            publish(0)
+            return
+        }
+        let width = max(nav.view.bounds.width, 1)
+        // The slide lives on the presentation layers of the views between Settings and the
+        // navigation controller; add their offsets up.
+        var x: CGFloat = 0
+        var current: UIView? = page.view
+        while let view = current, view !== nav.view {
+            x += (view.layer.presentation() ?? view.layer).frame.origin.x
+            current = view.superview
+        }
+        let progress = min(max(1 - x / width, 0), 1)
+        publish(progress)
+        // Settled and not moving: no need to wake every frame until the next transition.
+        if nav.transitionCoordinator == nil, progress > 0.999 {
+            displayLink?.isPaused = true
+        }
     }
 
     // MARK: UINavigationControllerDelegate
@@ -294,15 +397,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         willShow viewController: UIViewController,
         animated: Bool
     ) {
-        // The placeholder at the root shows no bar; everything above it does.
-        navigationController.setNavigationBarHidden(viewController === placeholder, animated: animated)
-        // A swipe back that is let go early returns to the page it left: bring its bar back.
-        navigationController.transitionCoordinator?.notifyWhenInteractionChanges { [weak self, weak navigationController] context in
-            guard context.isCancelled, let navigationController,
-                  let from = context.viewController(forKey: .from)
-            else { return }
-            navigationController.setNavigationBarHidden(from === self?.placeholder, animated: true)
-        }
+        // A transition is starting (a push, a tap on Back or a swipe): follow it.
+        displayLink?.isPaused = false
     }
 
     func navigationController(
@@ -313,8 +409,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         if viewController === placeholder {
             // Swiped or tapped back out of Settings: the page underneath is already showing.
             guard sawContent, navigationController.viewControllers.count == 1 else { return }
-            tearDown()
             nativeSettingsEmit("closed", "")
+            tearDownAfterTransition()
             return
         }
         sawContent = true
@@ -322,7 +418,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
             // Back from Themes: it is gone for good.
             themesController = nil
         }
-        let screen = viewController === settingsController ? "settings" : "colors"
+        let screen = viewController === settingsController
+            ? "settings" : (viewController === mapController ? "map" : "colors")
         if screen != reportedScreen {
             reportedScreen = screen
             nativeSettingsEmit("screen", screen)
@@ -373,6 +470,11 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
             SettingsRow(id: "rendering", kind: .segmented(key: "rendering", title: "Sign-in rendering", options: ["Auto", "Hardware", "Software"])),
             SettingsRow(id: "direct_saml", kind: .toggle(key: "direct_saml", title: "Direct SAML refresh")),
         ]),
+        SettingsSection(
+            id: "scan_zoom", header: nil,
+            footer: "How far the round zoom button in the QR scanner zooms. Tap it again to come back to 1×.",
+            rows: [SettingsRow(id: "scan_zoom", kind: .segmented(key: "scan_zoom", title: "Scanner zoom button", options: ["2×", "3×", "4×"]))]
+        ),
         SettingsSection(
             id: "scan_qr", header: nil,
             footer: "Finds small or distant class codes with an on-device neural detector. Each frame costs more, so leave it off unless scanning struggles.",

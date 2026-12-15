@@ -85,6 +85,10 @@ impl PullSettle {
     }
 }
 
+/// How far a page's content may reach into the room kept for the tab bar and still count as
+/// fitting (the bar's own margin).
+const FIT_TOLERANCE: f32 = 40.0;
+
 impl PullRefresh {
     const THRESHOLD: f32 = 64.0;
     const HIDDEN_Y: f32 = -18.0;
@@ -103,7 +107,27 @@ impl PullRefresh {
         busy: bool,
         add: impl FnOnce(&mut egui::Ui) -> R,
     ) -> (R, bool) {
+        Self::body_clear_of(ui, id_salt, pull, at_top, max_height, busy, 0.0, add)
+    }
+
+    /// Like `body`, with `clearance` of empty room added under the content (the floating tab
+    /// bar sits over it). A page whose content already fits above that room does not scroll
+    /// down at all; pulling it down still refreshes.
+    #[allow(clippy::too_many_arguments)]
+    pub fn body_clear_of<R>(
+        ui: &mut egui::Ui,
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
+        pull: &mut Self,
+        at_top: &mut bool,
+        max_height: Option<f32>,
+        busy: bool,
+        clearance: f32,
+        add: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> (R, bool) {
         let was_at_top = *at_top;
+        let viewport_height = max_height.unwrap_or_else(|| ui.available_height());
+        let fits_key = egui::Id::unique(("scroll_fits", &id_salt));
+        let fits = clearance > 0.0 && ui.ctx().data(|d| d.get_temp::<bool>(fits_key)).unwrap_or(false);
         // The page drawn behind the front one lives under a different parent id, so its
         // ScrollArea cannot share state with the real page; mirror the offset by hand.
         let mem = egui::Id::unique(("scroll_mem", &id_salt));
@@ -116,20 +140,33 @@ impl PullRefresh {
         if let Some(height) = max_height {
             area = area.max_height(height);
         }
+        if fits {
+            area = area.scroll([false, false]).vertical_scroll_offset(0.0);
+        }
         if mirror {
             let y = ui.ctx().data(|d| d.get_temp::<f32>(mem)).unwrap_or(0.0);
             area = area.vertical_scroll_offset(y);
         }
+        let mut content_fits = false;
         let output = area.show(ui, |ui| {
             let inner = add(ui);
-            // Invisible slack so short screens still get the rubber band
-            // without changing the laid-out height.
-            let slack = ui.available_height() + 1.0;
-            if slack > 0.0 {
-                ui.add_space(slack);
+            let content_height = ui.min_rect().height();
+            // Room for the floating bar goes under the content.
+            if clearance > 0.0 {
+                ui.add_space(clearance);
+                // Content that ends above the bar (a little tucked into the bar's margin is
+                // fine) has nothing to scroll to.
+                content_fits = content_height <= viewport_height - clearance + FIT_TOLERANCE;
             }
             inner
         });
+        if clearance > 0.0 {
+            let before = ui.ctx().data(|d| d.get_temp::<bool>(fits_key));
+            if before != Some(content_fits) {
+                ui.ctx().data_mut(|d| d.insert_temp(fits_key, content_fits));
+                ui.ctx().request_repaint();
+            }
+        }
         *at_top = output.state.clamped_offset().y <= 0.5;
         if !mirror {
             let y = output.state.clamped_offset().y;
@@ -1896,7 +1933,7 @@ pub fn scan_button(ui: &mut egui::Ui, rect: Rect) -> bool {
     );
     ui.painter()
         .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
-    if let Some(texture) = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 30.0, SYMBOL_SEMIBOLD) {
+    if let Some(texture) = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 38.0, SYMBOL_SEMIBOLD) {
         paint_symbol(ui.painter(), &texture, rect.center(), theme::primary_text());
     }
     response.on_hover_text("Scan attendance QR").clicked()
@@ -3847,6 +3884,42 @@ mod tests {
         }
         set_page_moving(false);
         glass_begin_frame(false);
+    }
+
+    #[test]
+    fn a_page_that_fits_above_the_tab_bar_does_not_scroll_down() {
+        let scrolled = |content: f32| -> bool {
+            let ctx = egui::Context::default();
+            let mut pull = PullRefresh::default();
+            let mut at_top = true;
+            for frame in 0..5 {
+                let delta = (frame >= 2).then_some(80.0);
+                glass_begin_frame(true);
+                let mut output = ctx.run_ui(glass_input(), |ui| {
+                    let _ = PullRefresh::body_clear_of(
+                        ui,
+                        "fit_test",
+                        &mut pull,
+                        &mut at_top,
+                        Some(400.0),
+                        false,
+                        100.0,
+                        |ui| {
+                            ui.allocate_space(Vec2::new(10.0, content));
+                            if let Some(y) = delta {
+                                ui.scroll_with_delta(Vec2::new(0.0, -y));
+                            }
+                        },
+                    );
+                });
+                output.textures_delta.clear();
+            }
+            !at_top
+        };
+        // 150 of 400 points, with 100 kept for the bar: nothing to scroll to.
+        assert!(!scrolled(150.0), "a short page must stay put");
+        // A long page still scrolls.
+        assert!(scrolled(2000.0), "a long page must scroll");
     }
 
     #[test]

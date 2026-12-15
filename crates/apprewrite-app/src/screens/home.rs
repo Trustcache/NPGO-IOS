@@ -45,9 +45,13 @@ pub fn ui(
         super::status(ui, state);
         return None;
     }
+    let mut open_class: Option<UiClass> = None;
     if let Some(class) = hero {
-        if next_up(ui, class, today, state.home_hero_mark(class)) {
+        let (scan, open) = next_up(ui, class, today, state.home_hero_mark(class));
+        if scan {
             super::scan_attendance(state);
+        } else if open {
+            open_class = Some(class.clone());
         }
         ui.add_space(10.0);
     }
@@ -66,17 +70,30 @@ pub fn ui(
         });
     } else {
         for class in &today_classes {
-            timeline_row(ui, class, state.home_mark(class));
+            if timeline_row(ui, class, state.home_mark(class)) {
+                open_class = Some((*class).clone());
+            }
         }
     }
+
+    // A tap on a class opens the same sheet as in the Timetable.
+    if let Some(class) = open_class {
+        state.open_timetable_detail(class);
+    }
+    super::timetable::detail_modal(ui, state);
 
     ui.add_space(8.0);
     super::status(ui, state);
     None
 }
 
-/// The class card. Returns true when its scan button was tapped.
-fn next_up(ui: &mut egui::Ui, class: &UiClass, today: NaiveDate, mark: Option<AttendanceRowKind>) -> bool {
+/// The class card. Returns (scan button tapped, card tapped).
+fn next_up(
+    ui: &mut egui::Ui,
+    class: &UiClass,
+    today: NaiveDate,
+    mark: Option<AttendanceRowKind>,
+) -> (bool, bool) {
     let (fill, prefix, strong, soft) = match mark {
         None => {
             // The unmarked hero is a deep brand surface, so its copy stays white
@@ -100,7 +117,7 @@ fn next_up(ui: &mut egui::Ui, class: &UiClass, today: NaiveDate, mark: Option<At
         .fill(fill)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.set_min_height(118.0);
+            ui.set_min_height(138.0);
             let date = if class.date == today {
                 String::new()
             } else {
@@ -112,11 +129,16 @@ fn next_up(ui: &mut egui::Ui, class: &UiClass, today: NaiveDate, mark: Option<At
                     .color(soft),
             );
             ui.add_space(3.0);
-            widgets::truncated_text(ui, &class.subject, theme::font_bold(24.0), strong);
-            if !class.location.trim().is_empty() {
-                ui.add_space(3.0);
-                widgets::truncated_text(ui, &class.location, theme::font_body(14.0), soft);
-            }
+            // The title and place stop short of the round scan button, bottom right.
+            let reserve = if mark == Some(AttendanceRowKind::Attended) { 0.0 } else { SCAN_BUTTON * 0.5 };
+            ui.scope(|ui| {
+                ui.set_max_width((ui.available_width() - reserve).max(40.0));
+                widgets::truncated_text(ui, &class.subject, theme::font_bold(24.0), strong);
+                if !class.location.trim().is_empty() {
+                    ui.add_space(3.0);
+                    widgets::truncated_text(ui, &class.location, theme::font_body(14.0), soft);
+                }
+            });
             // A marked card shows the result for its 30-minute window, then
             // advances without a tap, so keep repainting while it is shown.
             if mark.is_none() {
@@ -142,20 +164,26 @@ fn next_up(ui: &mut egui::Ui, class: &UiClass, today: NaiveDate, mark: Option<At
                     .request_repaint_after(std::time::Duration::from_secs(1));
             }
         });
+    let tap = ui.interact(
+        card.response.rect,
+        ui.scope_id().with(("home_hero_tap", &class.key, &class.start)),
+        Sense::click(),
+    );
     // Scanning is one tap away from the class it is for, bottom right of the card.
     if mark == Some(AttendanceRowKind::Attended) {
-        return false;
+        return (false, tap.clicked());
     }
     let size = Vec2::splat(SCAN_BUTTON);
     let rect = egui::Rect::from_min_size(
         card.response.rect.right_bottom() - size - Vec2::splat(16.0),
         size,
     );
-    widgets::scan_button(ui, rect)
+    let scan = widgets::scan_button(ui, rect);
+    (scan, tap.clicked() && !scan)
 }
 
 /// Diameter of the round scan button on the class card.
-const SCAN_BUTTON: f32 = 68.0;
+const SCAN_BUTTON: f32 = 88.0;
 
 /// Compact countdown to the next class; days and hours only appear when non-zero.
 fn countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<String> {
@@ -247,9 +275,9 @@ fn shortened_name(name: &str) -> String {
     selected.join(" ")
 }
 
-fn timeline_row(ui: &mut egui::Ui, class: &UiClass, mark: Option<AttendanceRowKind>) {
+fn timeline_row(ui: &mut egui::Ui, class: &UiClass, mark: Option<AttendanceRowKind>) -> bool {
     let accent = mark.map(mark_color);
-    egui::Frame::new()
+    let row = egui::Frame::new()
         .fill(accent.map_or_else(theme::surface, |accent| {
             theme::surface().lerp_to_gamma(accent, 0.14)
         }))
@@ -306,6 +334,12 @@ fn timeline_row(ui: &mut egui::Ui, class: &UiClass, mark: Option<AttendanceRowKi
             });
         });
     ui.add_space(6.0);
+    ui.interact(
+        row.response.rect,
+        ui.scope_id().with(("home_row_tap", &class.key, &class.start)),
+        Sense::click(),
+    )
+    .clicked()
 }
 
 #[cfg(test)]

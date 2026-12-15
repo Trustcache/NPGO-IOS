@@ -19,6 +19,8 @@ pub enum Screen {
     More,
     Settings,
     Colors,
+    /// The Ngee Ann campus map (a native page on iPhone, see `native_settings`).
+    Map,
     Diagnostics,
 }
 
@@ -43,6 +45,7 @@ impl Screen {
             Self::More => "More",
             Self::Settings => "Settings",
             Self::Colors => "Themes",
+            Self::Map => "Campus map",
             Self::Diagnostics => "Diagnostics",
         }
     }

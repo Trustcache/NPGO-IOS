@@ -1,4 +1,4 @@
-//! The native iPhone Settings and Themes screens.
+//! The native iPhone Settings, Themes and Campus Map screens.
 //!
 //! On iOS these two pages are real UIKit screens (a navigation controller with a large title,
 //! grouped table rows, system switches, segmented controls and sliders) so every control is the
@@ -15,7 +15,7 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
-/// The app version as people read it: `3.1.0` is shown as `3.1`.
+/// The app version as people read it: `3.2.0` is shown as `3.2`.
 pub fn display_version() -> &'static str {
     let version = env!("CARGO_PKG_VERSION");
     version.strip_suffix(".0").unwrap_or(version)
@@ -23,7 +23,7 @@ pub fn display_version() -> &'static str {
 
 /// True for the pages Swift draws.
 pub fn is_native_screen(screen: &Screen) -> bool {
-    apprewrite_platform::HAS_NATIVE_NAV && matches!(screen, Screen::Settings | Screen::Colors)
+    apprewrite_platform::HAS_NATIVE_NAV && matches!(screen, Screen::Settings | Screen::Colors | Screen::Map)
 }
 
 fn rgb(color: egui::Color32) -> u32 {
@@ -66,7 +66,7 @@ pub fn page_under(state: &AppState) -> Screen {
         .history()
         .iter()
         .rev()
-        .find(|earlier| !matches!(earlier, Screen::Settings | Screen::Colors))
+        .find(|earlier| !matches!(earlier, Screen::Settings | Screen::Colors | Screen::Map))
         .cloned()
         .unwrap_or(Screen::More)
 }
@@ -91,7 +91,11 @@ pub fn snapshot(state: &AppState) -> String {
         .collect();
     let diagnostics = state.show_diagnostics();
     json!({
-        "screen": if *state.screen() == Screen::Colors { "colors" } else { "settings" },
+        "screen": match state.screen() {
+            Screen::Colors => "colors",
+            Screen::Map => "map",
+            _ => "settings",
+        },
         "version": display_version(),
         "theme_choice": state.theme_choice().index(),
         "color_theme": current,
@@ -105,6 +109,7 @@ pub fn snapshot(state: &AppState) -> String {
         "direct_saml": state.direct_saml_refresh(),
         "enhanced_qr": state.qr_enhanced_detection(),
         "speedup_cam": state.experimental_speedup_cam(),
+        "scan_zoom": state.scan_zoom_level() - 2,
         "decode_speedup": state.experimental_camera_decode_speedup(),
         "diagnostics": diagnostics,
         "storage_dir": if diagnostics { state.storage_info().directory } else { String::new() },
@@ -140,6 +145,11 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
         "direct_saml" => state.set_direct_saml_refresh(flag(value)),
         "enhanced_qr" => state.set_qr_enhanced_detection(flag(value)),
         "speedup_cam" => state.set_experimental_speedup_cam(flag(value)),
+        "scan_zoom" => {
+            if let Ok(index) = value.parse::<u8>() {
+                state.set_scan_zoom_level(index.saturating_add(2));
+            }
+        }
         "decode_speedup" => state.set_experimental_camera_decode_speedup(flag(value)),
         "diagnostics" => state.set_show_diagnostics(flag(value)),
         "rendering" => {
@@ -159,7 +169,7 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
         },
         // The user swiped or tapped back out of Settings: the egui page under it shows again.
         "closed" => {
-            while matches!(state.screen(), Screen::Settings | Screen::Colors) {
+            while matches!(state.screen(), Screen::Settings | Screen::Colors | Screen::Map) {
                 let depth = state.history().len();
                 state.back();
                 if state.history().len() == depth {
@@ -254,12 +264,12 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "3.1");
+        assert_eq!(display_version(), "3.2");
         assert_eq!(value["barcode_home"], false);
         assert!(value["themes"].as_array().is_some_and(|list| list.len() > 3));
         for key in [
             "theme_choice", "color_theme", "color_theme_name", "barcode_more", "haptics", "face_id",
-            "rendering", "direct_saml", "enhanced_qr", "speedup_cam", "decode_speedup",
+            "rendering", "direct_saml", "enhanced_qr", "speedup_cam", "scan_zoom", "decode_speedup",
             "diagnostics",
         ] {
             assert!(value.get(key).is_some(), "missing {key}");
@@ -296,6 +306,29 @@ mod tests {
         // Off iOS the egui pages are used and own their scroll positions.
         let expected = if apprewrite_platform::HAS_NATIVE_NAV { Screen::More } else { Screen::Colors };
         assert_eq!(page_under(&state), expected);
+    }
+
+    #[test]
+    fn the_scanner_zoom_choice_and_the_map_page_reach_the_native_screens() {
+        let mut state = state();
+        // (Settings persist between tests, so start from the lowest choice explicitly.)
+        state.set_scan_zoom_level(2);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["scan_zoom"], 0, "2x is the first choice");
+        apply_event(&mut state, "scan_zoom", "2");
+        assert_eq!(state.scan_zoom_level(), 4);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["scan_zoom"], 2);
+        // Nonsense never leaves the 2 to 4 range.
+        apply_event(&mut state, "scan_zoom", "250");
+        assert_eq!(state.scan_zoom_level(), 4);
+        state.set_screen_fixture(Screen::More);
+        state.navigate(Screen::Map);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["screen"], "map");
+        assert_eq!(is_native_screen(state.screen()), apprewrite_platform::HAS_NATIVE_NAV);
+        apply_event(&mut state, "closed", "");
+        assert_eq!(state.screen(), &Screen::More, "leaving the map goes back to More");
     }
 
     #[test]

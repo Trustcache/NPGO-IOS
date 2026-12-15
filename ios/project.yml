@@ -49,6 +49,8 @@ targets:
           - "-framework"
           - "PhotosUI"
           - "-framework"
+          - "CoreLocation"
+          - "-framework"
           - "AVFoundation"
           - "-framework"
           - "CoreVideo"

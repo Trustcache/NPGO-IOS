@@ -428,7 +428,7 @@ pub use ios::{
     render_symbol, set_glass_behind_clip, set_glass_buttons, set_glass_refraction, set_glass_segments,
     set_glass_switches, set_native_nav, set_swipe_back_enabled, set_sync_present, system_font,
     take_glass_segment_picks, take_glass_switch_changes, take_glass_taps, take_native_nav_tap,
-    take_swipe_back_events,
+    native_push_progress, take_swipe_back_events,
 };
 #[cfg(target_os = "ios")]
 pub use ios::{
@@ -539,6 +539,12 @@ pub fn set_swipe_back_enabled(_enabled: bool) {}
 #[cfg(not(target_os = "ios"))]
 pub fn take_swipe_back_events() -> Vec<SwipeBackEvent> {
     Vec::new()
+}
+
+/// No native Settings slide off iOS.
+#[cfg(not(target_os = "ios"))]
+pub fn native_push_progress() -> f32 {
+    0.0
 }
 
 #[cfg(not(target_os = "ios"))]

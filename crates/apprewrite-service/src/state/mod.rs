@@ -1097,6 +1097,11 @@ impl AppState {
         self.settings.show_oal
     }
 
+    /// Whether common tests (CT) are drawn on the Timetable week.
+    pub fn show_ct(&self) -> bool {
+        self.settings.show_ct
+    }
+
     /// Experimental direct-SAML automatic refresh.
     pub fn direct_saml_refresh(&self) -> bool {
         self.settings.direct_saml_refresh
@@ -1251,6 +1256,19 @@ impl AppState {
         self.persist_settings();
     }
 
+    pub fn set_show_ct(&mut self, visible: bool) {
+        if self.settings.show_ct == visible {
+            return;
+        }
+        self.settings.show_ct = visible;
+        self.status = if visible {
+            "CT shown on the timetable.".to_owned()
+        } else {
+            "CT hidden from the timetable.".to_owned()
+        };
+        self.persist_settings();
+    }
+
     pub fn set_webview_rendering(&mut self, mode: WebViewRendering) {
         if self.settings.webview_rendering == mode {
             return;
@@ -1307,6 +1325,21 @@ impl AppState {
         } else {
             "Barcode hidden on More.".to_owned()
         };
+        self.persist_settings();
+    }
+
+    /// The scanner zoom button's target (2, 3 or 4 times).
+    pub fn scan_zoom_level(&self) -> u8 {
+        self.settings.scan_zoom_level.clamp(2, 4)
+    }
+
+    pub fn set_scan_zoom_level(&mut self, level: u8) {
+        let level = level.clamp(2, 4);
+        if self.settings.scan_zoom_level == level {
+            return;
+        }
+        self.settings.scan_zoom_level = level;
+        self.status = format!("The scanner zoom button now zooms to {level}×.");
         self.persist_settings();
     }
 
@@ -7352,6 +7385,24 @@ mod tests {
         // An overlapping reply cannot duplicate an existing key.
         state.apply_typed("OAL classes", TypedValue::OalClasses(vec![oal]));
         assert_eq!(state.view.classes.len(), 2);
+    }
+
+    #[test]
+    fn the_ct_toggle_and_the_scanner_zoom_are_kept_and_bounded() {
+        let mut state = live_state();
+        state.set_show_ct(true);
+        state.set_scan_zoom_level(2);
+        state.set_show_ct(false);
+        assert!(!state.show_ct());
+        state.set_show_ct(true);
+        assert!(state.show_ct());
+        assert_eq!(state.scan_zoom_level(), 2);
+        state.set_scan_zoom_level(3);
+        assert_eq!(state.scan_zoom_level(), 3);
+        state.set_scan_zoom_level(9);
+        assert_eq!(state.scan_zoom_level(), 4, "the zoom button never exceeds 4x");
+        state.set_scan_zoom_level(0);
+        assert_eq!(state.scan_zoom_level(), 2, "nor drops below 2x");
     }
 
     #[test]

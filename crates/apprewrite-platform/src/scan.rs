@@ -24,6 +24,8 @@ pub struct ScanOptions {
     /// Fast `GlobalHistogramBinarizer` first pass on the full frame before
     /// `HybridBinarizer` fallback.
     pub decode_speedup: bool,
+    /// What the scanner's zoom button zooms to (2, 3 or 4 times; 0 means the default of 2).
+    pub zoom_level: u8,
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]

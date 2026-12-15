@@ -53,7 +53,7 @@ unsafe extern "C" {
     fn npgo_ios_sync_ipl_reminders(payload_json: *const c_char) -> bool;
     fn npgo_ios_clear_ipl_reminders() -> bool;
     fn npgo_ios_request_notification_permission() -> bool;
-    fn npgo_ios_start_scan(enhanced: bool, speedup_cam: bool) -> bool;
+    fn npgo_ios_start_scan(enhanced: bool, speedup_cam: bool, zoom_level: i32) -> bool;
     fn npgo_ios_set_glass_buttons(buttons: *const RawGlassButton, count: i32, dark: bool);
     fn npgo_ios_set_glass_refraction(percent: i32);
     fn npgo_ios_set_glass_switches(switches: *const RawGlassSwitch, count: i32, dark: bool);
@@ -397,7 +397,11 @@ pub fn request_notification_permission() -> Result<(), String> {
 pub fn start_scan(options: ScanOptions) -> Result<(), String> {
     crate::scan::set_speedup_flags(options);
     crate::scan::clear_scan_result();
-    if unsafe { npgo_ios_start_scan(options.enhanced_detection, options.speedup_cam) } {
+    if unsafe { npgo_ios_start_scan(
+            options.enhanced_detection,
+            options.speedup_cam,
+            i32::from(options.zoom_level),
+        ) } {
         Ok(())
     } else {
         Err("Could not open the iOS camera scanner.".to_owned())
@@ -838,6 +842,22 @@ pub extern "C" fn npgo_ios_on_swipe_back(phase: i32, progress: f32, velocity: f3
         Ok(mut events) => events.push(event),
         Err(poisoned) => poisoned.into_inner().push(event),
     }
+    super::wake_ui();
+}
+
+/// How far the native Settings screen has slid in, 0 (off to the right) to 1 (in place), as
+/// f32 bits. Swift reports it every frame of a push, pop or interactive swipe.
+static NATIVE_PUSH: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// The native Settings slide in progress, 0.0 to 1.0.
+pub fn native_push_progress() -> f32 {
+    f32::from_bits(NATIVE_PUSH.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_native_push(progress: f32) {
+    let progress = if progress.is_finite() { progress.clamp(0.0, 1.0) } else { 0.0 };
+    NATIVE_PUSH.store(progress.to_bits(), std::sync::atomic::Ordering::Relaxed);
     super::wake_ui();
 }
 

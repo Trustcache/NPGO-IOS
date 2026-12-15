@@ -45,6 +45,14 @@ pub fn ui(
             target: Screen::Balance,
         },
         FeatureRow {
+            symbol: "map.fill",
+            fallback: Icon::Info,
+            tint: Color32::from_rgb(255, 59, 48),
+            title: "Campus map",
+            badge: 0,
+            target: Screen::Map,
+        },
+        FeatureRow {
             symbol: "gearshape.fill",
             fallback: Icon::Gear,
             tint: Color32::from_rgb(142, 142, 147),

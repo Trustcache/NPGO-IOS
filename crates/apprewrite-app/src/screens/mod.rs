@@ -2,6 +2,7 @@
 
 mod attendance;
 mod library;
+mod map;
 mod balance;
 mod diagnostics;
 mod ecard;
@@ -63,12 +64,15 @@ pub(crate) fn default_ui(
         Screen::More => more::ui(ui, state, barcode),
         // On iOS these two are drawn by UIKit above the app; the page they were opened from
         // stays underneath so the swipe back out of them has something to reveal.
-        Screen::Settings | Screen::Colors if crate::native_settings::is_native_screen(state.screen()) => {
+        Screen::Settings | Screen::Colors | Screen::Map
+            if crate::native_settings::is_native_screen(state.screen()) =>
+        {
             let _ = more::ui(ui, state, barcode);
             None
         }
         Screen::Settings => settings::ui(ui, state),
         Screen::Colors => settings::colors(ui, state),
+        Screen::Map => map::ui(ui, state),
         Screen::Diagnostics => diagnostics::ui(ui, state),
     }
 }

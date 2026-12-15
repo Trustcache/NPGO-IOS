@@ -22,9 +22,11 @@ private enum SsoScripts {
     static let siteHost = "osapps.np.edu.sg"
     static let callbackPrefix = "com.apprewrite.npgo://"
     static let originalCallbackPrefix = "sg.edu.np.npgo://"
-    static let authProbeAttempts = 8
-    static let authProbeDelay: TimeInterval = 0.5
-    static let authProbeSettleAttempts = 2
+    // Polled twice as often as before, over the same four seconds: the session is noticed as soon
+    // as it exists instead of up to half a second later.
+    static let authProbeAttempts = 16
+    static let authProbeDelay: TimeInterval = 0.25
+    static let authProbeSettleAttempts = 4
     static let silentTimeout: TimeInterval = 30.0
 
     static let nameScript = """
@@ -398,7 +400,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         if isNetworkNotReady(nsErr), loadRetries < 4, !destroyed, !delivered {
             loadRetries += 1
             let failing = (nsErr.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? URL(string: initialUrl)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2 * Double(loadRetries)) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8 * Double(loadRetries)) { [weak self] in
                 guard let self, !self.destroyed, !self.delivered, let url = failing else { return }
                 self.webView.load(URLRequest(url: url))
             }
@@ -478,7 +480,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
 
     private func autoClickLogin() {
         guard autoLogin, !destroyed, !delivered else { return }
-        guard autoClicks < 15 else {
+        guard autoClicks < 30 else {
             if silent { closeCancelled() }
             return
         }
@@ -486,7 +488,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         webView.evaluateJavaScript(SsoScripts.autoClickScript) { [weak self] result, _ in
             guard let self, !self.destroyed, !self.delivered else { return }
             if (result as? String) != "clicked" {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
                     self?.autoClickLogin()
                 }
             }
@@ -631,7 +633,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
         if !isNpgoSite(pageUrl) {
             leftSite = true
             let gen = pageGeneration
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4.0) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
                 self?.checkNeedsUser(generation: gen)
             }
             return
@@ -645,7 +647,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
         if isNetworkNotReady(nsErr), loadRetries < 4, !done {
             loadRetries += 1
             let failing = (nsErr.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? URL(string: initialUrl)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2 * Double(loadRetries)) { [weak self] in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8 * Double(loadRetries)) { [weak self] in
                 guard let self, !self.done, let url = failing else { return }
                 self.webView?.load(URLRequest(url: url))
             }
@@ -695,11 +697,11 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
                     self.handoff(name: probe.name)
                     return
                 }
-                if attempt >= 30 {
+                if attempt >= 50 {
                     self.fallBack()
                     return
                 }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                     self?.probeAuthentication(generation: generation, attempt: attempt + 1)
                 }
             }
@@ -718,7 +720,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
             return
         }
         let gen = pageGeneration
-        if autoClicks >= 30 {
+        if autoClicks >= 50 {
             fallBack()
             return
         }
@@ -728,7 +730,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
             if (result as? String) == "clicked" {
                 self.autoClickLoop = false
             } else if gen == self.pageGeneration {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
                     self?.clickLogin()
                 }
             } else {

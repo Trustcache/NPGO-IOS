@@ -155,6 +155,7 @@ impl AppState {
             enhanced_detection: self.settings.qr_enhanced_detection,
             speedup_cam: self.settings.experimental_speedup_cam,
             decode_speedup: self.settings.experimental_camera_decode_speedup,
+            zoom_level: self.settings.scan_zoom_level.clamp(2, 4),
         };
         match apprewrite_platform::scan::start_scan(options) {
             Ok(()) => self.status = "Opening the QR scanner…".to_owned(),

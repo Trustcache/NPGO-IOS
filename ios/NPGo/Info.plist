@@ -17,15 +17,17 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.1</string>
+	<string>3.2</string>
 	<key>CFBundleVersion</key>
-	<string>16974080</string>
+	<string>16974336</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
 	<string>NP GO uses Face ID to unlock the app when the Face ID lock is on.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>NP GO shows where you are on the campus map.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>NPGo uses the camera to scan classroom attendance QR codes.</string>
 	<key>CFBundleURLTypes</key>

@@ -326,6 +326,8 @@ pub struct SettingsFile {
     /// Show OAL rows on the main timetable. Hidden by default; OAL is still
     /// fetched when hidden so turning it back on needs no extra round trip.
     pub show_oal: bool,
+    /// Show common tests (CT) on the Timetable week. On by default.
+    pub show_ct: bool,
     /// Sign-in WebView renderer. Auto probes the hardware path and falls back
     /// to software on devices whose WebView paints the login window black or
     /// blocks the main thread (some Android 16 builds).
@@ -361,6 +363,8 @@ pub struct SettingsFile {
     /// direct buffer, direct QRCodeReader, center AF/AE region, tap AF trigger,
     /// and >=1080p analysis size).
     pub experimental_speedup_cam: bool,
+    /// How far the scanner's zoom button zooms: 2, 3 or 4 times.
+    pub scan_zoom_level: u8,
     /// Experimental: fast full-frame `GlobalHistogramBinarizer` pass before
     /// `HybridBinarizer` fallback.
     pub experimental_camera_decode_speedup: bool,
@@ -407,6 +411,7 @@ impl Default for SettingsFile {
         Self {
             show_diagnostics: false,
             show_oal: false,
+            show_ct: true,
             webview_rendering: WebViewRendering::Auto,
             direct_saml_refresh: true,
             direct_saml_migrated: false,
@@ -419,6 +424,7 @@ impl Default for SettingsFile {
             splash_preview_visible: false,
             qr_enhanced_detection: false,
             experimental_speedup_cam: false,
+            scan_zoom_level: 2,
             experimental_camera_decode_speedup: false,
             theme_migrated_to_system: false,
             theme: ThemeChoice::System,
@@ -975,6 +981,7 @@ mod tests {
         let previous = SettingsFile {
             show_diagnostics: true,
             show_oal: true,
+            show_ct: true,
             webview_rendering: WebViewRendering::Hardware,
             direct_saml_refresh: false,
             direct_saml_migrated: true,
@@ -987,6 +994,7 @@ mod tests {
             splash_preview_visible: true,
             qr_enhanced_detection: false,
             experimental_speedup_cam: false,
+            scan_zoom_level: 2,
             experimental_camera_decode_speedup: false,
             theme_migrated_to_system: true,
             theme: ThemeChoice::Dark,
@@ -1192,6 +1200,7 @@ mod tests {
         let settings = SettingsFile {
             show_diagnostics: true,
             show_oal: false,
+            show_ct: true,
             webview_rendering: WebViewRendering::Software,
             direct_saml_refresh: true,
             direct_saml_migrated: true,
@@ -1204,6 +1213,7 @@ mod tests {
             splash_preview_visible: false,
             qr_enhanced_detection: true,
             experimental_speedup_cam: true,
+            scan_zoom_level: 2,
             experimental_camera_decode_speedup: false,
             theme_migrated_to_system: true,
             theme: ThemeChoice::Dark,
@@ -1302,6 +1312,7 @@ mod tests {
             &SettingsFile {
                 show_diagnostics: false,
                 show_oal: true,
+                show_ct: true,
                 webview_rendering: WebViewRendering::Auto,
                 direct_saml_refresh: false,
                 direct_saml_migrated: true,
@@ -1314,6 +1325,7 @@ mod tests {
                 splash_preview_visible: false,
                 qr_enhanced_detection: false,
                 experimental_speedup_cam: false,
+                scan_zoom_level: 2,
                 experimental_camera_decode_speedup: false,
                 theme_migrated_to_system: false,
                 theme: ThemeChoice::Dark,

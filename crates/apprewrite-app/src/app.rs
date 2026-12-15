@@ -15,6 +15,8 @@ use apprewrite_ui_contract::{OverrideRegistry, UiContext};
 
 /// Native (Liquid Glass) bottom bar geometry, in points.
 const NATIVE_NAV_HEIGHT: f32 = 64.0;
+/// The tab bar never gets wider than this (landscape), so it looks as it does in portrait.
+const NATIVE_NAV_MAX_WIDTH: f32 = 520.0;
 /// Gap above the bar before scrolled content may rest (so the last row clears it).
 const NATIVE_NAV_CONTENT_GAP: f32 = 16.0;
 
@@ -252,6 +254,12 @@ impl NpgoApp {
                     }
                 }
             }
+        }
+
+        // A swipe whose end never arrived (UIKit ended the gesture some other way) must not
+        // leave the page held at the finger forever.
+        if self.motion.drag.is_some() && now - self.motion.drag_stamp > 4.0 {
+            self.motion.drag = None;
         }
 
         let mut offset = 0.0_f32;
@@ -508,18 +516,16 @@ impl NpgoApp {
             let salt = screen.clone();
             state.with_screen_shown(screen, |state| {
                 screens::pinned_ui(ui, state);
-                widgets::PullRefresh::body(
+                widgets::PullRefresh::body_clear_of(
                     ui,
                     ("screen_scroll", &salt),
                     &mut pull,
                     &mut at_top,
                     None,
                     false,
+                    nav_clearance,
                     |ui| {
                         let _ = screens::default_ui(ui, state, barcode);
-                        if nav_clearance > 0.0 {
-                            ui.add_space(nav_clearance);
-                        }
                     },
                 );
             });
@@ -956,13 +962,14 @@ impl NpgoApp {
         if *cx.service.screen() != screen {
             ui.ctx().request_discard("the page changed");
         }
-        let (_, triggered) = widgets::PullRefresh::body(
+        let (_, triggered) = widgets::PullRefresh::body_clear_of(
             ui,
             ("screen_scroll", scroll_id),
             pull,
             scroll_at_top,
             max_height,
             busy,
+            nav_clearance,
             |ui| {
                 overrides.dispatch(&screen, ui, &mut cx, |_screen, ui, cx| {
                     screens::default_ui(ui, cx.service, barcode)
@@ -972,11 +979,6 @@ impl NpgoApp {
                 // is the flash before a page opens; drawing it again from the top is not.
                 if *cx.service.screen() != screen {
                     ui.ctx().request_discard("the page changed");
-                }
-                // The native bar floats over the bottom of the scroll area; leave room so
-                // the last row can scroll clear of it.
-                if nav_clearance > 0.0 {
-                    ui.add_space(nav_clearance);
                 }
             },
         );
@@ -1097,15 +1099,32 @@ impl eframe::App for NpgoApp {
         self.native_settings.sync(&mut self.state, ui.ctx());
         self.native_settings.sync_library(&self.state);
 
-        let wide = ui.available_width() >= 760.0;
+        // The side-by-side tablet layout is for hosts without the native glass bar: on iOS the
+        // phone layout (and its Liquid Glass tab bar) is used in landscape too.
+        let wide = ui.available_width() >= 760.0 && !self.glass_on();
         // iOS-style page motion: the whole page slides or fades as one layer. It runs before
         // anything below reads the current screen, because finishing a swipe or a sheet pull
         // changes the screen: reading it first drew the revealed page for one frame with the
         // old page's scroll position and sheet frame (the flash seen when a swipe ended).
         let sheet_grab_bottom = (!wide && *self.state.screen() == apprewrite_api::Screen::Notifications)
             .then(|| f32::from(self.safe_area.top) + 4.0 + 140.0);
-        let (page_offset, page_opacity) =
+        let (mut page_offset, page_opacity) =
             self.drive_page_motion(ui.ctx(), ui.max_rect().size(), sheet_grab_bottom);
+        // UIKit slides the native Settings screens over the page they were opened from; that
+        // page trails at 30% of the speed and darkens a little, exactly as in an iOS push.
+        let native_dim = {
+            let progress = if crate::native_settings::is_native_screen(self.state.screen()) {
+                apprewrite_platform::native_push_progress()
+            } else {
+                0.0
+            };
+            if progress > 0.001 && progress < 0.999 {
+                page_offset.x -= 0.3 * ui.max_rect().width() * progress;
+                0.1 * progress
+            } else {
+                0.0
+            }
+        };
         widgets::set_page_moving(page_offset.x.abs() > 0.5 || page_offset.y.abs() > 0.5);
         let unread = screens::unread_count(&self.state);
         // Each screen owns its scroll position; without this salt, opening
@@ -1131,6 +1150,12 @@ impl eframe::App for NpgoApp {
             });
         panel_frame.inner_margin =
             panel_frame.inner_margin + self.safe_area_margin(ui.ctx().pixels_per_point());
+        if self.glass_on() {
+            // Landscape: keep the page a readable column in the middle instead of stretching it.
+            let spare = ((ui.max_rect().width() - theme::MAX_CONTENT_WIDTH) / 2.0).clamp(0.0, 100.0) as i8;
+            panel_frame.inner_margin.left = panel_frame.inner_margin.left.saturating_add(spare);
+            panel_frame.inner_margin.right = panel_frame.inner_margin.right.saturating_add(spare);
+        }
         widgets::set_safe_area(f32::from(self.safe_area.top), f32::from(self.safe_area.bottom));
         // With the native glass bar the scroll area runs to the bottom edge (under the bar
         // and the home indicator) instead of stopping at the safe area.
@@ -1229,9 +1254,14 @@ impl eframe::App for NpgoApp {
                     // Rest on the home-indicator line, or a little above the edge on
                     // devices without one.
                     let lift = (safe_bottom - 6.0).max(10.0);
+                    // The bar keeps its portrait look in landscape: a capsule in the middle.
+                    let bar_width = area.width().min(NATIVE_NAV_MAX_WIDTH);
                     let bar = egui::Rect::from_min_size(
-                        egui::pos2(area.left(), area.bottom() - lift - NATIVE_NAV_HEIGHT),
-                        egui::vec2(area.width(), NATIVE_NAV_HEIGHT),
+                        egui::pos2(
+                            area.center().x - bar_width / 2.0,
+                            area.bottom() - lift - NATIVE_NAV_HEIGHT,
+                        ),
+                        egui::vec2(bar_width, NATIVE_NAV_HEIGHT),
                     );
                     let accent = theme::accent();
                     let muted = theme::muted();
@@ -1296,6 +1326,14 @@ impl eframe::App for NpgoApp {
                 }
             });
 
+        if native_dim > 0.003 {
+            // The page's own layer moved as one, so the darkening moves with it.
+            ui.painter().rect_filled(
+                screen_rect,
+                0.0,
+                egui::Color32::from_black_alpha((native_dim * 255.0) as u8),
+            );
+        }
         // Publish this frame's glass controls (none when the style is off) before the tab
         // bar, so the bar is always the topmost native view.
         // (A discarded pass is drawn again at once; its half-finished controls never go native.)

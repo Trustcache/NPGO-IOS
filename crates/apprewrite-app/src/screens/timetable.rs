@@ -36,12 +36,14 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
     let today = Local::now().date_naive();
     let monday = week_anchor(&classes, today);
     let show_oal = state.show_oal();
+    let show_ct = state.show_ct();
     let items = [
         widgets::MenuItem::action("Add class"),
         widgets::MenuItem::action("Export timetable"),
         widgets::MenuItem::action("Import timetable"),
         widgets::MenuItem::action("Saved timetables"),
         widgets::MenuItem::toggle("Show OAL classes", show_oal),
+        widgets::MenuItem::toggle("Show CT on timetable", show_ct),
     ];
     let (action, pick) =
         widgets::header_menu(ui, "Timetable", &week_range(monday), false, &items);
@@ -50,7 +52,7 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
         return;
     }
     if let Some(index) = pick {
-        menu_actions(state, index, show_oal);
+        menu_actions(state, index, show_oal, show_ct);
     }
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());
@@ -97,7 +99,10 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         });
         ui.add_space(8.0);
 
-        let visible = week_classes(&classes, monday);
+        let mut visible = week_classes(&classes, monday);
+        if !state.show_ct() {
+            visible.retain(|class| class.kind != apprewrite_api::model::ClassKind::CommonTest);
+        }
         let mut picked = None;
         if classes.is_empty() {
             let hint = empty_message(state);
@@ -217,13 +222,14 @@ fn empty_message(state: &AppState) -> String {
 }
 
 /// Apply the entry chosen in the header menu (the order matches `ui`).
-fn menu_actions(state: &mut AppState, index: usize, show_oal: bool) {
+fn menu_actions(state: &mut AppState, index: usize, show_oal: bool, show_ct: bool) {
     match index {
         0 => state.open_add_modal(),
         1 => state.open_export_modal(),
         2 => state.open_import_modal(),
         3 => state.open_saved_list(),
         4 => state.set_show_oal(!show_oal),
+        5 => state.set_show_ct(!show_ct),
         _ => {}
     }
 }
@@ -841,7 +847,7 @@ fn import_modal(ui: &mut Ui, state: &mut AppState) {
     }
 }
 
-fn detail_modal(ui: &mut Ui, state: &mut AppState) {
+pub(super) fn detail_modal(ui: &mut Ui, state: &mut AppState) {
     let ctx = ui.ctx().clone();
     let Some(class) = state.selected_class().cloned() else {
         sheet::reset(&ctx, "class-details");
