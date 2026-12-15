@@ -56,6 +56,23 @@ fn style_now() -> NativeSettingsStyle {
     }
 }
 
+/// The page whose scroll position the egui page drawn now uses. While Settings or Themes are
+/// open that is the page they were opened from (drawn underneath them), so swiping back out of
+/// them shows that page exactly where it was left, not scrolled back to the top.
+pub fn page_under(state: &AppState) -> Screen {
+    let screen = state.screen().clone();
+    if !is_native_screen(&screen) {
+        return screen;
+    }
+    state
+        .history()
+        .iter()
+        .rev()
+        .find(|earlier| !matches!(earlier, Screen::Settings | Screen::Colors))
+        .cloned()
+        .unwrap_or(Screen::More)
+}
+
 /// Everything the native screens show, as JSON. Swift never invents state: it renders this.
 pub fn snapshot(state: &AppState, stage: (f32, f32)) -> String {
     let current = state.color_theme();
@@ -329,6 +346,18 @@ mod tests {
         let theme = crate::color_themes::THEMES.last().unwrap();
         apply_event(&mut state, "color_theme", theme.id);
         assert_eq!(state.color_theme(), theme.id);
+    }
+
+    #[test]
+    fn the_page_under_native_settings_keeps_its_own_scroll_position() {
+        let mut state = state();
+        state.set_screen_fixture(Screen::More);
+        assert_eq!(page_under(&state), Screen::More);
+        state.navigate(Screen::Settings);
+        state.navigate(Screen::Colors);
+        // Off iOS the egui pages are used and own their scroll positions.
+        let expected = if apprewrite_platform::HAS_NATIVE_NAV { Screen::More } else { Screen::Colors };
+        assert_eq!(page_under(&state), expected);
     }
 
     #[test]

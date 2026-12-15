@@ -2965,19 +2965,23 @@ fn glass_look_segmented(
     let inset = 3.0;
     let (track, _) = ui.allocate_exact_size(Vec2::new(width, theme::TOUCH), Sense::hover());
     let pill = CornerRadius::same(theme::RADIUS_PILL);
-    ui.painter().rect_filled(track, pill, theme::glass_fill());
-    ui.painter().rect_stroke(
-        track,
-        pill,
-        Stroke::new(1.0, theme::glass_rim()),
-        StrokeKind::Inside,
-    );
+    // Measured against the native control: its track reads about 36 over the page's 23 and a
+    // clearly lighter ring (about 63) runs around the whole edge; the plain glass rim is too faint.
+    let dark = theme::is_dark();
+    let (fill, rim) = if dark {
+        (egui::Color32::from_white_alpha(26), egui::Color32::from_white_alpha(62))
+    } else {
+        (theme::glass_fill(), theme::glass_rim())
+    };
+    ui.painter().rect_filled(track, pill, fill);
+    ui.painter()
+        .rect_stroke(track, pill, Stroke::new(1.0, rim), StrokeKind::Inside);
     let inner = track.shrink(inset);
     let slot = inner.width() / labels.len() as f32;
-    let dark = theme::is_dark();
     let lens = if dark {
-        // Measured against the native control's thumb on this track (about 89,89,102).
-        egui::Color32::from_white_alpha(62)
+        // Measured against the native control's thumb on this track (about 76,79,87 over a
+        // 37,38,48 track).
+        egui::Color32::from_white_alpha(48)
     } else {
         egui::Color32::from_black_alpha(20)
     };

@@ -279,6 +279,20 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         }
     }
 
+    /// Go away: a visible sign-in is dismissed; a silent one was never presented (see
+    /// `showSilently`) and is simply taken out of the app view.
+    private func leave() {
+        if presentingViewController != nil || isBeingPresented {
+            dismiss(animated: !silent)
+        } else if parent != nil {
+            destroyed = true
+            reportCancelledIfNeeded()
+            willMove(toParent: nil)
+            view.removeFromSuperview()
+            removeFromParent()
+        }
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         if isBeingDismissed {
@@ -308,7 +322,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
     private func closeCancelled() {
         guard !destroyed else { return }
         reportCancelledIfNeeded()
-        dismiss(animated: !silent)
+        leave()
     }
 
     private func reportCancelledIfNeeded() {
@@ -327,7 +341,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
                 }
             }
         }
-        dismiss(animated: !silent)
+        leave()
     }
 
     private func deliverCallback(url: String) {
@@ -341,7 +355,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
                     npgo_ios_on_sso_callback(cUrl, cCookies)
                 }
             }
-            self.dismiss(animated: !self.silent)
+            self.leave()
         }
     }
 
@@ -588,10 +602,8 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
         done = true
         let targetUrl = initialUrl
         dispose()
-        if let presenter = topViewController() {
-            let vc = SsoViewController(initialUrl: targetUrl, autoLogin: true, silent: true, clearNpgo: true)
-            presenter.present(vc, animated: false)
-        } else {
+        let vc = SsoViewController(initialUrl: targetUrl, autoLogin: true, silent: true, clearNpgo: true)
+        if !showSilently(vc) {
             npgo_ios_on_sso_cancelled()
         }
     }
@@ -726,6 +738,22 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
     }
 }
 
+/// Run a silent sign-in inside the app's own view, out of sight and untouchable, rather than
+/// presenting it. While any view controller is presented, the app's glass controls (tab bar,
+/// header buttons, segmented controls) have to hide, so an invisible presented sign-in used to
+/// make the whole interface vanish for as long as it took.
+private func showSilently(_ vc: SsoViewController) -> Bool {
+    guard let root = activeKeyWindow()?.rootViewController else { return false }
+    root.addChild(vc)
+    vc.view.frame = root.view.bounds
+    vc.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    vc.view.isUserInteractionEnabled = false
+    // Just above the app's drawing, under every glass view.
+    root.view.insertSubview(vc.view, at: min(1, root.view.subviews.count))
+    vc.didMove(toParent: root)
+    return true
+}
+
 // MARK: - FFI Entry Points
 
 @_cdecl("npgo_ios_open_sso")
@@ -737,6 +765,15 @@ public func npgo_ios_open_sso(
 ) -> Bool {
     let url = urlPtr.map { String(cString: $0) } ?? SsoScripts.siteUrl
     DispatchQueue.main.async {
+        if silent {
+            let vc = SsoViewController(
+                initialUrl: url, autoLogin: autoLogin, silent: true, clearNpgo: clearNpgo
+            )
+            if !showSilently(vc) {
+                npgo_ios_on_sso_cancelled()
+            }
+            return
+        }
         guard let presenter = topViewController() else {
             npgo_ios_on_sso_cancelled()
             return

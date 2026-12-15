@@ -194,12 +194,19 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         settingsController = settings
         let wantsThemes = values.string("screen") == "colors"
         reportedScreen = values.string("screen") == "colors" ? "colors" : "settings"
-        if wantsThemes {
-            nav.setViewControllers([placeholder, settings], animated: false)
-            nav.setNavigationBarHidden(false, animated: false)
-            pushThemes(animated: true)
-        } else {
-            nav.pushViewController(settings, animated: true)
+        // UIKit only animates a push once the navigation controller is on screen, which takes a
+        // moment after it is added: pushing at once would just appear. The page underneath shows
+        // meanwhile.
+        nav.view.layoutIfNeeded()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self, weak nav] in
+            guard let self, let nav, self.nav === nav, nav.viewControllers.count == 1 else { return }
+            if wantsThemes {
+                nav.setViewControllers([placeholder, settings], animated: false)
+                nav.setNavigationBarHidden(false, animated: false)
+                self.pushThemes(animated: true)
+            } else {
+                nav.pushViewController(settings, animated: true)
+            }
         }
     }
 

@@ -1095,7 +1095,9 @@ impl eframe::App for NpgoApp {
         let unread = screens::unread_count(&self.state);
         // Each screen owns its scroll position; without this salt, opening
         // Settings from a scrolled More list would hide the heading.
-        let scroll_id = self.state.screen().clone();
+        // On iOS, Settings and Themes are UIKit screens over the page they were opened from;
+        // that page keeps its own scroll position underneath.
+        let scroll_id = crate::native_settings::page_under(&self.state);
         if self.scroll_screen.as_ref() != Some(&scroll_id) {
             self.scroll_screen = Some(scroll_id.clone());
             self.scroll_at_top = true;
