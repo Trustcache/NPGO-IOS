@@ -488,6 +488,10 @@ impl WinitApp for WgpuWinitApp<'_> {
             self.init_run_state(egui_ctx, event_loop, storage, window, builder)?
         };
 
+        // Becoming active means the app is on screen, whatever the last occlusion event said.
+        if let Some(viewport) = running.shared.borrow_mut().viewports.get_mut(&ViewportId::ROOT) {
+            viewport.info.occluded = None;
+        }
         let viewport = &running.shared.borrow().viewports[&ViewportId::ROOT];
         if let Some(window) = &viewport.window {
             Ok(EventResult::RepaintNow(window.id()))
@@ -624,6 +628,19 @@ impl WgpuWinitRunning<'_> {
         else {
             return Ok(EventResult::Wait);
         };
+
+        // NPGo: while the app is in the background (screen locked, another app in front) iOS
+        // refuses GPU work and a swap-chain drawable may never come back, so asking for one can
+        // hang the main thread until the watchdog kills the app. Draw nothing until it returns.
+        if self
+            .shared
+            .borrow()
+            .viewports
+            .get(&viewport_id)
+            .is_some_and(|viewport| viewport.info.occluded == Some(true))
+        {
+            return Ok(EventResult::Wait);
+        }
 
         profiling::finish_frame!();
 
@@ -1033,6 +1050,10 @@ impl WgpuWinitRunning<'_> {
                     && let Some(viewport) = shared.viewports.get_mut(&viewport_id)
                 {
                     viewport.info.occluded = Some(*is_occluded);
+                    if !*is_occluded {
+                        // Back in front: draw again straight away.
+                        repaint_asap = true;
+                    }
                 }
             }
 

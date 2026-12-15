@@ -638,7 +638,14 @@ impl Painter {
                         surface_state.needs_recreate = true;
                         self.context.request_repaint_of(viewport_id);
                     }
-                    SurfaceErrorAction::SkipFrame => {}
+                    SurfaceErrorAction::SkipFrame => {
+                        // NPGo: no drawable came back in time (the display was busy or off).
+                        // The frame is skipped, but ask for another so the screen never
+                        // stays on a stale picture; the wait itself throttles this.
+                        if matches!(other, wgpu::CurrentSurfaceTexture::Timeout) {
+                            self.context.request_repaint_of(viewport_id);
+                        }
+                    }
                 }
                 if !capture {
                     return vsync_sec;

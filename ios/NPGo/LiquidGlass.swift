@@ -48,6 +48,7 @@ enum LiquidGlass {
     static func hostView() -> UIView? {
         // Every glass layer asks for the host several times per frame; remember it.
         if let root = cachedRoot, root.view.window != nil {
+            MetalSync.keepDrawableTimeout()
             return root.presentedViewController == nil ? root.view : nil
         }
         guard let root = activeKeyWindow()?.rootViewController,
@@ -145,13 +146,45 @@ enum BehindClip {
 
 enum MetalSync {
     private static var done = false
+    private static weak var layer: CAMetalLayer?
+    private static var observing = false
 
     static func ensure(_ view: UIView) {
         if done { return }
-        if let layer = metalLayer(in: view.layer) {
-            layer.presentsWithTransaction = true
+        if let metal = metalLayer(in: view.layer) {
+            layer = metal
+            metal.presentsWithTransaction = true
+            metal.allowsNextDrawableTimeout = true
             done = true
+            observeLifecycle()
             GlassWarmUp.schedule(on: view)
+        }
+    }
+
+    /// The graphics library switches `allowsNextDrawableTimeout` off whenever it (re)configures the
+    /// surface, which makes the next frame wait for a drawable with no time limit. When the screen
+    /// is locked or the app is in the background no drawable comes back, so that wait never ends:
+    /// the app freezes until the system gives up on it and closes it. With the limit on, a missing
+    /// drawable only costs a skipped frame.
+    static func keepDrawableTimeout() {
+        guard let metal = layer else { return }
+        if !metal.allowsNextDrawableTimeout {
+            metal.allowsNextDrawableTimeout = true
+        }
+    }
+
+    private static func observeLifecycle() {
+        if observing { return }
+        observing = true
+        let center = NotificationCenter.default
+        for name in [
+            UIApplication.willEnterForegroundNotification,
+            UIApplication.didBecomeActiveNotification,
+            UIApplication.willResignActiveNotification,
+        ] {
+            center.addObserver(forName: name, object: nil, queue: .main) { _ in
+                keepDrawableTimeout()
+            }
         }
     }
 
