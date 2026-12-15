@@ -153,7 +153,8 @@ enum MetalSync {
         if done { return }
         if let metal = metalLayer(in: view.layer) {
             layer = metal
-            metal.presentsWithTransaction = true
+            // Rust chooses per frame (see `setSyncPresent`); start on the ordinary path.
+            metal.presentsWithTransaction = false
             metal.allowsNextDrawableTimeout = true
             done = true
             observeLifecycle()
@@ -171,6 +172,27 @@ enum MetalSync {
         if !metal.allowsNextDrawableTimeout {
             metal.allowsNextDrawableTimeout = true
         }
+    }
+
+    private static var syncHoldOffUntil: CFTimeInterval = 0
+
+    /// Frames that must move in step with the native glass views (a page sliding, a scroll, a
+    /// finger down) are presented inside the Core Animation transaction, which makes the CPU wait
+    /// for the GPU. Resting frames use the ordinary non-blocking path: a display that stops
+    /// handing out drawables can then never hold the app up while nothing is moving.
+    static func setSyncPresent(_ on: Bool) {
+        guard let metal = layer else { return }
+        let want = on && CACurrentMediaTime() >= syncHoldOffUntil
+        if metal.presentsWithTransaction != want {
+            metal.presentsWithTransaction = want
+        }
+        keepDrawableTimeout()
+    }
+
+    /// The display did not return a drawable in time: stay on the ordinary path for a few seconds.
+    static func drawableStalled() {
+        syncHoldOffUntil = CACurrentMediaTime() + 3
+        layer?.presentsWithTransaction = false
     }
 
     private static func observeLifecycle() {
@@ -241,5 +263,23 @@ enum GlassWarmUp {
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { stock(1) }
         }
+    }
+}
+
+@_cdecl("npgo_ios_set_sync_present")
+public func npgo_ios_set_sync_present(_ on: Bool) {
+    if Thread.isMainThread {
+        MetalSync.setSyncPresent(on)
+    } else {
+        DispatchQueue.main.async { MetalSync.setSyncPresent(on) }
+    }
+}
+
+@_cdecl("npgo_ios_drawable_stalled")
+public func npgo_ios_drawable_stalled() {
+    if Thread.isMainThread {
+        MetalSync.drawableStalled()
+    } else {
+        DispatchQueue.main.async { MetalSync.drawableStalled() }
     }
 }

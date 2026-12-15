@@ -84,6 +84,7 @@ void npgo_ios_on_glass_switch(uint32_t id, int32_t on);
 void npgo_ios_on_glass_menu(uint32_t id, int32_t index);
 void npgo_ios_on_glass_slider(uint32_t id, float value);
 void npgo_ios_on_swipe_back(int32_t phase, float progress, float velocity);
+void npgo_ios_on_native_settings_event(const char *key, const char *value);
 void npgo_ios_on_insets_or_theme_changed(void);
 void npgo_ios_on_open_url(const char *uri);
 void npgo_ios_on_sso_callback(const char *uri, const char *cookies);

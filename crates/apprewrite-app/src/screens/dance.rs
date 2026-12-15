@@ -23,6 +23,11 @@ const GIF: &[u8] = include_bytes!("../../assets/evernight-dance.gif");
 const RIBBON_TEXT: &str = "NPGO RUST  \u{2022}  ";
 const FLAKES: u32 = 40;
 
+/// The bundled animation, for the native Settings preview.
+pub(crate) fn bundled_gif() -> &'static [u8] {
+    GIF
+}
+
 /// Which part of the scene changes with the check-in state.
 pub struct Scene {
     /// Frame and ribbon colour.

@@ -95,7 +95,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         } else if visible.is_empty() {
             widgets::empty(ui, "No classes Monday–Friday this week.");
         } else {
-            week_board(ui, &visible, monday, today, &mut picked);
+            week_board(ui, &visible, monday, &mut picked);
         }
         if let Some(class) = picked {
             state.open_timetable_detail(class);
@@ -417,7 +417,6 @@ fn week_board(
     ui: &mut Ui,
     classes: &[&UiClass],
     monday: NaiveDate,
-    today: NaiveDate,
     selected: &mut Option<UiClass>,
 ) {
     let (start, end) = timeline_bounds(classes);
@@ -433,13 +432,6 @@ fn week_board(
             egui::pos2(left, rect.top()),
             Vec2::new(column_width, height),
         );
-        if date == today {
-            ui.painter().rect_filled(
-                grid,
-                CornerRadius::same(theme::RADIUS_CONTROL),
-                theme::accent().gamma_multiply(0.06),
-            );
-        }
         let mut day_classes: Vec<&UiClass> = classes
             .iter()
             .copied()

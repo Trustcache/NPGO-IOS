@@ -422,8 +422,10 @@ pub struct SwipeBackEvent {
 
 #[cfg(target_os = "ios")]
 pub use ios::{
+    close_native_settings, open_native_settings, set_native_settings_preview, set_native_settings_style, take_native_settings_events,
+    update_native_settings,
     render_symbol, set_glass_behind_clip, set_glass_buttons, set_glass_refraction, set_glass_segments,
-    set_glass_switches, set_native_nav, set_swipe_back_enabled, system_font,
+    set_glass_switches, set_native_nav, set_swipe_back_enabled, set_sync_present, system_font,
     take_glass_segment_picks, take_glass_switch_changes, take_glass_taps, take_native_nav_tap,
     take_swipe_back_events,
 };
@@ -538,6 +540,43 @@ pub fn take_glass_taps() -> Vec<u32> {
 /// No native bar off iOS: the egui navigation is used.
 #[cfg(not(target_os = "ios"))]
 pub fn set_native_nav(_state: Option<NativeNav>) {}
+
+/// Colours of the app's current theme, as 0xRRGGBB, for the native Settings screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NativeSettingsStyle {
+    pub dark: bool,
+    pub primary: u32,
+    pub background: u32,
+    pub surface: u32,
+    pub text: u32,
+    pub muted: u32,
+    pub divider: u32,
+}
+
+/// No native Settings screen off iOS: the egui one is used.
+#[cfg(not(target_os = "ios"))]
+pub fn open_native_settings(_json: &str) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn update_native_settings(_json: &str) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn close_native_settings() {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn set_native_settings_preview(_bytes: &[u8], _key: u64) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn set_native_settings_style(_style: NativeSettingsStyle) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn take_native_settings_events() -> Vec<(String, String)> {
+    Vec::new()
+}
+
+/// Nothing to synchronise off iOS.
+#[cfg(not(target_os = "ios"))]
+pub fn set_sync_present(_on: bool) {}
 
 #[cfg(not(target_os = "ios"))]
 pub fn take_native_nav_tap() -> Option<usize> {

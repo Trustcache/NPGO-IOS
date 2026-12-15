@@ -349,10 +349,10 @@ const AUTO_REFRESH_WATCHDOG: Duration = Duration::from_secs(75);
 /// Backoff before an inconclusive refresh is tried again; the last step
 /// repeats. A due session health check performs the retry.
 const AUTO_REFRESH_BACKOFF: [Duration; 4] = [
-    Duration::from_secs(15),
+    Duration::from_secs(4),
+    Duration::from_secs(12),
     Duration::from_secs(45),
-    Duration::from_secs(120),
-    Duration::from_secs(300),
+    Duration::from_secs(180),
 ];
 /// A refreshed session is confirmed by a roles check this soon after entry.
 const AUTO_REFRESH_CONFIRM: Duration = Duration::from_secs(5);
@@ -468,9 +468,9 @@ pub const SESSION_HEALTH_RETRY: Duration = Duration::from_secs(60);
 pub const SESSION_HEALTH_RESUME_GAP: Duration = Duration::from_secs(2);
 /// Debounce for resume-triggered checks so a burst of frames cannot spam the
 /// server.
-pub const SESSION_HEALTH_MIN_RESUME_GAP: Duration = Duration::from_secs(15);
+pub const SESSION_HEALTH_MIN_RESUME_GAP: Duration = Duration::from_secs(5);
 /// Retry delay for a resume check that failed before the network came back.
-pub const SESSION_HEALTH_RESUME_RETRY: Duration = Duration::from_secs(5);
+pub const SESSION_HEALTH_RESUME_RETRY: Duration = Duration::from_secs(3);
 /// Quick-retry count for a resume check before falling back to `SESSION_HEALTH_RETRY`.
 pub const SESSION_HEALTH_RESUME_RETRIES: u8 = 3;
 /// How often the app-wide refresh reloads the shared dashboard. The idle health

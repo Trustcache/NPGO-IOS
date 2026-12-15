@@ -7,7 +7,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 
 use crate::scan::ScanOptions;
-use crate::{GlassBackdrop, GlassButton, GlassPill, GlassSegments, GlassSlider, GlassSwitch, Haptic, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
+use crate::{NativeSettingsStyle, GlassBackdrop, GlassButton, GlassPill, GlassSegments, GlassSlider, GlassSwitch, Haptic, GlassSymbol, SymbolBitmap, Insets, NativeNav, PlannedReminder, SSO_CALLBACK_PACKAGE, SSO_PACKAGE, SsoCallback, StoredWebSession, WebSession};
 
 unsafe extern "C" {
     fn npgo_ios_log(level: i32, tag: *const c_char, msg: *const c_char);
@@ -57,6 +57,20 @@ unsafe extern "C" {
     fn npgo_ios_set_glass_buttons(buttons: *const RawGlassButton, count: i32, dark: bool);
     fn npgo_ios_set_glass_refraction(percent: i32);
     fn npgo_ios_set_glass_switches(switches: *const RawGlassSwitch, count: i32, dark: bool);
+    fn npgo_ios_set_sync_present(on: bool);
+    fn npgo_ios_open_native_settings(json: *const c_char);
+    fn npgo_ios_update_native_settings(json: *const c_char);
+    fn npgo_ios_close_native_settings();
+    fn npgo_ios_set_native_settings_preview(data: *const u8, len: usize, key: u64);
+    fn npgo_ios_native_settings_style(
+        dark: bool,
+        primary: u32,
+        background: u32,
+        surface: u32,
+        text: u32,
+        muted: u32,
+        divider: u32,
+    );
     fn npgo_ios_set_glass_pills(pills: *const RawGlassPill, count: i32, accent: u32, dark: bool);
     fn npgo_ios_set_glass_sliders(
         sliders: *const RawGlassSlider,
@@ -827,6 +841,95 @@ struct RawGlassSwitch {
     height: f32,
     alpha: f32,
     on: i32,
+}
+
+// --- The native Settings screen ----------------------------------------------------------------
+
+static NATIVE_SETTINGS_EVENTS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// Show the native Settings screen with the given state (JSON) pushed over the page.
+pub fn open_native_settings(json: &str) {
+    if let Ok(text) = CString::new(json) {
+        // SAFETY: the string outlives the call; Swift copies what it keeps.
+        unsafe { npgo_ios_open_native_settings(text.as_ptr()) };
+    }
+}
+
+/// Replace the state shown by the native Settings screen.
+pub fn update_native_settings(json: &str) {
+    if let Ok(text) = CString::new(json) {
+        // SAFETY: as above.
+        unsafe { npgo_ios_update_native_settings(text.as_ptr()) };
+    }
+}
+
+/// The picture the native Settings preview animates: GIF, PNG or JPEG bytes, and a key that
+/// changes whenever the bytes do.
+pub fn set_native_settings_preview(bytes: &[u8], key: u64) {
+    // SAFETY: the buffer outlives the call; Swift copies it before returning.
+    unsafe { npgo_ios_set_native_settings_preview(bytes.as_ptr(), bytes.len(), key) };
+}
+
+/// Remove the native Settings screen without animation.
+pub fn close_native_settings() {
+    // SAFETY: no arguments, called on the UI thread.
+    unsafe { npgo_ios_close_native_settings() };
+}
+
+/// Give the native Settings screen the app's theme colours.
+pub fn set_native_settings_style(style: NativeSettingsStyle) {
+    // SAFETY: plain values, called on the UI thread.
+    unsafe {
+        npgo_ios_native_settings_style(
+            style.dark,
+            style.primary,
+            style.background,
+            style.surface,
+            style.text,
+            style.muted,
+            style.divider,
+        )
+    };
+}
+
+/// `(key, value)` changes made on the native Settings screen since the last call, oldest first.
+pub fn take_native_settings_events() -> Vec<(String, String)> {
+    match NATIVE_SETTINGS_EVENTS.lock() {
+        Ok(mut events) => std::mem::take(&mut *events),
+        Err(poisoned) => std::mem::take(&mut *poisoned.into_inner()),
+    }
+}
+
+/// Swift: something changed on the native Settings screen (`key`, `value` are UTF-8 strings).
+///
+/// # Safety
+/// Both pointers must be null or point to NUL-terminated strings valid for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn npgo_ios_on_native_settings_event(key: *const c_char, value: *const c_char) {
+    if key.is_null() {
+        return;
+    }
+    // SAFETY: checked non-null; the caller guarantees NUL termination.
+    let key = unsafe { CStr::from_ptr(key) }.to_string_lossy().into_owned();
+    let value = if value.is_null() {
+        String::new()
+    } else {
+        // SAFETY: as above.
+        unsafe { CStr::from_ptr(value) }.to_string_lossy().into_owned()
+    };
+    match NATIVE_SETTINGS_EVENTS.lock() {
+        Ok(mut events) => events.push((key, value)),
+        Err(poisoned) => poisoned.into_inner().push((key, value)),
+    }
+    super::wake_ui();
+}
+
+/// Choose how the next frame reaches the screen. `true` ties it to the native glass views
+/// (they move in step with the picture, at the cost of waiting for the GPU each frame); `false`
+/// is the ordinary path. Call from the UI thread each frame, before drawing.
+pub fn set_sync_present(on: bool) {
+    // SAFETY: plain value argument, called on the UI thread.
+    unsafe { npgo_ios_set_sync_present(on) };
 }
 
 /// Replace the set of native switches (an empty slice removes them all).

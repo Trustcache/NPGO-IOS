@@ -609,21 +609,11 @@ public func npgo_ios_set_glass_backdrop(
 final class GlassBackdropLayer {
     static let shared = GlassBackdropLayer()
 
-    // While the sheet moves the page behind it is only dimmed: a vector layer, practically free.
-    // The real blur is a live backdrop filter that is redrawn every frame the page underneath is
-    // presented, and with a mask on top of it that cost buried the app at a few frames a second.
-    // So the blur fades in once the sheet has been still for a moment and is let go of as soon as
-    // it moves again, much as the system does for its own sheets.
+    // The page behind a sheet is only dimmed, like Apple's own sheets: one vector layer with the
+    // sheet cut out of it. There is deliberately no blur; a live blur behind a moving sheet
+    // costs far more than the whole rest of the screen.
     private let dim = CAShapeLayer()
-    private var blur: UIVisualEffectView?
-    private let mask = CAShapeLayer()
     private var shown = false
-    private var blurred = false
-    private var lastHole = CGRect.null
-    private var lastDark = false
-    private var lastRadius: CGFloat = 0
-    private var generation = 0
-    private var settle: DispatchWorkItem?
 
     func apply(visible: Bool, hole: CGRect, radius: CGFloat, dark: Bool) {
         if !visible {
@@ -638,7 +628,7 @@ final class GlassBackdropLayer {
         // Always above the page's glass controls, whatever order the views were added in.
         dim.zPosition = 501
         dim.fillRule = .evenOdd
-        dim.fillColor = UIColor.black.withAlphaComponent(dark ? 0.32 : 0.16).cgColor
+        dim.fillColor = UIColor.black.withAlphaComponent(dark ? 0.42 : 0.2).cgColor
         let path = UIBezierPath(rect: CGRect(origin: .zero, size: screen.size))
         path.append(UIBezierPath(roundedRect: hole, cornerRadius: radius))
         CATransaction.begin()
@@ -657,76 +647,11 @@ final class GlassBackdropLayer {
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             dim.add(fade, forKey: "fade")
         }
-        if hole != lastHole || dark != lastDark || radius != lastRadius {
-            lastHole = hole
-            lastDark = dark
-            lastRadius = radius
-            moved()
-        }
-    }
-
-    private func moved() {
-        generation += 1
-        let gen = generation
-        if blurred { endBlur(duration: 0.1) }
-        settle?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.settled(gen) }
-        settle = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
-    }
-
-    private func settled(_ gen: Int) {
-        guard shown, gen == generation, let host = LiquidGlass.hostView() else { return }
-        let view = blur ?? makeView()
-        if view.superview !== host {
-            host.addSubview(view)
-        }
-        host.bringSubviewToFront(view)
-        // A bottom sheet covers the lower part of the screen with an opaque surface, so only the
-        // strip above it needs blurring.
-        let screen = host.bounds
-        var area = screen
-        let hole = lastHole
-        if hole.minX <= 1, hole.maxX >= screen.width - 1, hole.maxY >= screen.height - 1 {
-            area.size.height = min(max(hole.minY + lastRadius + 4, 1), screen.height)
-        }
-        view.frame = area
-        view.overrideUserInterfaceStyle = lastDark ? .dark : .light
-        let path = UIBezierPath(rect: view.bounds)
-        path.append(UIBezierPath(roundedRect: hole, cornerRadius: lastRadius))
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        mask.frame = view.bounds
-        mask.path = path.cgPath
-        mask.fillRule = .evenOdd
-        CATransaction.commit()
-        blurred = true
-        view.layer.removeAllAnimations()
-        view.effect = nil
-        UIView.animate(withDuration: 0.3, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
-            view.effect = UIBlurEffect(style: .systemUltraThinMaterial)
-        }
-    }
-
-    private func endBlur(duration: TimeInterval) {
-        blurred = false
-        guard let view = blur else { return }
-        UIView.animate(
-            withDuration: duration, delay: 0, options: [.curveEaseIn, .allowUserInteraction],
-            animations: { view.effect = nil },
-            completion: { [weak self] _ in
-                if self?.blurred == false { view.removeFromSuperview() }
-            }
-        )
     }
 
     private func hide() {
         guard shown else { return }
         shown = false
-        generation += 1
-        settle?.cancel()
-        lastHole = .null
-        endBlur(duration: 0.25)
         CATransaction.begin()
         CATransaction.setCompletionBlock { [weak self] in
             if self?.shown == false { self?.dim.removeFromSuperlayer() }
@@ -739,15 +664,5 @@ final class GlassBackdropLayer {
         dim.opacity = 0
         dim.add(fade, forKey: "fade")
         CATransaction.commit()
-    }
-
-    private func makeView() -> UIVisualEffectView {
-        let view = UIVisualEffectView(effect: nil)
-        view.isUserInteractionEnabled = false
-        // Always above the page's glass controls, whatever order the views were added in.
-        view.layer.zPosition = 500
-        view.layer.mask = mask
-        blur = view
-        return view
     }
 }

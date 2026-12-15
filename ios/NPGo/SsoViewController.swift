@@ -1,6 +1,19 @@
 import UIKit
+
 import WebKit
 import os.log
+
+/// Errors that only mean the network is not up yet. Right after the phone is unlocked or the app
+/// is reopened the first request often fails this way; giving up there is what sent people to
+/// the sign-in screen, so those loads are tried again a few times first.
+private func isNetworkNotReady(_ error: NSError) -> Bool {
+    guard error.domain == NSURLErrorDomain else { return false }
+    return [
+        NSURLErrorNotConnectedToInternet, NSURLErrorNetworkConnectionLost, NSURLErrorTimedOut,
+        NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorDNSLookupFailed,
+        NSURLErrorDataNotAllowed,
+    ].contains(error.code)
+}
 
 private let ssoLog = OSLog(subsystem: "com.apprewrite.npgo", category: "NPGoSSO")
 
@@ -146,6 +159,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
     private var probeGeneration = 0
     private var probeAttempt = 0
     private var autoClicks = 0
+    private var loadRetries = 0
 
     init(initialUrl: String, autoLogin: Bool, silent: Bool, clearNpgo: Bool) {
         self.initialUrl = isWebUrl(initialUrl) ? initialUrl : SsoScripts.siteUrl
@@ -367,6 +381,15 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let nsErr = error as NSError
         if nsErr.code == NSURLErrorCancelled { return }
+        if isNetworkNotReady(nsErr), loadRetries < 4, !destroyed, !delivered {
+            loadRetries += 1
+            let failing = (nsErr.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? URL(string: initialUrl)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2 * Double(loadRetries)) { [weak self] in
+                guard let self, !self.destroyed, !self.delivered, let url = failing else { return }
+                self.webView.load(URLRequest(url: url))
+            }
+            return
+        }
         if silent {
             closeCancelled()
             return
@@ -468,6 +491,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
     private var probeGeneration = 0
     private var pageGeneration = 0
     private var autoClicks = 0
+    private var loadRetries = 0
     private var autoClickLoop = false
     private var leftSite = false
     private var timeoutWork: DispatchWorkItem?
@@ -606,6 +630,15 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         let nsErr = error as NSError
         if nsErr.code == NSURLErrorCancelled { return }
+        if isNetworkNotReady(nsErr), loadRetries < 4, !done {
+            loadRetries += 1
+            let failing = (nsErr.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? URL(string: initialUrl)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2 * Double(loadRetries)) { [weak self] in
+                guard let self, !self.done, let url = failing else { return }
+                self.webView?.load(URLRequest(url: url))
+            }
+            return
+        }
         fail("load error \(nsErr.code)")
     }
 

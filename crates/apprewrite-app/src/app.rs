@@ -87,6 +87,8 @@ pub struct NpgoApp {
     motion: PageMotion,
     /// Last haptics preference sent to the platform.
     haptics_sent: Option<bool>,
+    /// The native iPhone Settings and Themes screens (iOS only).
+    native_settings: crate::native_settings::NativeSettings,
 }
 
 /// What kind of change brought the current screen in. Switching between the tab-bar pages
@@ -183,6 +185,7 @@ impl NpgoApp {
             nav_clearance: 0.0,
             motion: PageMotion::default(),
             haptics_sent: None,
+            native_settings: crate::native_settings::NativeSettings::default(),
         }
     }
 
@@ -299,6 +302,11 @@ impl NpgoApp {
             self.motion.kind = if from_top && to_top {
                 // Tab-bar pages are peers: no motion.
                 None
+            } else if crate::native_settings::is_native_screen(&screen)
+                || crate::native_settings::is_native_screen(seen_screen)
+            {
+                // UIKit slides its own Settings screens in and out.
+                None
             } else if screen == apprewrite_api::Screen::Notifications && depth > *seen_depth {
                 Some(MotionKind::Sheet)
             } else if *seen_screen == apprewrite_api::Screen::Notifications {
@@ -341,7 +349,8 @@ impl NpgoApp {
         let current = self.state.screen();
         let armed = !self.state.history().is_empty()
             && !widgets::is_top_level(current)
-            && *current != apprewrite_api::Screen::Notifications;
+            && *current != apprewrite_api::Screen::Notifications
+            && !crate::native_settings::is_native_screen(current);
         if self.motion.swipe_armed != Some(armed) {
             self.motion.swipe_armed = Some(armed);
             apprewrite_platform::set_swipe_back_enabled(armed);
@@ -1069,6 +1078,9 @@ impl eframe::App for NpgoApp {
         self.state.drain_replies();
         self.sync_barcode();
         self.handle_back(ui.ctx());
+        // The native Settings screens report their changes and are opened or closed to match
+        // the app's screen, before anything below reads it.
+        self.native_settings.sync(&mut self.state, ui.ctx());
 
         let wide = ui.available_width() >= 760.0;
         // iOS-style page motion: the whole page slides or fades as one layer. It runs before
@@ -1288,6 +1300,7 @@ impl eframe::App for NpgoApp {
         };
         if !ui.ctx().will_discard() {
             apprewrite_platform::set_native_nav(native_nav_state);
+            apprewrite_platform::set_sync_present(widgets::wants_synced_present(ui.ctx()));
         }
 
         if pull_refresh && !self.state.has_pending_work() && self.motion.sheet_drag.is_none() {

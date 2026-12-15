@@ -804,6 +804,21 @@ pub fn note_sheet_motion(ctx: &egui::Context) {
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(SCROLL_HOLD + 0.02));
 }
 
+/// Whether this frame must reach the screen in step with the native glass views: something is
+/// sliding, scrolling or being dragged. At rest the ordinary, non-blocking path is used, which
+/// also keeps a stalled display from ever holding the app up.
+pub fn wants_synced_present(ctx: &egui::Context) -> bool {
+    let now = ctx.input(|input| input.time);
+    let touching = ctx.input(|input| input.pointer.any_down());
+    GLASS.with(|glass| {
+        let glass = glass.borrow();
+        glass.moving
+            || now < glass.scrolling_until
+            || now < glass.sheet_until
+            || touching
+    })
+}
+
 /// Whether controls registered right now are drawn by egui instead of as live glass.
 fn standin_now(glass: &GlassFrame, now: f64) -> bool {
     now < glass.scrolling_until || (glass.sheet_start.is_some() && now < glass.sheet_until)
@@ -2924,8 +2939,9 @@ pub fn segmented(ui: &mut egui::Ui, labels: &[&str], selected: usize) -> Option<
         ui.next_widget_position(),
         Vec2::new(width, theme::TOUCH),
     );
-    // While the list scrolls the control is drawn by egui (see `note_scroll`).
-    let scrolling = scroll_standin(ui);
+    // While the list scrolls or a page slides the control is drawn by egui (see `note_scroll`);
+    // the look-alike is painted to match the native control so the swap is not noticeable.
+    let scrolling = scroll_standin(ui) || GLASS.with(|glass| glass.borrow().moving);
     if let Some(pick) = (!scrolling)
         .then(|| glass_segmented(ui, glass_id, glass_rect, labels, selected))
         .flatten()
@@ -2960,7 +2976,8 @@ fn glass_look_segmented(
     let slot = inner.width() / labels.len() as f32;
     let dark = theme::is_dark();
     let lens = if dark {
-        egui::Color32::from_white_alpha(38)
+        // Measured against the native control's thumb on this track (about 89,89,102).
+        egui::Color32::from_white_alpha(62)
     } else {
         egui::Color32::from_black_alpha(20)
     };
@@ -2979,14 +2996,11 @@ fn glass_look_segmented(
         if active {
             ui.painter().rect_filled(rect, pill, lens);
         }
-        let color = if active {
-            theme::text_strong()
-        } else {
-            theme::muted()
-        };
+        // The native control keeps every label at full strength; only the thumb marks the choice.
+        let color = theme::text_strong();
         let galley = ui
             .painter()
-            .layout_no_wrap((*label).to_owned(), theme::font_semi(13.0), color);
+            .layout_no_wrap((*label).to_owned(), theme::font_semi(14.0), color);
         ui.painter()
             .galley(rect.center() - galley.size() / 2.0, galley, color);
         if response.clicked() {
@@ -3693,6 +3707,49 @@ mod tests {
         assert!(segments[0].alpha < 0.0, "the page control above the sheet cannot be touched");
         assert!(segments[1].alpha > 0.0, "the sheet's own control is live");
         glass_begin_frame(false);
+    }
+
+    #[test]
+    fn segmented_controls_are_drawn_by_egui_while_a_page_slides_and_native_at_rest() {
+        let ctx = egui::Context::default();
+        let native_count = |moving: bool| -> usize {
+            glass_begin_frame(true);
+            set_page_moving(moving);
+            let mut output = ctx.run_ui(glass_input(), |ui| {
+                let _ = segmented(ui, &["System", "Light", "Dark"], 2);
+            });
+            output.textures_delta.clear();
+            let count = GLASS.with(|glass| glass.borrow().segments.len());
+            set_page_moving(false);
+            glass_begin_frame(false);
+            count
+        };
+        assert_eq!(native_count(true), 0, "no native control while the page slides");
+        assert_eq!(native_count(false), 1, "native glass once it rests");
+    }
+
+    #[test]
+    fn frames_are_tied_to_the_native_views_only_while_something_moves() {
+        let ctx = egui::Context::default();
+        let wanted = |moving: bool, scroll: bool| -> bool {
+            glass_begin_frame(true);
+            set_page_moving(moving);
+            let mut seen = false;
+            let mut output = ctx.run_ui(glass_input(), |ui| {
+                if scroll {
+                    note_scroll(ui.ctx());
+                }
+                seen = wants_synced_present(ui.ctx());
+            });
+            output.textures_delta.clear();
+            set_page_moving(false);
+            GLASS.with(|glass| glass.borrow_mut().scrolling_until = 0.0);
+            glass_begin_frame(false);
+            seen
+        };
+        assert!(!wanted(false, false), "at rest the ordinary path is used");
+        assert!(wanted(true, false), "a sliding page is tied to the native views");
+        assert!(wanted(false, true), "so is a scrolling list");
     }
 
     #[test]

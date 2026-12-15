@@ -1,0 +1,1118 @@
+import UIKit
+
+// MARK: - The native Settings and Themes screens
+//
+// Settings and Themes are real iPhone screens: a UINavigationController with a large title,
+// a grouped table, and the system's own switches, segmented controls and sliders. Every control
+// is therefore drawn by UIKit (Liquid Glass on iOS 26) exactly like Apple's own Settings, not
+// imitated in egui.
+//
+// Rust owns all state. It sends a JSON snapshot (open / update) and applies the changes this
+// file reports back with `npgo_ios_on_native_settings_event(key, value)`. Nothing here keeps a
+// setting of its own.
+//
+// The navigation controller sits above the egui view and below the tab bar. Its root is an
+// invisible placeholder with a hidden bar, so the page Settings was opened from shows through
+// while the screen slides in and while the finger drags it back out.
+
+@_cdecl("npgo_ios_open_native_settings")
+public func npgo_ios_open_native_settings(_ json: UnsafePointer<CChar>?) {
+    guard let json else { return }
+    let text = String(cString: json)
+    nativeSettingsOnMain { NativeSettings.shared.open(json: text) }
+}
+
+@_cdecl("npgo_ios_update_native_settings")
+public func npgo_ios_update_native_settings(_ json: UnsafePointer<CChar>?) {
+    guard let json else { return }
+    let text = String(cString: json)
+    nativeSettingsOnMain { NativeSettings.shared.update(json: text) }
+}
+
+@_cdecl("npgo_ios_close_native_settings")
+public func npgo_ios_close_native_settings() {
+    nativeSettingsOnMain { NativeSettings.shared.close() }
+}
+
+@_cdecl("npgo_ios_native_settings_style")
+public func npgo_ios_native_settings_style(
+    _ dark: Bool,
+    _ primary: UInt32,
+    _ background: UInt32,
+    _ surface: UInt32,
+    _ text: UInt32,
+    _ muted: UInt32,
+    _ divider: UInt32
+) {
+    let style = NativeSettingsTheme(
+        dark: dark,
+        primary: nativeSettingsColor(primary),
+        background: nativeSettingsColor(background),
+        surface: nativeSettingsColor(surface),
+        divider: nativeSettingsColor(divider)
+    )
+    nativeSettingsOnMain { NativeSettings.shared.apply(style: style) }
+}
+
+private func nativeSettingsOnMain(_ block: @escaping () -> Void) {
+    if Thread.isMainThread {
+        block()
+    } else {
+        DispatchQueue.main.async(execute: block)
+    }
+}
+
+private func nativeSettingsColor(_ hex: UInt32) -> UIColor {
+    UIColor(
+        red: CGFloat((hex >> 16) & 0xFF) / 255,
+        green: CGFloat((hex >> 8) & 0xFF) / 255,
+        blue: CGFloat(hex & 0xFF) / 255,
+        alpha: 1
+    )
+}
+
+private func nativeSettingsEmit(_ key: String, _ value: String) {
+    key.withCString { keyPointer in
+        value.withCString { valuePointer in
+            npgo_ios_on_native_settings_event(keyPointer, valuePointer)
+        }
+    }
+}
+
+/// The app's current theme, in the few places the system colours are not used.
+struct NativeSettingsTheme {
+    var dark: Bool
+    var primary: UIColor
+    var background: UIColor
+    var surface: UIColor
+    var divider: UIColor
+
+    static let fallback = NativeSettingsTheme(
+        dark: false,
+        primary: UIColor.systemBlue,
+        background: UIColor.systemGroupedBackground,
+        surface: UIColor.secondarySystemGroupedBackground,
+        divider: UIColor.separator
+    )
+}
+
+/// Values in the JSON snapshot, read leniently.
+struct NativeSettingsValues {
+    private(set) var raw: [String: Any]
+
+    init(json: String) {
+        if let data = json.data(using: .utf8),
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            raw = object
+        } else {
+            raw = [:]
+        }
+    }
+
+    /// Remember a value the user just set, until Rust's copy of it comes back.
+    mutating func set(_ key: String, _ value: Int) {
+        raw[key] = NSNumber(value: value)
+    }
+
+    func bool(_ key: String) -> Bool { (raw[key] as? NSNumber)?.boolValue ?? false }
+    func int(_ key: String, _ fallback: Int = 0) -> Int { (raw[key] as? NSNumber)?.intValue ?? fallback }
+    func string(_ key: String) -> String { raw[key] as? String ?? "" }
+    func double(_ key: String, _ fallback: Double) -> Double { (raw[key] as? NSNumber)?.doubleValue ?? fallback }
+    var themes: [[String: Any]] { raw["themes"] as? [[String: Any]] ?? [] }
+}
+
+final class NativeSettings: NSObject, UINavigationControllerDelegate {
+    static let shared = NativeSettings()
+
+    private var nav: UINavigationController?
+    private var placeholder: UIViewController?
+    private var settingsController: SettingsViewController?
+    private var themesController: ThemesViewController?
+    private var values = NativeSettingsValues(json: "{}")
+    private(set) var theme = NativeSettingsTheme.fallback
+    /// The page Rust last said is showing ("settings" or "colors").
+    private var reportedScreen = "settings"
+    private var openAttempts = 0
+    private var bottomInset: CGFloat = -1
+    /// True once a real page has been on screen; the placeholder showing before that is not a close.
+    private var sawContent = false
+
+    // MARK: From Rust
+
+    func apply(style: NativeSettingsTheme) {
+        theme = style
+        guard let nav else { return }
+        nav.overrideUserInterfaceStyle = style.dark ? .dark : .light
+        nav.view.tintColor = style.primary
+        settingsController?.applyStyle()
+        themesController?.applyStyle()
+    }
+
+    func open(json: String) {
+        values = NativeSettingsValues(json: json)
+        if nav != nil {
+            update(json: json)
+            return
+        }
+        guard let host = LiquidGlass.hostView(), let root = activeKeyWindow()?.rootViewController,
+              root.view === host
+        else {
+            // A full-screen sheet covers the app for the moment: try again shortly.
+            openAttempts += 1
+            guard openAttempts < 40 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                guard let self, self.nav == nil else { return }
+                self.open(json: json)
+            }
+            return
+        }
+        openAttempts = 0
+        let placeholder = UIViewController()
+        placeholder.title = "More"
+        placeholder.view.backgroundColor = .clear
+        let nav = UINavigationController(rootViewController: placeholder)
+        nav.delegate = self
+        nav.navigationBar.prefersLargeTitles = true
+        nav.setNavigationBarHidden(true, animated: false)
+        nav.view.backgroundColor = .clear
+        nav.overrideUserInterfaceStyle = theme.dark ? .dark : .light
+        nav.view.tintColor = theme.primary
+        root.addChild(nav)
+        nav.view.frame = host.bounds
+        nav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        host.addSubview(nav.view)
+        nav.didMove(toParent: root)
+        self.nav = nav
+        self.placeholder = placeholder
+        bottomInset = -1
+        sawContent = false
+        if let top = GlassNavBar.shared.barTop(in: host) {
+            clearBar(at: top, in: host)
+        }
+
+        let settings = SettingsViewController(values: values)
+        settingsController = settings
+        let wantsThemes = values.string("screen") == "colors"
+        reportedScreen = values.string("screen") == "colors" ? "colors" : "settings"
+        if wantsThemes {
+            nav.setViewControllers([placeholder, settings], animated: false)
+            nav.setNavigationBarHidden(false, animated: false)
+            pushThemes(animated: true)
+        } else {
+            nav.pushViewController(settings, animated: true)
+        }
+    }
+
+    func update(json: String) {
+        guard let nav else { return }
+        values = NativeSettingsValues(json: json)
+        settingsController?.apply(values: values)
+        themesController?.apply(values: values)
+        let screen = values.string("screen")
+        guard screen != reportedScreen else { return }
+        reportedScreen = screen
+        if screen == "colors", themesController == nil || nav.topViewController !== themesController {
+            if nav.topViewController === settingsController {
+                pushThemes(animated: true)
+            }
+        } else if screen == "settings", nav.topViewController === themesController {
+            nav.popViewController(animated: true)
+        }
+    }
+
+    /// Remove the screens at once (the app moved to another page, for example by a tab tap).
+    func close() {
+        guard nav != nil else { return }
+        tearDown()
+    }
+
+    // MARK: Layout, called by the tab bar each frame
+
+    /// Keep the screens just under the tab bar and clear of it, whatever was added to the app
+    /// view since.
+    func keepBelow(_ cover: UIView, in host: UIView, barTop: CGFloat) {
+        guard let nav else { return }
+        let view: UIView = nav.view
+        if view.superview !== host {
+            host.addSubview(view)
+        }
+        let subviews = host.subviews
+        if subviews.count < 2 || subviews[subviews.count - 2] !== view || subviews.last !== cover {
+            host.insertSubview(view, belowSubview: cover)
+        }
+        if view.frame != host.bounds {
+            view.frame = host.bounds
+        }
+        clearBar(at: barTop, in: host)
+    }
+
+    /// The bar floats over the bottom of the screen: the lists scroll up clear of it.
+    private func clearBar(at barTop: CGFloat, in host: UIView) {
+        guard let nav else { return }
+        let inset = max(0, host.bounds.height - barTop - host.safeAreaInsets.bottom)
+        if abs(inset - bottomInset) > 0.5 {
+            bottomInset = inset
+            nav.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: inset, right: 0)
+        }
+    }
+
+    // MARK: To Rust
+
+    func change(_ key: String, _ value: String) {
+        nativeSettingsEmit(key, value)
+    }
+
+    private func pushThemes(animated: Bool) {
+        guard let nav else { return }
+        let themes = themesController ?? ThemesViewController(values: values)
+        themesController = themes
+        nav.pushViewController(themes, animated: animated)
+    }
+
+    private func tearDown() {
+        guard let nav else { return }
+        nav.willMove(toParent: nil)
+        nav.view.removeFromSuperview()
+        nav.removeFromParent()
+        self.nav = nil
+        placeholder = nil
+        settingsController = nil
+        themesController = nil
+    }
+
+    // MARK: UINavigationControllerDelegate
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        willShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        // The placeholder at the root shows no bar; everything above it does.
+        navigationController.setNavigationBarHidden(viewController === placeholder, animated: animated)
+        // A swipe back that is let go early returns to the page it left: bring its bar back.
+        navigationController.transitionCoordinator?.notifyWhenInteractionChanges { [weak self, weak navigationController] context in
+            guard context.isCancelled, let navigationController,
+                  let from = context.viewController(forKey: .from)
+            else { return }
+            navigationController.setNavigationBarHidden(from === self?.placeholder, animated: true)
+        }
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        didShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        if viewController === placeholder {
+            // Swiped or tapped back out of Settings: the page underneath is already showing.
+            guard sawContent, navigationController.viewControllers.count == 1 else { return }
+            tearDown()
+            nativeSettingsEmit("closed", "")
+            return
+        }
+        sawContent = true
+        if viewController !== themesController {
+            // Back from Themes: it is gone for good.
+            themesController = nil
+        }
+        let screen = viewController === settingsController ? "settings" : "colors"
+        if screen != reportedScreen {
+            reportedScreen = screen
+            nativeSettingsEmit("screen", screen)
+        }
+    }
+}
+
+// MARK: - Settings
+
+private enum SettingsRowKind {
+    case toggle(key: String, title: String)
+    case segmented(key: String, title: String?, options: [String])
+    case slider(key: String, title: String, minKey: String, maxKey: String)
+    case themes
+    case preview
+    case action(event: String, title: String)
+    case info(title: String, detail: String)
+}
+
+private struct SettingsRow {
+    let id: String
+    let kind: SettingsRowKind
+}
+
+private struct SettingsSection {
+    let id: String
+    let header: String?
+    let footer: String?
+    let rows: [SettingsRow]
+}
+
+private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsSection] {
+    let hasGif = values.bool("has_gif")
+    let showPreview = values.bool("show_preview")
+    var splash: [SettingsRow] = [
+        SettingsRow(id: "show_preview", kind: .toggle(key: "show_preview", title: "Show preview")),
+    ]
+    if showPreview {
+        splash.append(SettingsRow(id: "preview", kind: .preview))
+    }
+    splash.append(
+        SettingsRow(id: "scale", kind: .slider(key: "scale", title: "Size", minKey: "scale_min", maxKey: "scale_max"))
+    )
+    if hasGif {
+        splash.append(SettingsRow(
+            id: "zoom",
+            kind: .slider(key: "zoom", title: "Picture zoom", minKey: "zoom_min", maxKey: "zoom_max")
+        ))
+    }
+    splash.append(SettingsRow(id: "replace", kind: .action(event: "splash_replace", title: "Replace…")))
+    if hasGif {
+        splash.append(SettingsRow(id: "default", kind: .action(event: "splash_default", title: "Use default")))
+    }
+    if values.int("scale", 100) != 100 {
+        splash.append(SettingsRow(id: "reset_size", kind: .action(event: "splash_reset_size", title: "Reset size")))
+    }
+    if hasGif && values.bool("picture_edited") {
+        splash.append(SettingsRow(
+            id: "reset_picture",
+            kind: .action(event: "splash_reset_picture", title: "Reset picture zoom")
+        ))
+    }
+    let storage = values.string("storage_dir")
+    let splashFooter: String
+    if !showPreview {
+        splashFooter = "Changes show on the Attendance page."
+    } else if hasGif {
+        splashFooter = "Pinch the preview to zoom the picture and drag it to move it."
+    } else {
+        splashFooter = "Pinch the preview to resize."
+    }
+    return [
+        SettingsSection(id: "appearance", header: "Appearance", footer: nil, rows: [
+            SettingsRow(id: "theme_choice", kind: .segmented(key: "theme_choice", title: nil, options: ["System", "Light", "Dark"])),
+            SettingsRow(id: "themes", kind: .themes),
+        ]),
+        SettingsSection(id: "display", header: nil, footer: "Haptics are light taps from the tab bar, controls and sliders.", rows: [
+            SettingsRow(id: "barcode_home", kind: .toggle(key: "barcode_home", title: "Barcode on Home")),
+            SettingsRow(id: "barcode_more", kind: .toggle(key: "barcode_more", title: "Barcode on More")),
+            SettingsRow(id: "haptics", kind: .toggle(key: "haptics", title: "Haptics")),
+        ]),
+        SettingsSection(id: "splash", header: "Attendance animation", footer: splashFooter, rows: splash),
+        SettingsSection(id: "signin", header: "Advanced", footer: "Try Software if the sign-in page stays black or freezes.", rows: [
+            SettingsRow(id: "rendering", kind: .segmented(key: "rendering", title: "Sign-in rendering", options: ["Auto", "Hardware", "Software"])),
+            SettingsRow(id: "direct_saml", kind: .toggle(key: "direct_saml", title: "Direct SAML refresh")),
+        ]),
+        SettingsSection(
+            id: "scan_qr", header: nil,
+            footer: "Finds small or distant class codes with an on-device neural detector. Each frame costs more, so leave it off unless scanning struggles.",
+            rows: [SettingsRow(id: "enhanced_qr", kind: .toggle(key: "enhanced_qr", title: "Enhanced QR detection"))]
+        ),
+        SettingsSection(
+            id: "scan_cam", header: nil,
+            footer: "Off by default. On: scans every frame, uses direct QRCodeReader with zero-copy buffer, sets a center AF/AE region, triggers AF on tap, and keeps analysis resolution at 1080p or higher.",
+            rows: [SettingsRow(id: "speedup_cam", kind: .toggle(key: "speedup_cam", title: "Experimental speedup-cam"))]
+        ),
+        SettingsSection(
+            id: "scan_decode", header: nil,
+            footer: "Off by default. On: tries a faster full-frame GlobalHistogramBinarizer pass before HybridBinarizer fallback.",
+            rows: [SettingsRow(id: "decode_speedup", kind: .toggle(key: "decode_speedup", title: "Experimental camera-decode speedup"))]
+        ),
+        SettingsSection(
+            id: "diagnostics", header: nil,
+            footer: values.bool("diagnostics") ? "Saved in \(storage)" : "Shows technical status lines on the app's screens.",
+            rows: [SettingsRow(id: "diagnostics", kind: .toggle(key: "diagnostics", title: "Diagnostic messages"))]
+        ),
+        SettingsSection(id: "about", header: "About", footer: nil, rows: [
+            SettingsRow(id: "about", kind: .info(title: "NP GO", detail: "Version \(values.string("version"))")),
+        ]),
+    ]
+}
+
+final class SettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
+    private var values: NativeSettingsValues
+    private var sections: [SettingsSection]
+    private let tableView = UITableView(frame: .zero, style: .insetGrouped)
+    /// Values being dragged right now (a slider or the preview), which win over Rust's copy
+    /// until the finger lets go.
+    private var live: [String: Int] = [:]
+    private weak var previewView: SplashPreviewView?
+
+    init(values: NativeSettingsValues) {
+        self.values = values
+        self.sections = buildSettingsSections(values)
+        super.init(nibName: nil, bundle: nil)
+        title = "Settings"
+        navigationItem.largeTitleDisplayMode = .always
+    }
+
+    /// The table is the page's whole view, so the large title follows its scrolling.
+    override func loadView() {
+        view = tableView
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        tableView.dataSource = self
+        tableView.delegate = self
+        tableView.cellLayoutMarginsFollowReadableWidth = true
+        tableView.keyboardDismissMode = .onDrag
+        tableView.register(SettingsToggleCell.self, forCellReuseIdentifier: "toggle")
+        tableView.register(SettingsSegmentedCell.self, forCellReuseIdentifier: "segmented")
+        tableView.register(SettingsSliderCell.self, forCellReuseIdentifier: "slider")
+        tableView.register(SettingsValueCell.self, forCellReuseIdentifier: "value")
+        tableView.register(SettingsActionCell.self, forCellReuseIdentifier: "action")
+        tableView.register(SettingsPreviewCell.self, forCellReuseIdentifier: "preview")
+        applyStyle()
+    }
+
+    func applyStyle() {
+        let theme = NativeSettings.shared.theme
+        guard isViewLoaded else { return }
+        tableView.backgroundColor = theme.background
+        tableView.separatorColor = theme.divider
+        for cell in tableView.visibleCells {
+            cell.backgroundColor = theme.surface
+            (cell as? SettingsActionCell)?.applyTint(theme.primary)
+            (cell as? SettingsValueCell)?.applyDot(theme.primary, from: values)
+        }
+        refreshPreview()
+    }
+
+    /// Take a new snapshot: rows that appear or disappear fade in and out, and the rest are
+    /// refreshed in place, so a switch that was just flipped is never rebuilt under the finger.
+    func apply(values newValues: NativeSettingsValues) {
+        values = newValues
+        let fresh = buildSettingsSections(newValues)
+        guard isViewLoaded, tableView.window != nil, fresh.count == sections.count else {
+            sections = fresh
+            if isViewLoaded {
+                tableView.reloadData()
+            }
+            return
+        }
+        var deletions: [IndexPath] = []
+        var insertions: [IndexPath] = []
+        for (index, section) in fresh.enumerated() {
+            let oldIds = sections[index].rows.map { $0.id }
+            let newIds = section.rows.map { $0.id }
+            for (row, id) in oldIds.enumerated() where !newIds.contains(id) {
+                deletions.append(IndexPath(row: row, section: index))
+            }
+            for (row, id) in newIds.enumerated() where !oldIds.contains(id) {
+                insertions.append(IndexPath(row: row, section: index))
+            }
+        }
+        let footersChanged = zip(sections, fresh).contains { $0.footer != $1.footer }
+        let oldSections = sections
+        sections = fresh
+        if !deletions.isEmpty || !insertions.isEmpty {
+            tableView.performBatchUpdates({
+                self.tableView.deleteRows(at: deletions, with: .fade)
+                self.tableView.insertRows(at: insertions, with: .fade)
+            }, completion: nil)
+        }
+        for indexPath in tableView.indexPathsForVisibleRows ?? [] {
+            guard let cell = tableView.cellForRow(at: indexPath), indexPath.section < sections.count,
+                  indexPath.row < sections[indexPath.section].rows.count
+            else { continue }
+            configure(cell, with: sections[indexPath.section].rows[indexPath.row])
+        }
+        if footersChanged {
+            for index in 0..<sections.count where oldSections[index].footer != sections[index].footer {
+                if let footer = tableView.footerView(forSection: index) {
+                    footer.textLabel?.text = sections[index].footer
+                    footer.textLabel?.sizeToFit()
+                }
+            }
+            UIView.performWithoutAnimation {
+                self.tableView.beginUpdates()
+                self.tableView.endUpdates()
+            }
+        }
+    }
+
+    // MARK: Live editing
+
+    private func effective(_ key: String, _ fallback: Int) -> Int {
+        live[key] ?? values.int(key, fallback)
+    }
+
+    /// Show the current (possibly mid-drag) size, zoom and position in the preview.
+    private func refreshPreview() {
+        guard let preview = previewView else { return }
+        let theme = NativeSettings.shared.theme
+        preview.stage = CGSize(
+            width: CGFloat(max(values.double("stage_w", 390), 1)),
+            height: CGFloat(max(values.double("stage_h", 640), 1))
+        )
+        preview.accent = theme.primary
+        preview.customPicture = values.bool("has_gif")
+        preview.scalePercent = effective("scale", 100)
+        preview.zoomPercent = effective("zoom", 100)
+        preview.panX = effective("pan_x", 0)
+        preview.panY = effective("pan_y", 0)
+    }
+
+    /// Move the sliders along while the preview is pinched.
+    private func refreshSliders() {
+        for indexPath in tableView.indexPathsForVisibleRows ?? [] {
+            guard indexPath.section < sections.count, indexPath.row < sections[indexPath.section].rows.count,
+                  case .slider = sections[indexPath.section].rows[indexPath.row].kind,
+                  let cell = tableView.cellForRow(at: indexPath)
+            else { continue }
+            configure(cell, with: sections[indexPath.section].rows[indexPath.row])
+        }
+    }
+
+    /// The finger left the preview: save what it changed.
+    private func commitLive() {
+        let changes = live
+        live.removeAll()
+        for (key, value) in changes where key != "pan_x" && key != "pan_y" {
+            values.set(key, value)
+            NativeSettings.shared.change(key, String(value))
+        }
+        if changes["pan_x"] != nil || changes["pan_y"] != nil {
+            let x = changes["pan_x"] ?? values.int("pan_x", 0)
+            let y = changes["pan_y"] ?? values.int("pan_y", 0)
+            values.set("pan_x", x)
+            values.set("pan_y", y)
+            NativeSettings.shared.change("pan", "\(x),\(y)")
+        }
+        refreshPreview()
+        refreshSliders()
+    }
+
+    func tableView(_ tableView: UITableView, heightForRowAt indexPath: IndexPath) -> CGFloat {
+        guard case .preview = sections[indexPath.section].rows[indexPath.row].kind else {
+            return UITableView.automaticDimension
+        }
+        let stageWidth = max(values.double("stage_w", 390), 1)
+        let stageHeight = max(values.double("stage_h", 640), 1)
+        let available = tableView.bounds.width - 72
+        var width = min(max(available * 0.6, 120), 240)
+        var height = width * CGFloat(stageHeight / stageWidth)
+        if height > 360 {
+            width *= 360 / height
+            height = 360
+        }
+        // The phone's bezel and some air above and below.
+        return height + 10 + 24
+    }
+
+    // MARK: Table
+
+    func numberOfSections(in tableView: UITableView) -> Int { sections.count }
+
+    func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
+        sections[section].rows.count
+    }
+
+    func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        sections[section].header
+    }
+
+    func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
+        sections[section].footer
+    }
+
+    func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+        let row = sections[indexPath.section].rows[indexPath.row]
+        let identifier: String
+        switch row.kind {
+        case .toggle: identifier = "toggle"
+        case .segmented: identifier = "segmented"
+        case .slider: identifier = "slider"
+        case .preview: identifier = "preview"
+        case .themes, .info: identifier = "value"
+        case .action: identifier = "action"
+        }
+        let cell = tableView.dequeueReusableCell(withIdentifier: identifier, for: indexPath)
+        configure(cell, with: row)
+        return cell
+    }
+
+    private func configure(_ cell: UITableViewCell, with row: SettingsRow) {
+        let theme = NativeSettings.shared.theme
+        cell.backgroundColor = theme.surface
+        switch row.kind {
+        case let .toggle(key, title):
+            guard let cell = cell as? SettingsToggleCell else { return }
+            cell.textLabel?.text = title
+            let on = values.bool(key)
+            if cell.toggle.isOn != on {
+                cell.toggle.setOn(on, animated: cell.window != nil)
+            }
+            cell.onChange = { value in
+                NativeSettings.shared.change(key, value ? "1" : "0")
+            }
+        case let .segmented(key, title, options):
+            guard let cell = cell as? SettingsSegmentedCell else { return }
+            cell.configure(title: title, options: options)
+            let index = min(max(values.int(key), 0), options.count - 1)
+            if cell.control.selectedSegmentIndex != index {
+                cell.control.selectedSegmentIndex = index
+            }
+            cell.onChange = { value in
+                Haptics.selection()
+                NativeSettings.shared.change(key, String(value))
+            }
+        case let .slider(key, title, minKey, maxKey):
+            guard let cell = cell as? SettingsSliderCell else { return }
+            cell.configure(
+                title: title,
+                minimum: values.int(minKey, 0),
+                maximum: values.int(maxKey, 100),
+                value: effective(key, 100)
+            )
+            cell.onLive = { [weak self] value in
+                self?.live[key] = value
+                self?.refreshPreview()
+            }
+            cell.onCommit = { [weak self] value in
+                self?.live[key] = nil
+                self?.values.set(key, value)
+                NativeSettings.shared.change(key, String(value))
+                self?.refreshPreview()
+            }
+        case .preview:
+            guard let cell = cell as? SettingsPreviewCell else { return }
+            previewView = cell.preview
+            cell.preview.onBegin = nil
+            cell.preview.onChange = { [weak self] key, value in
+                self?.live[key] = value
+                self?.refreshSliders()
+            }
+            cell.preview.onEnd = { [weak self] in
+                self?.commitLive()
+            }
+            refreshPreview()
+        case .themes:
+            guard let cell = cell as? SettingsValueCell else { return }
+            cell.textLabel?.text = "Themes"
+            cell.detailTextLabel?.text = values.string("color_theme_name")
+            cell.accessoryType = .disclosureIndicator
+            cell.selectionStyle = .default
+            cell.applyDot(theme.primary, from: values)
+        case let .info(title, detail):
+            guard let cell = cell as? SettingsValueCell else { return }
+            cell.textLabel?.text = title
+            cell.detailTextLabel?.text = detail
+            cell.accessoryType = .none
+            cell.selectionStyle = .none
+            cell.imageView?.image = nil
+        case let .action(_, title):
+            guard let cell = cell as? SettingsActionCell else { return }
+            cell.textLabel?.text = title
+            cell.applyTint(theme.primary)
+        }
+    }
+
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        tableView.deselectRow(at: indexPath, animated: true)
+        let row = sections[indexPath.section].rows[indexPath.row]
+        switch row.kind {
+        case .themes:
+            Haptics.light()
+            NativeSettings.shared.change("screen", "colors")
+        case let .action(event, _):
+            Haptics.light()
+            NativeSettings.shared.change(event, "")
+        default:
+            break
+        }
+    }
+
+    func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
+        switch sections[indexPath.section].rows[indexPath.row].kind {
+        case .themes, .action: return true
+        default: return false
+        }
+    }
+}
+
+// MARK: Cells
+
+final class SettingsToggleCell: UITableViewCell {
+    let toggle = UISwitch()
+    var onChange: ((Bool) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .default, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        accessoryView = toggle
+        textLabel?.numberOfLines = 0
+        toggle.addTarget(self, action: #selector(changed), for: .valueChanged)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    @objc private func changed() {
+        onChange?(toggle.isOn)
+    }
+}
+
+final class SettingsSegmentedCell: UITableViewCell {
+    let control = UISegmentedControl()
+    private let titleLabel = UILabel()
+    var onChange: ((Int) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .default, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        titleLabel.font = UIFont.preferredFont(forTextStyle: .body)
+        titleLabel.textColor = .label
+        let stack = UIStackView(arrangedSubviews: [titleLabel, control])
+        stack.axis = .vertical
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        let margins = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 11),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -11),
+            stack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+        ])
+        control.addTarget(self, action: #selector(changed), for: .valueChanged)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func configure(title: String?, options: [String]) {
+        titleLabel.text = title
+        titleLabel.isHidden = title == nil
+        if control.numberOfSegments != options.count {
+            control.removeAllSegments()
+            for (index, option) in options.enumerated() {
+                control.insertSegment(withTitle: option, at: index, animated: false)
+            }
+        }
+    }
+
+    @objc private func changed() {
+        onChange?(control.selectedSegmentIndex)
+    }
+}
+
+final class SettingsSliderCell: UITableViewCell {
+    private let titleLabel = UILabel()
+    private let valueLabel = UILabel()
+    private let slider = UISlider()
+    private var lastStep = Int.min
+    var onLive: ((Int) -> Void)?
+    var onCommit: ((Int) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .default, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        titleLabel.font = UIFont.preferredFont(forTextStyle: .body)
+        titleLabel.textColor = .label
+        valueLabel.font = UIFont.monospacedDigitSystemFont(
+            ofSize: UIFont.preferredFont(forTextStyle: .body).pointSize, weight: .regular
+        )
+        valueLabel.textColor = .secondaryLabel
+        valueLabel.textAlignment = .right
+        valueLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let top = UIStackView(arrangedSubviews: [titleLabel, valueLabel])
+        top.axis = .horizontal
+        let stack = UIStackView(arrangedSubviews: [top, slider])
+        stack.axis = .vertical
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        let margins = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 11),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -11),
+            stack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+        ])
+        slider.isContinuous = true
+        slider.addTarget(self, action: #selector(moved), for: .valueChanged)
+        slider.addTarget(self, action: #selector(released), for: [.touchUpInside, .touchUpOutside, .touchCancel])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func configure(title: String, minimum: Int, maximum: Int, value: Int) {
+        titleLabel.text = title
+        slider.minimumValue = Float(minimum)
+        slider.maximumValue = Float(maximum)
+        // A finger on the slider owns its value; Rust's copy catches up when it lets go.
+        if !slider.isTracking {
+            slider.value = Float(value)
+            valueLabel.text = "\(value)%"
+            lastStep = value
+        }
+    }
+
+    private func step() -> Int {
+        let snapped = (slider.value / 5).rounded() * 5
+        return Int(min(max(snapped, slider.minimumValue), slider.maximumValue))
+    }
+
+    @objc private func moved() {
+        let now = step()
+        guard now != lastStep else { return }
+        lastStep = now
+        valueLabel.text = "\(now)%"
+        Haptics.selection()
+        onLive?(now)
+    }
+
+    @objc private func released() {
+        let now = step()
+        slider.setValue(Float(now), animated: true)
+        valueLabel.text = "\(now)%"
+        lastStep = now
+        onCommit?(now)
+    }
+}
+
+final class SettingsPreviewCell: UITableViewCell {
+    let preview = SplashPreviewView()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .default, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        contentView.addSubview(preview)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        // The row is as tall as the phone plus air; the phone has the stage's proportions.
+        let height = max(contentView.bounds.height - 24, 20)
+        let stage = preview.stage
+        let screenHeight = height - 10
+        let screenWidth = screenHeight * stage.width / max(stage.height, 1)
+        preview.frame = CGRect(
+            x: (contentView.bounds.width - (screenWidth + 10)) / 2, y: 12,
+            width: screenWidth + 10, height: height
+        )
+    }
+}
+
+final class SettingsValueCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .value1, reuseIdentifier: reuseIdentifier)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    /// The little colour dot in front of the Themes row.
+    func applyDot(_ color: UIColor, from values: NativeSettingsValues) {
+        guard textLabel?.text == "Themes" else { return }
+        let size = CGSize(width: 22, height: 22)
+        let image = UIGraphicsImageRenderer(size: size).image { _ in
+            color.setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+        }
+        imageView?.image = image
+    }
+}
+
+final class SettingsActionCell: UITableViewCell {
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .default, reuseIdentifier: reuseIdentifier)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func applyTint(_ color: UIColor) {
+        textLabel?.textColor = color
+    }
+}
+
+// MARK: - Themes
+
+final class ThemesViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
+    private var values: NativeSettingsValues
+    private let collectionView: UICollectionView
+
+    init(values: NativeSettingsValues) {
+        self.values = values
+        let layout = UICollectionViewFlowLayout()
+        layout.minimumInteritemSpacing = 10
+        layout.minimumLineSpacing = 10
+        layout.sectionInset = UIEdgeInsets(top: 12, left: 16, bottom: 24, right: 16)
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        super.init(nibName: nil, bundle: nil)
+        title = "Themes"
+        navigationItem.largeTitleDisplayMode = .always
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func loadView() {
+        view = collectionView
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.alwaysBounceVertical = true
+        collectionView.register(ThemeTileCell.self, forCellWithReuseIdentifier: "tile")
+        applyStyle()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        collectionView.collectionViewLayout.invalidateLayout()
+    }
+
+    func applyStyle() {
+        guard isViewLoaded else { return }
+        collectionView.backgroundColor = NativeSettings.shared.theme.background
+        for case let cell as ThemeTileCell in collectionView.visibleCells {
+            cell.applyStyle(NativeSettings.shared.theme)
+        }
+    }
+
+    func apply(values newValues: NativeSettingsValues) {
+        let changed = newValues.themes.count != values.themes.count
+        values = newValues
+        guard isViewLoaded else { return }
+        if changed {
+            collectionView.reloadData()
+            return
+        }
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            if let cell = collectionView.cellForItem(at: indexPath) as? ThemeTileCell {
+                configure(cell, at: indexPath.item)
+            }
+        }
+    }
+
+    private func configure(_ cell: ThemeTileCell, at index: Int) {
+        let themes = values.themes
+        guard index < themes.count else { return }
+        let entry = themes[index]
+        let id = entry["id"] as? String ?? ""
+        cell.configure(
+            name: entry["name"] as? String ?? "",
+            light: nativeSettingsColor(UInt32((entry["light"] as? NSNumber)?.uint32Value ?? 0)),
+            dark: nativeSettingsColor(UInt32((entry["dark"] as? NSNumber)?.uint32Value ?? 0)),
+            selected: id == values.string("color_theme"),
+            theme: NativeSettings.shared.theme
+        )
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        values.themes.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "tile", for: indexPath)
+        if let tile = cell as? ThemeTileCell {
+            configure(tile, at: indexPath.item)
+        }
+        return cell
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        let themes = values.themes
+        guard indexPath.item < themes.count, let id = themes[indexPath.item]["id"] as? String else { return }
+        if id != values.string("color_theme") {
+            Haptics.selection()
+            NativeSettings.shared.change("color_theme", id)
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        layout collectionViewLayout: UICollectionViewLayout,
+        sizeForItemAt indexPath: IndexPath
+    ) -> CGSize {
+        let columns: CGFloat = collectionView.bounds.width > 600 ? 5 : 3
+        let insets: CGFloat = 32
+        let gaps = 10 * (columns - 1)
+        let width = floor((collectionView.bounds.width - insets - gaps) / columns)
+        return CGSize(width: max(width, 60), height: 100)
+    }
+}
+
+final class ThemeTileCell: UICollectionViewCell {
+    private let swatch = UIView()
+    private let lightHalf = UIView()
+    private let darkHalf = UIView()
+    private let nameLabel = UILabel()
+    private let check = UIImageView()
+    private var chosen = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.layer.cornerRadius = 16
+        contentView.layer.cornerCurve = .continuous
+        swatch.layer.cornerRadius = 9
+        swatch.layer.cornerCurve = .continuous
+        swatch.clipsToBounds = true
+        swatch.addSubview(lightHalf)
+        swatch.addSubview(darkHalf)
+        nameLabel.font = UIFont.systemFont(ofSize: 12, weight: .semibold)
+        nameLabel.textAlignment = .center
+        nameLabel.numberOfLines = 2
+        nameLabel.textColor = .label
+        check.image = UIImage(systemName: "checkmark.circle.fill")
+        check.backgroundColor = .white
+        check.layer.cornerRadius = 9
+        check.isHidden = true
+        contentView.addSubview(swatch)
+        contentView.addSubview(nameLabel)
+        contentView.addSubview(check)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let bounds = contentView.bounds
+        swatch.frame = CGRect(x: 10, y: 10, width: bounds.width - 20, height: 38)
+        lightHalf.frame = CGRect(x: 0, y: 0, width: swatch.bounds.width / 2, height: swatch.bounds.height)
+        darkHalf.frame = CGRect(
+            x: swatch.bounds.width / 2, y: 0,
+            width: swatch.bounds.width / 2, height: swatch.bounds.height
+        )
+        nameLabel.frame = CGRect(x: 6, y: 52, width: bounds.width - 12, height: bounds.height - 58)
+        check.frame = CGRect(x: swatch.frame.maxX - 22, y: swatch.frame.minY + 4, width: 18, height: 18)
+    }
+
+    func configure(name: String, light: UIColor, dark: UIColor, selected: Bool, theme: NativeSettingsTheme) {
+        nameLabel.text = name
+        lightHalf.backgroundColor = light
+        darkHalf.backgroundColor = dark
+        chosen = selected
+        check.isHidden = !selected
+        applyStyle(theme)
+    }
+
+    func applyStyle(_ theme: NativeSettingsTheme) {
+        check.tintColor = theme.primary
+        contentView.backgroundColor = chosen ? theme.primary.withAlphaComponent(0.14) : theme.surface
+        contentView.layer.borderWidth = chosen ? 2 : 1
+        contentView.layer.borderColor = (chosen ? theme.primary : theme.divider).cgColor
+    }
+}

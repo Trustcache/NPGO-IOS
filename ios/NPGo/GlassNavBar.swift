@@ -101,6 +101,8 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         fadeIn(view)
         // A sheet lies over the bar: it is cut off at the sheet's top edge.
         applyCover(config.clipY, to: view, host: host)
+        // The native Settings screens sit just under the bar and scroll clear of it.
+        NativeSettings.shared.keepBelow(cover, in: host, barTop: view.convert(view.bounds, to: host).minY)
         // The cover moves every frame of a sheet; it must not re-run the work below.
         var stable = config
         stable.clipY = 0
@@ -118,6 +120,13 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         }
         wantedSelection = config.selected
         showWantedSelection(on: view)
+    }
+
+    /// Where the bar's top edge is in `host`, or nil while it is not showing.
+    func barTop(in host: UIView) -> CGFloat? {
+        guard let bar, bar.superview != nil, !bar.isHidden else { return nil }
+        let frame = bar.convert(bar.bounds, to: host)
+        return frame.height > 0 ? frame.minY : nil
     }
 
     /// The bar lives inside this plain view, which cuts it off at the top edge of a sheet lying

@@ -155,7 +155,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
                 );
                 let version = ui.add(
                     egui::Label::new(
-                        egui::RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
+                        egui::RichText::new(format!("Version {}", crate::native_settings::display_version()))
                             .font(theme::font_body(12.0))
                             .color(theme::muted()),
                     )

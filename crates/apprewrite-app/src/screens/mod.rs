@@ -2,7 +2,7 @@
 
 mod attendance;
 mod balance;
-mod dance;
+pub(crate) mod dance;
 mod diagnostics;
 mod ecard;
 mod exams;
@@ -60,6 +60,12 @@ pub(crate) fn default_ui(
         Screen::McDetail => mc::detail(ui, state),
         Screen::McSubmit => mc::submit(ui, state),
         Screen::More => more::ui(ui, state, barcode),
+        // On iOS these two are drawn by UIKit above the app; the page they were opened from
+        // stays underneath so the swipe back out of them has something to reveal.
+        Screen::Settings | Screen::Colors if crate::native_settings::is_native_screen(state.screen()) => {
+            let _ = more::ui(ui, state, barcode);
+            None
+        }
         Screen::Settings => settings::ui(ui, state),
         Screen::Colors => settings::colors(ui, state),
         Screen::Diagnostics => diagnostics::ui(ui, state),

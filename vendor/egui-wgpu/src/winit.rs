@@ -643,6 +643,11 @@ impl Painter {
                         // The frame is skipped, but ask for another so the screen never
                         // stays on a stale picture; the wait itself throttles this.
                         if matches!(other, wgpu::CurrentSurfaceTexture::Timeout) {
+                            #[cfg(target_os = "ios")]
+                            // SAFETY: plain call into the app's Swift side, on the UI thread.
+                            unsafe {
+                                npgo_ios_drawable_stalled();
+                            }
                             self.context.request_repaint_of(viewport_id);
                         }
                     }
@@ -829,4 +834,11 @@ impl Painter {
     pub fn destroy(&mut self) {
         // TODO(emilk): something here?
     }
+}
+
+#[cfg(target_os = "ios")]
+unsafe extern "C" {
+    /// Swift: the display did not give back a drawable in time; stop synchronising frames with
+    /// the native views for a few seconds.
+    fn npgo_ios_drawable_stalled();
 }
