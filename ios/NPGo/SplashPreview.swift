@@ -350,7 +350,7 @@ final class SplashPreviewView: UIView, UIGestureRecognizerDelegate {
         }
     }
 
-    func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         if gestureRecognizer is UIPanGestureRecognizer {
             // A plain drag only moves a zoomed custom picture; otherwise the list scrolls.
             return customPicture && zoomPercent > 100
