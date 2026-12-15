@@ -88,6 +88,10 @@ unsafe extern "C" {
         dark: bool,
     );
     fn npgo_ios_set_haptics_enabled(enabled: bool);
+    fn npgo_ios_set_face_id_lock(enabled: bool);
+    fn npgo_ios_pick_profile_picture() -> bool;
+    fn npgo_ios_remove_profile_picture() -> bool;
+    fn npgo_ios_show_library(visible: bool, dark: bool);
     fn npgo_ios_haptic(kind: i32);
     fn npgo_ios_system_font(buffer: *mut u8, capacity: usize) -> usize;
     #[allow(clippy::too_many_arguments)]
@@ -131,6 +135,7 @@ static WEB_SESSION: Mutex<Option<WebSession>> = Mutex::new(None);
 static SSO_CANCELLED: Mutex<bool> = Mutex::new(false);
 static RESUMED: AtomicBool = AtomicBool::new(false);
 static SPLASH_GIF_CHANGED: AtomicBool = AtomicBool::new(false);
+static PROFILE_PICTURE_CHANGED: AtomicBool = AtomicBool::new(false);
 static MC_TICKET: AtomicI64 = AtomicI64::new(1);
 static MC_PICK: Mutex<Option<(i64, super::McPick)>> = Mutex::new(None);
 static MC_SAVE_TICKET: AtomicI64 = AtomicI64::new(1);
@@ -554,6 +559,12 @@ pub extern "C" fn npgo_ios_on_sso_cancelled() {
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_profile_picture_changed() {
+    PROFILE_PICTURE_CHANGED.store(true, Ordering::Release);
+    super::wake_ui();
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn npgo_ios_on_splash_gif_changed() {
     SPLASH_GIF_CHANGED.store(true, Ordering::Release);
     super::wake_ui();
@@ -668,6 +679,7 @@ fn symbol_name(symbol: GlassSymbol) -> &'static std::ffi::CStr {
         GlassSymbol::Bell => c"bell",
         GlassSymbol::More => c"ellipsis",
         GlassSymbol::Close => c"xmark",
+        GlassSymbol::Scan => c"qrcode.viewfinder",
     }
 }
 
@@ -1106,6 +1118,40 @@ pub fn set_glass_backdrop(backdrop: Option<GlassBackdrop>, dark: bool) {
 pub fn set_haptics_enabled(enabled: bool) {
     // SAFETY: plain boolean argument.
     unsafe { npgo_ios_set_haptics_enabled(enabled) };
+}
+
+/// Ask for Face ID (or the passcode) before the app shows anything, or stop asking.
+pub fn set_face_id_lock(enabled: bool) {
+    // SAFETY: plain boolean argument.
+    unsafe { npgo_ios_set_face_id_lock(enabled) };
+}
+
+/// Open the photo picker, then the screen where the picture is moved and zoomed inside the
+/// circle. Swift saves the result and reports it with `take_profile_picture_changed`.
+pub fn pick_profile_picture() -> Result<(), String> {
+    // SAFETY: no arguments, called on the UI thread.
+    if unsafe { npgo_ios_pick_profile_picture() } {
+        Ok(())
+    } else {
+        Err("Could not open the photo picker.".to_owned())
+    }
+}
+
+/// Delete the saved profile picture.
+pub fn remove_profile_picture() {
+    // SAFETY: no arguments, called on the UI thread.
+    let _ = unsafe { npgo_ios_remove_profile_picture() };
+}
+
+/// True once after the profile picture was saved or removed.
+pub fn take_profile_picture_changed() -> bool {
+    PROFILE_PICTURE_CHANGED.swap(false, Ordering::AcqRel)
+}
+
+/// Show (or hide) the native Library page between the status bar and the tab bar.
+pub fn show_native_library(visible: bool, dark: bool) {
+    // SAFETY: plain values, called on the UI thread.
+    unsafe { npgo_ios_show_library(visible, dark) };
 }
 
 /// Fire one haptic (does nothing while haptics are off).

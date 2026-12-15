@@ -87,6 +87,8 @@ pub struct NpgoApp {
     motion: PageMotion,
     /// Last haptics preference sent to the platform.
     haptics_sent: Option<bool>,
+    /// Last Face ID lock preference sent to the platform.
+    face_id_sent: Option<bool>,
     /// The native iPhone Settings and Themes screens (iOS only).
     native_settings: crate::native_settings::NativeSettings,
 }
@@ -185,6 +187,7 @@ impl NpgoApp {
             nav_clearance: 0.0,
             motion: PageMotion::default(),
             haptics_sent: None,
+            face_id_sent: None,
             native_settings: crate::native_settings::NativeSettings::default(),
         }
     }
@@ -504,6 +507,7 @@ impl NpgoApp {
             let mut at_top = true;
             let salt = screen.clone();
             state.with_screen_shown(screen, |state| {
+                screens::pinned_ui(ui, state);
                 widgets::PullRefresh::body(
                     ui,
                     ("screen_scroll", &salt),
@@ -948,6 +952,10 @@ impl NpgoApp {
             service: state,
             palette: theme::palette(),
         };
+        screens::pinned_ui(ui, cx.service);
+        if *cx.service.screen() != screen {
+            ui.ctx().request_discard("the page changed");
+        }
         let (_, triggered) = widgets::PullRefresh::body(
             ui,
             ("screen_scroll", scroll_id),
@@ -991,15 +999,18 @@ impl NpgoApp {
             self.haptics_sent = Some(haptics);
             apprewrite_platform::set_haptics_enabled(haptics);
         }
+        // The Face ID lock follows its setting (sent only when it changes).
+        let face_id = self.state.face_id_lock();
+        if self.face_id_sent != Some(face_id) {
+            self.face_id_sent = Some(face_id);
+            apprewrite_platform::set_face_id_lock(face_id);
+        }
         // Glass controls and the glass skin follow the Style setting.
         widgets::glass_begin_frame(self.glass_on());
         // Taps on the native bottom bar arrive as a tab index.
         if let Some(index) = apprewrite_platform::take_native_nav_tap() {
             match widgets::nav_action_for_index(index) {
                 Some(widgets::NavAction::Screen(screen)) => self.state.switch_tab(screen),
-                Some(widgets::NavAction::ScanAttendance) => {
-                    screens::scan_attendance(&mut self.state)
-                }
                 None => {}
             }
         }
@@ -1038,6 +1049,9 @@ impl NpgoApp {
         // all the UI needs is a reload once the picker reports back.
         if apprewrite_platform::take_splash_gif_changed() {
             self.state.reload_splash_gif();
+        }
+        if apprewrite_platform::take_profile_picture_changed() {
+            self.state.reload_profile_picture();
         }
     }
 }
@@ -1081,6 +1095,7 @@ impl eframe::App for NpgoApp {
         // The native Settings screens report their changes and are opened or closed to match
         // the app's screen, before anything below reads it.
         self.native_settings.sync(&mut self.state, ui.ctx());
+        self.native_settings.sync_library(&self.state);
 
         let wide = ui.available_width() >= 760.0;
         // iOS-style page motion: the whole page slides or fades as one layer. It runs before
@@ -1314,7 +1329,6 @@ impl eframe::App for NpgoApp {
         if let Some(action) = nav_action {
             match action {
                 widgets::NavAction::Screen(screen) => self.state.navigate(screen),
-                widgets::NavAction::ScanAttendance => screens::scan_attendance(&mut self.state),
             }
         }
         self.update_prompt(ui.ctx());

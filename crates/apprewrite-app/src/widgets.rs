@@ -38,13 +38,10 @@ pub enum HeaderAction {
     Refresh,
 }
 
-/// What a bottom-navigation tap should do. `ScanAttendance` is not a screen:
-/// it opens the platform QR scanner and lands on Attendance once a code is
-/// accepted, so the scanner never becomes a dead tab.
+/// What a bottom-navigation tap should do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NavAction {
     Screen(Screen),
-    ScanAttendance,
 }
 
 /// Pull-to-refresh observes the pointer without claiming the scroll area's drag.
@@ -683,6 +680,7 @@ pub fn paint_chevron(ctx: &egui::Context, painter: &egui::Painter, center: egui:
 const GLASS_BACK: u32 = 1;
 const GLASS_RIGHT: u32 = 2;
 const GLASS_BELL: u32 = 3;
+const GLASS_SCAN: u32 = 4;
 
 #[derive(Default)]
 struct GlassFrame {
@@ -721,6 +719,8 @@ struct GlassFrame {
     /// Egui time until which a moving sheet's own controls are drawn by egui. The page under
     /// the sheet stands still, so its controls stay native glass the whole time.
     sheet_until: f64,
+    /// Controls being drawn now belong to the fixed part of a page: scrolling never moves them.
+    pinned: bool,
 }
 
 /// Where the page in front sits (screen points) and how dark the page behind is (0..=1).
@@ -821,7 +821,13 @@ pub fn wants_synced_present(ctx: &egui::Context) -> bool {
 
 /// Whether controls registered right now are drawn by egui instead of as live glass.
 fn standin_now(glass: &GlassFrame, now: f64) -> bool {
-    now < glass.scrolling_until || (glass.sheet_start.is_some() && now < glass.sheet_until)
+    (now < glass.scrolling_until && !glass.pinned)
+        || (glass.sheet_start.is_some() && now < glass.sheet_until)
+}
+
+/// Mark the controls drawn next as pinned (not moved by scrolling) until called with `false`.
+pub fn set_pinned(pinned: bool) {
+    GLASS.with(|glass| glass.borrow_mut().pinned = pinned);
 }
 
 /// How long after the last scroll movement the egui look-alikes stay.
@@ -1185,7 +1191,7 @@ pub(crate) fn take_sheet_dismiss(ctx: &egui::Context) -> bool {
 pub fn is_top_level(screen: &Screen) -> bool {
     matches!(
         screen,
-        Screen::Home | Screen::Timetable | Screen::Modules | Screen::More | Screen::Attendance
+        Screen::Home | Screen::Timetable | Screen::Modules | Screen::Library | Screen::More
     )
 }
 
@@ -1863,6 +1869,37 @@ pub fn header_bell(
         HeaderAction::None,
         response.on_hover_text("Notifications").clicked(),
     )
+}
+
+/// The big round glass button that opens the QR scanner, drawn at `rect` (Apple's glass button
+/// on iPhone, an egui circle elsewhere). Returns true when tapped.
+pub fn scan_button(ui: &mut egui::Ui, rect: Rect) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with("scan_button"), Sense::click());
+    if let Some(tapped) = glass_button(
+        ui,
+        GLASS_SCAN,
+        rect,
+        apprewrite_platform::GlassSymbol::Scan,
+        0,
+    ) {
+        return tapped;
+    }
+    let corner = CornerRadius::same(theme::RADIUS_PILL);
+    ui.painter().rect_filled(
+        rect,
+        corner,
+        if response.hovered() || response.is_pointer_button_down_on() {
+            theme::primary_tint()
+        } else {
+            theme::glass_fill()
+        },
+    );
+    ui.painter()
+        .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
+    if let Some(texture) = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 30.0, SYMBOL_SEMIBOLD) {
+        paint_symbol(ui.painter(), &texture, rect.center(), theme::primary_text());
+    }
+    response.on_hover_text("Scan attendance QR").clicked()
 }
 
 /// Lay the header out from one explicit row rect. Both the painted icon and
@@ -2549,7 +2586,7 @@ impl BarcodeCache {
 /// at roughly 19x6 blocks while preserving the card shape.
 const MOSAIC_BLOCK: usize = 8;
 
-fn decode_color_image(bytes: &[u8]) -> Option<egui::ColorImage> {
+pub(crate) fn decode_color_image(bytes: &[u8]) -> Option<egui::ColorImage> {
     let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
     let (width, height) = rgba.dimensions();
     Some(egui::ColorImage::from_rgba_unmultiplied(
@@ -2803,7 +2840,7 @@ pub fn nav_action_for_index(index: usize) -> Option<NavAction> {
         0 => NavAction::Screen(Screen::Home),
         1 => NavAction::Screen(Screen::Timetable),
         2 => NavAction::Screen(Screen::Modules),
-        3 => NavAction::ScanAttendance,
+        3 => NavAction::Screen(Screen::Library),
         4 => NavAction::Screen(Screen::More),
         _ => return None,
     })
@@ -2815,7 +2852,7 @@ pub fn nav_selected_index(active: &Screen) -> Option<usize> {
         Screen::Home => Some(0),
         Screen::Timetable => Some(1),
         Screen::Modules | Screen::ModuleClasses(_) => Some(2),
-        Screen::Attendance => Some(3),
+        Screen::Library => Some(3),
         Screen::More => Some(4),
         _ => None,
     }
@@ -2826,7 +2863,7 @@ pub fn nav(ui: &mut egui::Ui, active: &Screen, unread: usize) -> Option<NavActio
         (Icon::Home, "Home", Screen::Home),
         (Icon::Calendar, "Timetable", Screen::Timetable),
         (Icon::Grid, "Modules", Screen::Modules),
-        (Icon::Scan, "Scan", Screen::Attendance),
+        (Icon::Document, "Library", Screen::Library),
         (Icon::More, "More", Screen::More),
     ];
     let wide = ui.available_width() >= 760.0;
@@ -2847,11 +2884,7 @@ pub fn nav(ui: &mut egui::Ui, active: &Screen, unread: usize) -> Option<NavActio
                     || (screen == Screen::Modules && matches!(active, Screen::ModuleClasses(_)));
                 let badge = if screen == Screen::More { unread } else { 0 };
                 if nav_item(ui, icon, label, slot, height, selected, badge) {
-                    next = Some(if screen == Screen::Attendance {
-                        NavAction::ScanAttendance
-                    } else {
-                        NavAction::Screen(screen)
-                    });
+                    next = Some(NavAction::Screen(screen));
                 }
             }
         });
@@ -3017,6 +3050,22 @@ fn glass_look_segmented(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinned_controls_are_never_swapped_for_look_alikes_while_the_page_scrolls() {
+        let mut frame = GlassFrame::default();
+        frame.scrolling_until = 10.0;
+        assert!(standin_now(&frame, 5.0), "scrolling content swaps its controls");
+        frame.pinned = true;
+        assert!(!standin_now(&frame, 5.0), "the fixed header keeps the real glass");
+    }
+
+    #[test]
+    fn nav_has_a_library_tab_and_no_scan_tab() {
+        assert_eq!(nav_action_for_index(3), Some(NavAction::Screen(Screen::Library)));
+        assert_eq!(nav_selected_index(&Screen::Library), Some(3));
+        assert_eq!(nav_selected_index(&Screen::Attendance), None);
+    }
 
     #[test]
     fn backdrop_page_mirrors_the_scroll_offset_of_the_front_page() {

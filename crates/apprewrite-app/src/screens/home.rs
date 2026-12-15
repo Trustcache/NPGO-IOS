@@ -46,7 +46,9 @@ pub fn ui(
         return None;
     }
     if let Some(class) = hero {
-        next_up(ui, class, today, state.home_hero_mark(class));
+        if next_up(ui, class, today, state.home_hero_mark(class)) {
+            super::scan_attendance(state);
+        }
         ui.add_space(10.0);
     }
 
@@ -73,7 +75,8 @@ pub fn ui(
     None
 }
 
-fn next_up(ui: &mut egui::Ui, class: &UiClass, today: NaiveDate, mark: Option<AttendanceRowKind>) {
+/// The class card. Returns true when its scan button was tapped.
+fn next_up(ui: &mut egui::Ui, class: &UiClass, today: NaiveDate, mark: Option<AttendanceRowKind>) -> bool {
     let (fill, prefix, strong, soft) = match mark {
         None => {
             // The unmarked hero is a deep brand surface, so its copy stays white
@@ -92,7 +95,7 @@ fn next_up(ui: &mut egui::Ui, class: &UiClass, today: NaiveDate, mark: Option<At
             (fill, prefix, strong, strong.gamma_multiply(0.78))
         }
     };
-    theme::hero_frame()
+    let card = theme::hero_frame()
         .inner_margin(egui::Margin::symmetric(18, 18))
         .fill(fill)
         .show(ui, |ui| {
@@ -139,7 +142,20 @@ fn next_up(ui: &mut egui::Ui, class: &UiClass, today: NaiveDate, mark: Option<At
                     .request_repaint_after(std::time::Duration::from_secs(1));
             }
         });
+    // Scanning is one tap away from the class it is for, bottom right of the card.
+    if mark == Some(AttendanceRowKind::Attended) {
+        return false;
+    }
+    let size = Vec2::splat(SCAN_BUTTON);
+    let rect = egui::Rect::from_min_size(
+        card.response.rect.right_bottom() - size - Vec2::splat(16.0),
+        size,
+    );
+    widgets::scan_button(ui, rect)
 }
+
+/// Diameter of the round scan button on the class card.
+const SCAN_BUTTON: f32 = 68.0;
 
 /// Compact countdown to the next class; days and hours only appear when non-zero.
 fn countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<String> {

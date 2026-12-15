@@ -25,7 +25,10 @@ const CONNECTORS: [&str; 12] = [
     "&", "and", "of", "the", "for", "in", "to", "with", "a", "an", "on", "at",
 ];
 
-pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
+/// The part of the page that stays put while the week or the CT & Exam list scrolls under it:
+/// the title with its menu button and the Timetable / CT & Exam switch. Real glass controls
+/// that never move never have to be swapped for look-alikes.
+pub fn pinned(ui: &mut Ui, state: &mut AppState) {
     state.auto_load_timetable();
     state.auto_load_oal();
 
@@ -44,7 +47,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         widgets::header_menu(ui, "Timetable", &week_range(monday), false, &items);
     if action == HeaderAction::Back {
         state.back();
-        return None;
+        return;
     }
     if let Some(index) = pick {
         menu_actions(state, index, show_oal);
@@ -67,6 +70,13 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         }
     }
     ui.add_space(12.0);
+}
+
+/// The scrolling part of the Timetable page (below the pinned header).
+pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
+    let classes = state.home_classes();
+    let today = Local::now().date_naive();
+    let monday = week_anchor(&classes, today);
 
     if state.timetable_tests_open() {
         tests_panel(ui, state);

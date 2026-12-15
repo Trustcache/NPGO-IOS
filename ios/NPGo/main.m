@@ -65,6 +65,7 @@ static BOOL npgo_applicationOpenURL(id self, SEL _cmd, UIApplication *app, NSURL
 }
 
 + (void)onDidFinishLaunching:(NSNotification *)note {
+    npgo_applock_boot();
     id<UIApplicationDelegate> delegate = [UIApplication sharedApplication].delegate;
     if (delegate != nil) {
         Class cls = object_getClass(delegate);

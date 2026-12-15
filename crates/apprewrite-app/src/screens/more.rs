@@ -26,17 +26,8 @@ pub fn ui(
     }
 
     section_label(ui, "SCHOOL");
-    let unread = super::unread_count(state);
     let mut next = None;
     let features = [
-        FeatureRow {
-            symbol: "bell.badge.fill",
-            fallback: Icon::Bell,
-            tint: Color32::from_rgb(255, 59, 48),
-            title: "Notifications",
-            badge: unread,
-            target: Screen::Notifications,
-        },
         FeatureRow {
             symbol: "graduationcap.fill",
             fallback: Icon::Document,
@@ -108,6 +99,30 @@ pub fn ui(
     next
 }
 
+/// The saved profile picture as a texture, decoded once per saved file.
+fn profile_texture(
+    ctx: &egui::Context,
+    bytes: &std::sync::Arc<Vec<u8>>,
+) -> Option<egui::TextureHandle> {
+    let key = egui::Id::unique("profile_picture_texture");
+    let identity = std::sync::Arc::as_ptr(bytes) as usize;
+    if let Some((seen, texture)) =
+        ctx.data(|data| data.get_temp::<(usize, Option<egui::TextureHandle>)>(key))
+        && seen == identity
+    {
+        return texture;
+    }
+    let texture = crate::widgets::decode_color_image(bytes).map(|image| {
+        ctx.load_texture(
+            format!("profile_picture_{identity:x}"),
+            image,
+            egui::TextureOptions::LINEAR,
+        )
+    });
+    ctx.data_mut(|data| data.insert_temp(key, (identity, texture.clone())));
+    texture
+}
+
 fn more_header(ui: &mut Ui) {
     ui.add(
         egui::Label::new(
@@ -142,14 +157,33 @@ fn section_label(ui: &mut Ui, label: &str) {
     ui.add_space(8.0);
 }
 
-fn profile_card(ui: &mut Ui, state: &AppState) {
+fn profile_card(ui: &mut Ui, state: &mut AppState) {
+    let mut picker_error = None;
     widgets::card(ui, |ui| {
         let name = state.display_name();
         ui.horizontal_top(|ui| {
-            let (avatar, _) = ui.allocate_exact_size(Vec2::splat(64.0), Sense::hover());
+            let (avatar, avatar_response) =
+                ui.allocate_exact_size(Vec2::splat(64.0), Sense::click());
+            if avatar_response.clicked() {
+                if let Err(err) = apprewrite_platform::pick_profile_picture() {
+                    picker_error = Some(err);
+                }
+            }
+            let picture = state
+                .profile_picture()
+                .and_then(|bytes| profile_texture(ui.ctx(), bytes));
             ui.painter()
                 .circle_filled(avatar.center(), 32.0, theme::primary());
-            if let Some(initials) = name.and_then(initials) {
+            if let Some(texture) = &picture {
+                egui::Image::new((texture.id(), Vec2::splat(64.0)))
+                    .corner_radius(CornerRadius::same(32))
+                    .paint_at(ui, avatar);
+                ui.painter().circle_stroke(
+                    avatar.center(),
+                    31.5,
+                    Stroke::new(1.0, theme::glass_rim()),
+                );
+            } else if let Some(initials) = name.and_then(initials) {
                 let galley = ui.painter().layout_no_wrap(
                     initials,
                     theme::font_bold(22.0),
@@ -220,6 +254,9 @@ fn profile_card(ui: &mut Ui, state: &AppState) {
             );
         });
     });
+    if let Some(err) = picker_error {
+        state.note_settings_action(err);
+    }
 }
 
 fn profile_detail(ui: &mut Ui, text: &str) {

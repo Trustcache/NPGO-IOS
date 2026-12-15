@@ -674,6 +674,7 @@ pub struct AppState {
     /// User-supplied Attendance splash animation bytes, or `None` for the
     /// bundled GIF. Loaded from app-private storage at startup.
     splash_gif: Option<Arc<Vec<u8>>>,
+    profile_picture: Option<Arc<Vec<u8>>>,
     /// Shared one-shot CardInfo autoload, reset for every live session.
     card_auto_loaded: bool,
     /// Classes the student added by hand. Persisted in `timetable.json`.
@@ -831,6 +832,7 @@ impl AppState {
             barcode: None,
             barcode_proven: false,
             splash_gif: None,
+            profile_picture: None,
             card_auto_loaded: false,
             custom_classes: Vec::new(),
             saved_timetables: Vec::new(),
@@ -946,6 +948,8 @@ impl AppState {
         // The custom Attendance splash is a user asset kept across updates; a
         // corrupt or oversized file is ignored so the bundled animation shows.
         state.splash_gif = storage::read_splash_gif(&state.storage.directory).map(Arc::new);
+        state.profile_picture =
+            storage::read_profile_picture(&state.storage.directory).map(Arc::new);
         // Preferences are app-owned and may be missing on first launch.
         // Storage owns their format-level migrations and recoverable diagnostics.
         let settings_start = Instant::now();
@@ -1200,6 +1204,30 @@ impl AppState {
     /// Whether native controls and the tab bar give haptic feedback.
     pub fn haptics(&self) -> bool {
         self.settings.haptics
+    }
+
+    /// Whether the app asks for Face ID (or the device passcode) before showing anything.
+    pub fn face_id_lock(&self) -> bool {
+        self.settings.face_id_lock
+    }
+
+    pub fn set_face_id_lock(&mut self, on: bool) {
+        if self.settings.face_id_lock == on {
+            return;
+        }
+        self.settings.face_id_lock = on;
+        self.persist_settings();
+    }
+
+    /// The profile picture chosen on the More page (a square PNG), if any.
+    pub fn profile_picture(&self) -> Option<&Arc<Vec<u8>>> {
+        self.profile_picture.as_ref()
+    }
+
+    /// The native picker saved or removed the picture: read it again.
+    pub fn reload_profile_picture(&mut self) {
+        self.profile_picture =
+            storage::read_profile_picture(&self.storage.directory).map(Arc::new);
     }
 
     pub fn set_haptics(&mut self, on: bool) {

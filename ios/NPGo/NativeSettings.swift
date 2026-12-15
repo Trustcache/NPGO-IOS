@@ -355,45 +355,7 @@ private struct SettingsSection {
 }
 
 private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsSection] {
-    let hasGif = values.bool("has_gif")
-    let showPreview = values.bool("show_preview")
-    var splash: [SettingsRow] = [
-        SettingsRow(id: "show_preview", kind: .toggle(key: "show_preview", title: "Show preview")),
-    ]
-    if showPreview {
-        splash.append(SettingsRow(id: "preview", kind: .preview))
-    }
-    splash.append(
-        SettingsRow(id: "scale", kind: .slider(key: "scale", title: "Size", minKey: "scale_min", maxKey: "scale_max"))
-    )
-    if hasGif {
-        splash.append(SettingsRow(
-            id: "zoom",
-            kind: .slider(key: "zoom", title: "Picture zoom", minKey: "zoom_min", maxKey: "zoom_max")
-        ))
-    }
-    splash.append(SettingsRow(id: "replace", kind: .action(event: "splash_replace", title: "Replace…")))
-    if hasGif {
-        splash.append(SettingsRow(id: "default", kind: .action(event: "splash_default", title: "Use default")))
-    }
-    if values.int("scale", 100) != 100 {
-        splash.append(SettingsRow(id: "reset_size", kind: .action(event: "splash_reset_size", title: "Reset size")))
-    }
-    if hasGif && values.bool("picture_edited") {
-        splash.append(SettingsRow(
-            id: "reset_picture",
-            kind: .action(event: "splash_reset_picture", title: "Reset picture zoom")
-        ))
-    }
     let storage = values.string("storage_dir")
-    let splashFooter: String
-    if !showPreview {
-        splashFooter = "Changes show on the Attendance page."
-    } else if hasGif {
-        splashFooter = "Pinch the preview to zoom the picture and drag it to move it."
-    } else {
-        splashFooter = "Pinch the preview to resize."
-    }
     return [
         SettingsSection(id: "appearance", header: "Appearance", footer: nil, rows: [
             SettingsRow(id: "theme_choice", kind: .segmented(key: "theme_choice", title: nil, options: ["System", "Light", "Dark"])),
@@ -404,7 +366,9 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
             SettingsRow(id: "barcode_more", kind: .toggle(key: "barcode_more", title: "Barcode on More")),
             SettingsRow(id: "haptics", kind: .toggle(key: "haptics", title: "Haptics")),
         ]),
-        SettingsSection(id: "splash", header: "Attendance animation", footer: splashFooter, rows: splash),
+        SettingsSection(id: "security", header: "Security", footer: "Ask for Face ID (or your passcode) every time you open NP GO.", rows: [
+            SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Face ID")),
+        ]),
         SettingsSection(id: "signin", header: "Advanced", footer: "Try Software if the sign-in page stays black or freezes.", rows: [
             SettingsRow(id: "rendering", kind: .segmented(key: "rendering", title: "Sign-in rendering", options: ["Auto", "Hardware", "Software"])),
             SettingsRow(id: "direct_saml", kind: .toggle(key: "direct_saml", title: "Direct SAML refresh")),

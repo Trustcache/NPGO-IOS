@@ -86,7 +86,7 @@ func topViewController() -> UIViewController? {
     return top
 }
 
-private func appSupportDir() -> URL? {
+func appSupportDir() -> URL? {
     let fm = FileManager.default
     if let url = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first {
         try? fm.createDirectory(at: url, withIntermediateDirectories: true)

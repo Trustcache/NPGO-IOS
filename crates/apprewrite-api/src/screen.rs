@@ -4,6 +4,8 @@ pub enum Screen {
     Home,
     Timetable,
     Modules,
+    /// Library space booking (a web page inside the app, see `native_library`).
+    Library,
     ModuleClasses(String),
     Attendance,
     ECard,
@@ -27,6 +29,7 @@ impl Screen {
             Self::Home => "Home",
             Self::Timetable => "Timetable",
             Self::Modules => "Modules",
+            Self::Library => "Library",
             Self::ModuleClasses(_) => "Module classes",
             Self::Attendance => "Attendance",
             Self::ECard => "eCard",

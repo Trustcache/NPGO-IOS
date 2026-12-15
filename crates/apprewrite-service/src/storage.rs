@@ -24,6 +24,9 @@ const SPLASH_GIF_FILE: &str = "splash.gif";
 /// Upper bound for a user-picked splash file. Enough for a short animation,
 /// small enough that a mistaken pick cannot fill the data directory.
 const SPLASH_GIF_MAX_BYTES: u64 = 12 * 1024 * 1024;
+/// The profile picture chosen on the More page (already cropped to a square by the picker).
+const PROFILE_PICTURE_FILE: &str = "profile.png";
+const PROFILE_PICTURE_MAX_BYTES: u64 = 6 * 1024 * 1024;
 const TIMETABLE_FILE: &str = "timetable.json";
 const SCHEDULE_CACHE_FILE: &str = "schedule.json";
 const SETTINGS_FILE: &str = "settings.json";
@@ -74,6 +77,19 @@ pub fn read_splash_gif(directory: &str) -> Option<Vec<u8>> {
     let path = Path::new(directory).join(SPLASH_GIF_FILE);
     let size = std::fs::metadata(&path).ok()?.len();
     if size == 0 || size > SPLASH_GIF_MAX_BYTES {
+        return None;
+    }
+    std::fs::read(path).ok().filter(|bytes| !bytes.is_empty())
+}
+
+/// Read the saved profile picture, if there is one.
+pub fn read_profile_picture(directory: &str) -> Option<Vec<u8>> {
+    if directory == "<unavailable>" {
+        return None;
+    }
+    let path = Path::new(directory).join(PROFILE_PICTURE_FILE);
+    let size = std::fs::metadata(&path).ok()?.len();
+    if size == 0 || size > PROFILE_PICTURE_MAX_BYTES {
         return None;
     }
     std::fs::read(path).ok().filter(|bytes| !bytes.is_empty())
@@ -365,6 +381,8 @@ pub struct SettingsFile {
     pub glass_refraction: u8,
     /// iOS: light taps and ticks from the native controls and the tab bar.
     pub haptics: bool,
+    /// iOS: ask for Face ID (or the passcode) before the app shows anything.
+    pub face_id_lock: bool,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -409,6 +427,7 @@ impl Default for SettingsFile {
             access_migrated: false,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
+            face_id_lock: false,
         }
     }
 }
@@ -976,6 +995,7 @@ mod tests {
             access_migrated: false,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
+            face_id_lock: false,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1192,6 +1212,7 @@ mod tests {
             access_migrated: false,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
+            face_id_lock: false,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1301,6 +1322,7 @@ mod tests {
                 access_migrated: false,
                 glass_refraction: DEFAULT_GLASS_REFRACTION,
                 haptics: true,
+                face_id_lock: false,
             },
         )
         .unwrap();

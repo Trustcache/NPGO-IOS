@@ -55,12 +55,9 @@ private let tabDefinitions: [(title: String, symbol: String, selectedSymbol: Str
     ("Home", "house", "house.fill"),
     ("Timetable", "calendar", "calendar"),
     ("Modules", "square.grid.2x2", "square.grid.2x2.fill"),
-    ("Scan", "qrcode.viewfinder", "qrcode.viewfinder"),
+    ("Library", "books.vertical", "books.vertical.fill"),
     ("More", "ellipsis", "ellipsis"),
 ]
-
-/// The tab that opens the scanner instead of staying selected.
-private let scanTabIndex = 3
 
 final class GlassNavBar: NSObject, UITabBarDelegate {
     static let shared = GlassNavBar()
@@ -102,7 +99,9 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         // A sheet lies over the bar: it is cut off at the sheet's top edge.
         applyCover(config.clipY, to: view, host: host)
         // The native Settings screens sit just under the bar and scroll clear of it.
-        NativeSettings.shared.keepBelow(cover, in: host, barTop: view.convert(view.bounds, to: host).minY)
+        let barTop = view.convert(view.bounds, to: host).minY
+        NativeSettings.shared.keepBelow(cover, in: host, barTop: barTop)
+        NativeLibrary.shared.keepBelow(cover, in: host, barTop: barTop)
         // The cover moves every frame of a sheet; it must not re-run the work below.
         var stable = config
         stable.clipY = 0
@@ -247,14 +246,6 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
             Haptics.selection()
         }
         npgo_ios_on_nav_tap(Int32(index))
-        if index == scanTabIndex {
-            // Scan opens the scanner rather than a page: let the lens settle, then put the
-            // selection back on the page that is still showing.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                guard let self, let bar = self.bar else { return }
-                self.showWantedSelection(on: bar)
-            }
-        }
     }
 }
 

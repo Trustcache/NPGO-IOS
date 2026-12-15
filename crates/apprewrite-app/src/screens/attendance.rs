@@ -3,7 +3,6 @@
 
 use egui::{Align, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
-use super::dance;
 use crate::widgets::{self, HeaderAction};
 use apprewrite_api::Screen;
 use apprewrite_api::model::{
@@ -53,123 +52,38 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         return None;
     }
 
-    if widgets::header(ui, "Attendance", "", false, false) == HeaderAction::Back {
+    // No result yet: a scan is being checked in, or it failed and the reason is shown. The scan
+    // button lives on the Home class card; this page only ever follows a scan.
+    if widgets::header(ui, "Attendance", "", true, false) == HeaderAction::Back {
         state.back();
         return None;
     }
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());
-    let mood = if busy {
-        Mood::Working
-    } else if let Some(summary) = &summary {
-        Mood::Done(status_accent(summary.status_id, &summary.status))
-    } else {
-        Mood::Idle
-    };
-    let caption = if busy {
-        "Checking you in…"
-    } else if summary.is_none() {
-        state.attendance_message()
-    } else {
-        ""
-    };
-    let custom = state.splash_gif().cloned();
-    let scale = state.splash_scale();
-    let image_zoom = state.splash_zoom();
-    let (pan_x, pan_y) = state.splash_pan();
-    if splash(
-        ui,
-        mood,
-        caption,
-        custom.as_ref().map(|bytes| bytes.as_slice()),
-        scale,
-        image_zoom,
-        Vec2::new(pan_x, pan_y),
-    ) && mood == Mood::Idle
-    {
-        launch_scanner(state);
-    }
+    ui.add_space(48.0);
+    ui.vertical_centered(|ui| {
+        if busy {
+            ui.add(egui::Spinner::new().size(34.0).color(theme::primary()));
+            ui.add_space(14.0);
+            ui.label(
+                RichText::new("Checking you in…")
+                    .font(theme::font_semi(16.0))
+                    .color(theme::text_strong()),
+            );
+        } else {
+            let message = state.attendance_message();
+            if !message.is_empty() {
+                widgets::body(ui, message);
+                ui.add_space(14.0);
+            }
+            if widgets::glass_button_labelled(ui, "Scan again", "", "Scan again") {
+                launch_scanner(state);
+            }
+        }
+    });
     remark_modal(ui, state);
     super::status(ui, state);
     None
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Mood {
-    /// Waiting for a scan: calm sweep and ripples.
-    Idle,
-    /// A scanned code is being checked in: faster sweep and a spinning arc.
-    Working,
-    /// A result is showing: the scene settles into the result colour.
-    Done(Color32),
-}
-
-/// Animated splash filling the free space above the bottom bar, edge to edge
-/// past the page margins. Tapping it opens the scanner, the same as the Scan
-/// tab. Returns whether it was tapped.
-fn splash(
-    ui: &mut Ui,
-    mood: Mood,
-    caption: &str,
-    custom: Option<&[u8]>,
-    scale: f32,
-    image_zoom: f32,
-    pan: Vec2,
-) -> bool {
-    let height = ui.available_height().max(320.0);
-    let (slot, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let screen = ui.ctx().content_rect();
-    let rect = Rect::from_x_y_ranges(screen.x_range(), slot.y_range());
-    let width = rect.width();
-    let response = ui.interact(
-        rect,
-        ui.scope_id().with("attendance_splash"),
-        Sense::click(),
-    );
-    ui.ctx().request_repaint();
-
-    let (accent, speed) = match mood {
-        Mood::Idle => (theme::primary(), 1.0),
-        Mood::Working => (theme::primary(), 2.4),
-        Mood::Done(color) => (color, 0.6),
-    };
-    let scene = dance::Scene {
-        accent,
-        working: mood == Mood::Working,
-        speed,
-        scale,
-        image_zoom,
-        pan,
-        zoom: 1.0,
-    };
-    dance::remember_stage(ui.ctx(), rect.size());
-    let dancer = dance::paint(ui, rect, &scene, custom);
-
-    if !caption.is_empty() {
-        let mut painter = ui.painter().clone();
-        painter.set_clip_rect(rect);
-        let galley = painter.layout(
-            caption.to_owned(),
-            theme::font_semi(14.0),
-            theme::text_strong(),
-            (width - 64.0).max(1.0),
-        );
-        // Keep the caption on screen when a large size or picture zoom pushes
-        // the card past the splash area's bottom edge.
-        let caption_y = (dancer.bottom() + 22.0)
-            .min(rect.bottom() - galley.size().y - 10.0)
-            .max(rect.top() + 10.0);
-        let pos = egui::pos2(rect.center().x - galley.size().x / 2.0, caption_y);
-        let backdrop = Rect::from_min_size(pos, galley.size()).expand2(Vec2::new(12.0, 6.0));
-        painter.rect_filled(
-            backdrop,
-            CornerRadius::same(theme::RADIUS_PILL),
-            theme::surface().gamma_multiply(0.9),
-        );
-        painter.galley(pos, galley, theme::text_strong());
-    }
-
-    response.clicked()
 }
 
 /// The check-in result, shown in place of the idle splash until the user

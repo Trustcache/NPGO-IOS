@@ -75,6 +75,7 @@ typedef struct {
 } NpgoGlassSlider;
 
 int32_t npgo_ios_main(void);
+void npgo_applock_boot(void);
 
 void npgo_ios_on_resumed(void);
 void npgo_ios_on_nav_tap(int32_t index);
@@ -91,6 +92,7 @@ void npgo_ios_on_sso_callback(const char *uri, const char *cookies);
 void npgo_ios_on_web_session(const char *cookies, const char *url, const char *name);
 void npgo_ios_on_sso_cancelled(void);
 void npgo_ios_on_splash_gif_changed(void);
+void npgo_ios_on_profile_picture_changed(void);
 void npgo_ios_on_mc_picked(int64_t ticket, int32_t status, const char *name, const uint8_t *bytes, size_t len);
 void npgo_ios_on_mc_saved(int64_t ticket, int32_t status);
 

@@ -11,13 +11,11 @@
 use apprewrite_api::Screen;
 use apprewrite_api::model::{ThemeChoice, WebViewRendering};
 use apprewrite_platform::NativeSettingsStyle;
-use apprewrite_service::state::{
-    AppState, SPLASH_SCALE_MAX, SPLASH_SCALE_MIN, SPLASH_ZOOM_MAX, SPLASH_ZOOM_MIN,
-};
+use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
-/// The app version as people read it: `3.0.0` is shown as `3.0`.
+/// The app version as people read it: `3.1.0` is shown as `3.1`.
 pub fn display_version() -> &'static str {
     let version = env!("CARGO_PKG_VERSION");
     version.strip_suffix(".0").unwrap_or(version)
@@ -74,7 +72,7 @@ pub fn page_under(state: &AppState) -> Screen {
 }
 
 /// Everything the native screens show, as JSON. Swift never invents state: it renders this.
-pub fn snapshot(state: &AppState, stage: (f32, f32)) -> String {
+pub fn snapshot(state: &AppState) -> String {
     let current = state.color_theme();
     let themes: Vec<_> = crate::color_themes::THEMES
         .iter()
@@ -91,7 +89,6 @@ pub fn snapshot(state: &AppState, stage: (f32, f32)) -> String {
             })
         })
         .collect();
-    let pan = state.splash_pan_percent();
     let diagnostics = state.show_diagnostics();
     json!({
         "screen": if *state.screen() == Screen::Colors { "colors" } else { "settings" },
@@ -103,19 +100,7 @@ pub fn snapshot(state: &AppState, stage: (f32, f32)) -> String {
         "barcode_home": state.show_barcode_home(),
         "barcode_more": state.show_barcode_more(),
         "haptics": state.haptics(),
-        "scale": state.splash_scale_percent(),
-        "scale_min": SPLASH_SCALE_MIN,
-        "scale_max": SPLASH_SCALE_MAX,
-        "zoom": state.splash_zoom_percent(),
-        "zoom_min": SPLASH_ZOOM_MIN,
-        "zoom_max": SPLASH_ZOOM_MAX,
-        "has_gif": state.splash_gif().is_some(),
-        "show_preview": state.show_splash_preview(),
-        "stage_w": stage.0,
-        "stage_h": stage.1,
-        "pan_x": pan.0,
-        "pan_y": pan.1,
-        "picture_edited": state.splash_zoom_percent() != 100 || pan != (0, 0),
+        "face_id": state.face_id_lock(),
         "rendering": state.webview_rendering().index(),
         "direct_saml": state.direct_saml_refresh(),
         "enhanced_qr": state.qr_enhanced_detection(),
@@ -151,6 +136,7 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
         "barcode_home" => state.set_show_barcode_home(flag(value)),
         "barcode_more" => state.set_show_barcode_more(flag(value)),
         "haptics" => state.set_haptics(flag(value)),
+        "face_id" => state.set_face_id_lock(flag(value)),
         "direct_saml" => state.set_direct_saml_refresh(flag(value)),
         "enhanced_qr" => state.set_qr_enhanced_detection(flag(value)),
         "speedup_cam" => state.set_experimental_speedup_cam(flag(value)),
@@ -160,38 +146,6 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
             if let Ok(index) = value.parse::<usize>() {
                 state.set_webview_rendering(WebViewRendering::from_index(index));
             }
-        }
-        "scale" => {
-            if let Ok(percent) = value.parse::<u8>() {
-                state.set_splash_scale(percent.clamp(SPLASH_SCALE_MIN, SPLASH_SCALE_MAX));
-            }
-        }
-        "zoom" => {
-            if let Ok(percent) = value.parse::<u8>() {
-                state.set_splash_zoom(percent.clamp(SPLASH_ZOOM_MIN, SPLASH_ZOOM_MAX));
-            }
-        }
-        "show_preview" => state.set_show_splash_preview(flag(value)),
-        "pan" => {
-            if let Some((x, y)) = value.split_once(',')
-                && let (Ok(x), Ok(y)) = (x.parse::<i16>(), y.parse::<i16>())
-            {
-                state.set_splash_pan(x, y);
-            }
-        }
-        "splash_reset_size" => state.set_splash_scale(100),
-        "splash_reset_picture" => {
-            state.set_splash_zoom(100);
-            state.set_splash_pan(0, 0);
-        }
-        "splash_replace" => {
-            if let Err(err) = apprewrite_platform::pick_splash_gif() {
-                state.note_settings_action(format!("Cannot open the picker: {err}"));
-            }
-        }
-        "splash_default" => {
-            state.clear_splash_gif();
-            let _ = apprewrite_platform::reset_splash_gif();
         }
         // The user pushed or popped inside the native navigation stack.
         "screen" => match value {
@@ -223,20 +177,30 @@ pub struct NativeSettings {
     open: bool,
     last_json: String,
     last_style: Option<NativeSettingsStyle>,
-    /// Which picture Swift was last given for the preview: the custom one's buffer, or the
-    /// bundled animation (`None`).
-    preview_sent: Option<Option<(usize, usize)>>,
-}
-
-/// Content key of a picture, so Swift decodes a replaced one once and only once.
-fn preview_key(bytes: &[u8]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
-    hasher.finish() | 1
+    library_shown: bool,
 }
 
 impl NativeSettings {
+    /// Show the native Library page while the Library tab is selected, and hide it otherwise.
+    pub fn sync_library(&mut self, state: &AppState) {
+        if !apprewrite_platform::HAS_NATIVE_NAV {
+            return;
+        }
+        let visible = *state.screen() == Screen::Library;
+        if !visible && !self.library_shown {
+            return;
+        }
+        let style = style_now();
+        if visible && self.last_style != Some(style) {
+            apprewrite_platform::set_native_settings_style(style);
+            self.last_style = Some(style);
+        }
+        if visible != self.library_shown || visible {
+            self.library_shown = visible;
+            apprewrite_platform::show_native_library(visible, style.dark);
+        }
+    }
+
     pub fn sync(&mut self, state: &mut AppState, ctx: &egui::Context) {
         if !apprewrite_platform::HAS_NATIVE_NAV {
             return;
@@ -263,22 +227,7 @@ impl NativeSettings {
             apprewrite_platform::set_native_settings_style(style);
             self.last_style = Some(style);
         }
-        let source = state.splash_gif().cloned();
-        let identity = source.as_ref().map(|bytes| (std::sync::Arc::as_ptr(bytes) as usize, bytes.len()));
-        if self.preview_sent != Some(identity) {
-            match &source {
-                Some(bytes) => {
-                    apprewrite_platform::set_native_settings_preview(bytes, preview_key(bytes));
-                }
-                None => apprewrite_platform::set_native_settings_preview(
-                    crate::screens::dance::bundled_gif(),
-                    0,
-                ),
-            }
-            self.preview_sent = Some(identity);
-        }
-        let stage = crate::screens::dance::stage_size(ctx);
-        let json = snapshot(state, (stage.x, stage.y));
+        let json = snapshot(state);
         if !self.open {
             apprewrite_platform::open_native_settings(&json);
             self.open = true;
@@ -302,19 +251,16 @@ mod tests {
     fn the_snapshot_carries_every_value_the_native_screens_show() {
         let mut state = state();
         state.set_show_barcode_home(false);
-        state.set_splash_scale(135);
-        let value: serde_json::Value = serde_json::from_str(&snapshot(&state, (390.0, 700.0))).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "3.0");
+        assert_eq!(display_version(), "3.1");
         assert_eq!(value["barcode_home"], false);
-        assert_eq!(value["scale"], 135);
-        assert_eq!(value["has_gif"], false);
         assert!(value["themes"].as_array().is_some_and(|list| list.len() > 3));
         for key in [
-            "theme_choice", "color_theme", "color_theme_name", "barcode_more", "haptics", "zoom",
+            "theme_choice", "color_theme", "color_theme_name", "barcode_more", "haptics", "face_id",
             "rendering", "direct_saml", "enhanced_qr", "speedup_cam", "decode_speedup",
-            "diagnostics", "show_preview", "stage_w", "stage_h", "pan_x", "pan_y", "scale_min", "scale_max", "zoom_min", "zoom_max", "picture_edited",
+            "diagnostics",
         ] {
             assert!(value.get(key).is_some(), "missing {key}");
         }
@@ -331,16 +277,8 @@ mod tests {
         assert!(state.show_barcode_more());
         apply_event(&mut state, "rendering", "2");
         assert_eq!(state.webview_rendering(), WebViewRendering::Software);
-        apply_event(&mut state, "scale", "145");
-        assert_eq!(state.splash_scale_percent(), 145);
-        apply_event(&mut state, "splash_reset_size", "");
-        assert_eq!(state.splash_scale_percent(), 100);
-        apply_event(&mut state, "pan", "12,-30");
-        assert_eq!(state.splash_pan_percent(), (12, -30));
-        apply_event(&mut state, "pan", "x,y");
-        assert_eq!(state.splash_pan_percent(), (12, -30));
-        apply_event(&mut state, "show_preview", "1");
-        assert!(state.show_splash_preview());
+        apply_event(&mut state, "face_id", "1");
+        assert!(state.face_id_lock());
         apply_event(&mut state, "diagnostics", "1");
         assert!(state.show_diagnostics());
         let theme = crate::color_themes::THEMES.last().unwrap();
@@ -363,12 +301,11 @@ mod tests {
     #[test]
     fn junk_from_swift_changes_nothing() {
         let mut state = state();
-        let before = snapshot(&state, (390.0, 700.0));
-        apply_event(&mut state, "scale", "banana");
+        let before = snapshot(&state);
         apply_event(&mut state, "theme_choice", "-1");
         apply_event(&mut state, "color_theme", "no-such-theme");
         apply_event(&mut state, "no_such_key", "1");
-        assert_eq!(snapshot(&state, (390.0, 700.0)), before);
+        assert_eq!(snapshot(&state), before);
     }
 
     #[test]

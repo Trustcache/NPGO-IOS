@@ -1,8 +1,8 @@
 //! Screen modules and dispatch.
 
 mod attendance;
+mod library;
 mod balance;
-pub(crate) mod dance;
 mod diagnostics;
 mod ecard;
 mod exams;
@@ -49,6 +49,7 @@ pub(crate) fn default_ui(
         Screen::Home => home::ui(ui, state, barcode),
         Screen::Timetable => timetable::ui(ui, state),
         Screen::Modules => modules::ui(ui, state),
+        Screen::Library => library::ui(ui, state),
         Screen::ModuleClasses(id) => modules::classes(ui, state, &id),
         Screen::Attendance => attendance::ui(ui, state),
         Screen::ECard => ecard::ui(ui, state, barcode),
@@ -69,6 +70,16 @@ pub(crate) fn default_ui(
         Screen::Settings => settings::ui(ui, state),
         Screen::Colors => settings::colors(ui, state),
         Screen::Diagnostics => diagnostics::ui(ui, state),
+    }
+}
+
+/// Controls a page keeps fixed above its scrolling body (drawn before the scroll area, so
+/// native glass controls in it never have to follow scrolling content).
+pub(crate) fn pinned_ui(ui: &mut Ui, state: &mut AppState) {
+    if matches!(state.screen(), Screen::Timetable) {
+        widgets::set_pinned(true);
+        timetable::pinned(ui, state);
+        widgets::set_pinned(false);
     }
 }
 
@@ -100,10 +111,9 @@ pub fn action_required_count(state: &AppState) -> usize {
         .count()
 }
 
-/// Open the QR scanner from the bottom navigation. The Attendance screen owns
-/// the scanned token, so it becomes the active screen before the camera opens.
+/// Open the QR scanner from the Home class card. The page stays as it is: leaving the camera
+/// without a scan returns to it, and the result page opens only once a code was scanned.
 pub fn scan_attendance(state: &mut AppState) {
-    state.navigate(Screen::Attendance);
     attendance::launch_scanner(state);
 }
 

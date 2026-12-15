@@ -134,12 +134,18 @@ protocol GlassHeaderButton: UIView {
     func update(symbol: String, badge: Int, dark: Bool)
 }
 
+/// The big scan button on the Home class card carries a larger symbol than the 48pt header buttons.
+private func glassSymbolConfig(for symbol: String) -> UIImage.SymbolConfiguration {
+    UIImage.SymbolConfiguration(pointSize: symbol == "qrcode.viewfinder" ? 32 : 18, weight: .semibold)
+}
+
 private func glassButtonLabel(for symbol: String) -> String {
     switch symbol {
     case "chevron.left": return "Back"
     case "arrow.clockwise": return "Refresh"
     case "bell": return "Notifications"
     case "xmark": return "Close"
+    case "qrcode.viewfinder": return "Scan attendance QR code"
     default: return "More"
     }
 }
@@ -165,7 +171,6 @@ private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
     private let badgeLabel = UILabel()
     private var symbol = ""
     private var shownBadge = -1
-    private static let symbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
 
     init(id: UInt32) {
         self.id = id
@@ -210,7 +215,7 @@ private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
             var configuration = button.configuration ?? UIButton.Configuration.glass()
             configuration.image = UIImage(
                 systemName: symbol,
-                withConfiguration: SystemGlassCircleButton.symbolConfig
+                withConfiguration: glassSymbolConfig(for: symbol)
             )
             button.configuration = configuration
             button.accessibilityLabel = glassButtonLabel(for: symbol)
@@ -261,7 +266,6 @@ private final class LegacyGlassCircleButton: UIControl, GlassHeaderButton {
     private let iconView = UIImageView()
     private let badgeLabel = UILabel()
     private var symbol = ""
-    private static let symbolConfig = UIImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
 
     init(id: UInt32) {
         self.id = id
@@ -327,7 +331,7 @@ private final class LegacyGlassCircleButton: UIControl, GlassHeaderButton {
             self.symbol = symbol
             iconView.image = UIImage(
                 systemName: symbol,
-                withConfiguration: LegacyGlassCircleButton.symbolConfig
+                withConfiguration: glassSymbolConfig(for: symbol)
             )
             accessibilityLabel = glassButtonLabel(for: symbol)
         }
