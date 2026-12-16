@@ -103,7 +103,18 @@ pub fn snapshot(state: &AppState) -> String {
                 "dark": rgb(dark),
             })
         })
+        .chain(std::iter::once({
+            // The student's own theme: its tile shows the two chosen colours.
+            let (main, second) = state.custom_theme();
+            json!({
+                "id": crate::color_themes::CUSTOM_ID,
+                "name": "Custom",
+                "light": main,
+                "dark": second,
+            })
+        }))
         .collect();
+    let (custom_main, custom_second) = state.custom_theme();
     let diagnostics = state.show_diagnostics();
     json!({
         "screen": match state.screen() {
@@ -117,6 +128,8 @@ pub fn snapshot(state: &AppState) -> String {
         "color_theme": current,
         "color_theme_name": crate::color_themes::display_name(current),
         "themes": themes,
+        "custom_theme_primary": custom_main,
+        "custom_theme_secondary": custom_second,
         "barcode_home": state.show_barcode_home(),
         "barcode_more": state.show_barcode_more(),
         "haptics": state.haptics(),
@@ -143,6 +156,15 @@ fn flag(value: &str) -> bool {
     value == "1" || value == "true"
 }
 
+/// "RRGGBB" or "#RRGGBB" to 0xRRGGBB.
+fn parse_hex_rgb(value: &str) -> Option<u32> {
+    let digits = value.trim().trim_start_matches('#');
+    if digits.len() != 6 {
+        return None;
+    }
+    u32::from_str_radix(digits, 16).ok()
+}
+
 /// Apply one change reported by the native screens. Unknown keys and unparsable values are
 /// ignored, so a newer Swift side can never wedge an older Rust side.
 pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
@@ -151,6 +173,19 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
             if let Ok(index) = value.parse::<usize>() {
                 state.set_theme(ThemeChoice::from_index(index));
             }
+        }
+        "custom_theme_primary" | "custom_theme_secondary" => {
+            if let Some(rgb) = parse_hex_rgb(value) {
+                if key == "custom_theme_primary" {
+                    state.set_custom_theme(Some(rgb), None);
+                } else {
+                    state.set_custom_theme(None, Some(rgb));
+                }
+            }
+        }
+        "color_theme" if value == crate::color_themes::CUSTOM_ID => {
+            let (main, second) = state.custom_theme();
+            state.set_custom_theme(Some(main), Some(second));
         }
         "color_theme" => {
             if let Some(candidate) = crate::color_themes::THEMES
@@ -347,7 +382,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "3.97");
+        assert_eq!(display_version(), "3.98");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
         assert_eq!(readable_version("4.12.0"), "4.12");
@@ -464,6 +499,49 @@ mod tests {
         assert!(needs_reopen(Some(ms(900)), 0));
         assert!(needs_reopen(Some(ms(2000)), MAX_REOPENS - 1));
         assert!(!needs_reopen(Some(ms(2000)), MAX_REOPENS));
+    }
+
+    #[test]
+    fn the_two_custom_theme_colours_reach_the_app_and_select_the_custom_theme() {
+        let mut state = AppState::new(Some(std::env::temp_dir().join("npgo-custom-theme-test")));
+        apply_event(&mut state, "custom_theme_primary", "#112233");
+        assert_eq!(state.color_theme(), "custom");
+        assert_eq!(state.custom_theme().0, 0x112233);
+        apply_event(&mut state, "custom_theme_secondary", "ff8800");
+        assert_eq!(state.custom_theme(), (0x112233, 0xFF8800));
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["color_theme"], "custom");
+        assert_eq!(value["color_theme_name"], "Custom");
+        assert_eq!(value["custom_theme_primary"], 0x112233);
+        let themes = value["themes"].as_array().unwrap();
+        assert_eq!(themes.last().unwrap()["id"], "custom");
+        assert_eq!(themes.last().unwrap()["dark"], 0xFF8800);
+        // Rubbish is ignored.
+        apply_event(&mut state, "custom_theme_primary", "banana");
+        apply_event(&mut state, "custom_theme_primary", "12345");
+        assert_eq!(state.custom_theme(), (0x112233, 0xFF8800));
+        // Picking another theme and coming back keeps the colours.
+        apply_event(&mut state, "color_theme", "classic");
+        assert_eq!(state.color_theme(), "classic");
+        apply_event(&mut state, "color_theme", "custom");
+        assert_eq!(state.color_theme(), "custom");
+        assert_eq!(state.custom_theme(), (0x112233, 0xFF8800));
+    }
+
+    #[test]
+    fn a_custom_palette_uses_the_students_main_colour_in_light_and_dark() {
+        let palette = crate::color_themes::custom_palette(0x2F6BFF, 0xFF8A3D);
+        assert_eq!(palette.light.primary, Some(egui::Color32::from_rgb(0x2F, 0x6B, 0xFF)));
+        assert!(palette.dark.primary.is_some());
+        assert_ne!(palette.light.primary, palette.dark.primary, "dark mode lightens it");
+        assert_eq!(
+            crate::color_themes::resolve("custom", (0x2F6BFF, 0xFF8A3D)).light.primary,
+            palette.light.primary
+        );
+        assert_eq!(
+            crate::color_themes::resolve("classic", (1, 2)).light.primary,
+            None
+        );
     }
 
     #[test]

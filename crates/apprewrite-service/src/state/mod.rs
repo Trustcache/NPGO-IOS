@@ -61,6 +61,8 @@ const MODULE_LIST_LABEL: &str = "Module list";
 const EXAM_RESULTS_LABEL: &str = "Exam results";
 const BALANCE_LABEL: &str = "Balance";
 /// Weakest and strongest haptic strength the slider offers, in percent.
+/// The id of the Custom colour theme.
+pub const CUSTOM_COLOR_THEME: &str = "custom";
 /// Longest nickname, in characters.
 pub const NICKNAME_MAX_CHARS: usize = 24;
 pub const HAPTIC_STRENGTH_RANGE: (u8, u8) = (10, 100);
@@ -313,6 +315,14 @@ pub struct AutoLoginState {
     /// reply has confirmed it yet.
     pub refresh_unconfirmed: bool,
     pub restoring: bool,
+    /// The launch restore adopted the active account's saved cookie header
+    /// without waiting for the WebView jar. If the server rejects it, the
+    /// jar is read the usual way.
+    pub optimistic: bool,
+    /// The saved header has been tried (or ruled out) for this launch.
+    optimistic_tried: bool,
+    /// When the first launch poll ran, for the Diagnostics timing lines.
+    first_poll_ms: Option<u128>,
     pub refreshing: bool,
     /// Bounded cold-start window in which the Android WebView jar may still be
     /// unreadable. The one launch attempt is only consumed after this expires.
@@ -1083,6 +1093,31 @@ impl AppState {
         }
         self.settings.color_theme = id.to_owned();
         self.status = format!("{name} color theme selected.");
+        self.persist_settings();
+    }
+
+    /// The two colours of the Custom theme, as 0xRRGGBB.
+    pub fn custom_theme(&self) -> (u32, u32) {
+        (
+            self.settings.custom_theme_primary,
+            self.settings.custom_theme_secondary,
+        )
+    }
+
+    /// Change one or both colours of the Custom theme and switch to it.
+    pub fn set_custom_theme(&mut self, primary: Option<u32>, secondary: Option<u32>) {
+        let before = (self.settings.color_theme.clone(), self.custom_theme());
+        if let Some(value) = primary {
+            self.settings.custom_theme_primary = value & 0x00FF_FFFF;
+        }
+        if let Some(value) = secondary {
+            self.settings.custom_theme_secondary = value & 0x00FF_FFFF;
+        }
+        self.settings.color_theme = CUSTOM_COLOR_THEME.to_owned();
+        if before == (self.settings.color_theme.clone(), self.custom_theme()) {
+            return;
+        }
+        self.status = "Custom color theme selected.".to_owned();
         self.persist_settings();
     }
 
@@ -3135,6 +3170,17 @@ impl AppState {
             err.message,
             sent_cookies
         ));
+        if label == ADOPT_WEB_SESSION_LABEL && was_restoring && self.auto_login.optimistic {
+            // The saved header was stale: read the WebView jar the usual way.
+            self.auto_login.optimistic = false;
+            self.auto_login.attempted = false;
+            self.last_error = None;
+            self.log
+                .push("Adopt web session: saved sign-in rejected; reading the WebView jar".to_owned());
+            self.status = "Restoring session…".to_owned();
+            self.login.message = "Restoring session…".to_owned();
+            return;
+        }
         if label == ADOPT_WEB_SESSION_LABEL {
             if let Some(key) = self.switching_to.take() {
                 // A switch never falls back to a hidden Microsoft refresh: that
@@ -3501,6 +3547,19 @@ impl AppState {
             self.auto_login.probe = None;
             return;
         }
+        // Launch: the account's saved cookie header is adopted straight away,
+        // so the sign-in does not wait for the WebView to answer a jar read.
+        // A rejected header falls back to the jar (see the adopt error path).
+        if !self.auto_login.optimistic_tried {
+            self.auto_login.optimistic_tried = true;
+            let started = apprewrite_platform::startup::elapsed_ms();
+            self.auto_login.first_poll_ms = Some(started);
+            self.log
+                .push(format!("Launch restore: first poll at +{started} ms"));
+            if self.start_optimistic_restore() {
+                return;
+            }
+        }
         // Drain an outstanding read before scheduling another; a ready result
         // is handled even when the 500 ms probe interval has not elapsed.
         if let Some(probe) = self
@@ -3529,6 +3588,40 @@ impl AppState {
         self.auto_login.probe = Some(apprewrite_platform::start_web_session_probe());
     }
 
+    /// Adopt the active account's saved NPGo cookie header at launch. Returns
+    /// false (changing nothing) when there is none or it cannot be sent.
+    fn start_optimistic_restore(&mut self) -> bool {
+        let Some(header) = self
+            .accounts
+            .active()
+            .filter(|record| record.signed_in())
+            .map(|record| record.cookies.trim().to_owned())
+            .filter(|header| header.contains(apprewrite_platform::NPGO_SESSION_COOKIE))
+        else {
+            return false;
+        };
+        self.auto_login.attempted = true;
+        self.auto_login.reset_warmup();
+        self.sso.pending = true;
+        self.sso.finish_dispatched = false;
+        self.sso.web_session_dispatched = false;
+        self.auto_login.restoring = true;
+        self.auto_login.optimistic = true;
+        self.log
+            .push("→ Adopt web session: saved sign-in of the active account".to_owned());
+        self.status = "Restoring session…".to_owned();
+        self.login.message = "Restoring session…".to_owned();
+        if self.adopt_web_session(&header, None) {
+            return true;
+        }
+        // Could not be sent (e.g. offline mode): undo and use the jar.
+        self.auto_login.attempted = false;
+        self.auto_login.restoring = false;
+        self.auto_login.optimistic = false;
+        self.sso = SsoState::default();
+        false
+    }
+
     /// Handle one completed background cookie-jar read.
     fn apply_auto_login_probe(&mut self, probe: apprewrite_platform::StoredWebSession) {
         let now = Instant::now();
@@ -3541,8 +3634,11 @@ impl AppState {
                 self.sso.finish_dispatched = false;
                 self.sso.web_session_dispatched = false;
                 self.auto_login.restoring = true;
-                self.log
-                    .push("→ Adopt web session: stored WebView session found".to_owned());
+                self.auto_login.optimistic = false;
+                self.log.push(format!(
+                    "→ Adopt web session: stored WebView session found (+{} ms)",
+                    apprewrite_platform::startup::elapsed_ms()
+                ));
                 self.status = "Restoring session…".to_owned();
                 self.login.message = "Restoring session…".to_owned();
                 self.adopt_web_session(&session.cookies, session.name.as_deref());
@@ -4095,6 +4191,12 @@ impl AppState {
             }
             SsoReply::WebSessionAdopted(info) => {
                 let was_refreshing = self.auto_login.refreshing;
+                if self.auto_login.restoring {
+                    self.log.push(format!(
+                        "Launch restore: signed in at +{} ms",
+                        apprewrite_platform::startup::elapsed_ms()
+                    ));
+                }
                 self.sso = SsoState::default();
                 self.enter_live(&info.user_name);
                 if !was_refreshing {
@@ -6117,6 +6219,87 @@ mod tests {
         assert!(state.is_warming());
         assert!(!state.auto_login.refreshing);
         assert!(!state.sso.pending);
+    }
+
+    /// A state whose active account has a saved NPGo cookie header.
+    fn state_with_saved_sign_in() -> AppState {
+        let mut state = live_state();
+        state.auto_login.enabled = true;
+        let bound = state
+            .accounts
+            .bind_with_root_owner(
+                "S1234567",
+                "S1234567",
+                "Saved Student",
+                "nr2Users=saved; ASP.NET_SessionId=x",
+                1,
+                None,
+            )
+            .expect("an identity");
+        state.accounts.active = Some(bound.key);
+        assert!(state.accounts.active().is_some_and(|record| record.signed_in()));
+        state
+    }
+
+    #[test]
+    fn launch_adopts_the_saved_sign_in_without_waiting_for_the_webview_jar() {
+        let mut state = state_with_saved_sign_in();
+        // The jar would say nothing useful; the saved header is used at the first poll.
+        apprewrite_platform::set_stored_web_session(Some(
+            apprewrite_platform::StoredWebSession::EmptyJar,
+        ));
+        state.poll_auto_login();
+        apprewrite_platform::set_stored_web_session(None);
+        assert!(state.auto_login.attempted);
+        assert!(state.auto_login.restoring);
+        assert!(state.auto_login.optimistic);
+        assert!(state.sso.pending);
+        assert!(state.sso.web_session_dispatched);
+        assert!(!state.auto_login.is_warming(), "no jar read was started");
+        assert!(state.log.iter().any(|line| line.contains("first poll")));
+    }
+
+    #[test]
+    fn a_rejected_saved_sign_in_falls_back_to_reading_the_jar() {
+        let mut state = state_with_saved_sign_in();
+        state.poll_auto_login();
+        assert!(state.auto_login.optimistic);
+        state.handle_error(
+            ADOPT_WEB_SESSION_LABEL,
+            LiveError {
+                kind: crate::live::LiveErrorKind::Network,
+                message: "no nr2Users session cookie".to_owned(),
+            },
+        );
+        assert!(!state.auto_login.optimistic);
+        assert!(!state.auto_login.attempted, "the jar gets its own attempt");
+        assert!(!state.auto_login.restoring);
+        assert!(!state.sso.pending);
+        // The next polls read the jar.
+        apprewrite_platform::set_stored_web_session(Some(
+            apprewrite_platform::StoredWebSession::Found(apprewrite_platform::WebSession {
+                cookies: "nr2Users=fresh; ASP.NET_SessionId=y".to_owned(),
+                url: String::new(),
+                name: None,
+            }),
+        ));
+        poll_launch(&mut state);
+        apprewrite_platform::set_stored_web_session(None);
+        assert!(state.auto_login.restoring);
+        assert!(!state.auto_login.optimistic);
+    }
+
+    #[test]
+    fn no_saved_sign_in_means_the_jar_is_read_as_before() {
+        let mut state = live_state();
+        state.auto_login.enabled = true;
+        apprewrite_platform::set_stored_web_session(Some(
+            apprewrite_platform::StoredWebSession::EmptyJar,
+        ));
+        state.poll_auto_login();
+        apprewrite_platform::set_stored_web_session(None);
+        assert!(!state.auto_login.optimistic);
+        assert!(!state.auto_login.restoring);
     }
 
     #[test]

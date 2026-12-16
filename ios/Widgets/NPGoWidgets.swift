@@ -1,0 +1,520 @@
+import SwiftUI
+import WidgetKit
+
+// MARK: - Data the app writes (see widget_snapshot.rs)
+
+struct WClass: Decodable {
+    let d: String
+    let s: String
+    let e: String
+    let n: String
+    let l: String
+    let x: Int?
+    let t: Int?
+}
+
+struct WSnapshot: Decodable {
+    let v: Int?
+    let today: String?
+    let signed_in: Bool?
+    let nickname: String?
+    let hero: UInt32?
+    let primary: UInt32?
+    let danger: UInt32?
+    let classes: [WClass]?
+    let blue: [String]?
+}
+
+struct Lesson {
+    let day: String
+    let start: Date
+    let end: Date
+    let subject: String
+    let location: String
+    let expected: Bool
+    let isTest: Bool
+}
+
+enum NPStore {
+    private static let dayAndTime: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter
+    }()
+
+    static let dayKey: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter
+    }()
+
+    static func load() -> WSnapshot? {
+        guard let url = NPGoShared.fileURL, let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(WSnapshot.self, from: data)
+    }
+
+    static func lessons(_ snapshot: WSnapshot?) -> [Lesson] {
+        var result: [Lesson] = []
+        for row in snapshot?.classes ?? [] {
+            guard let start = dayAndTime.date(from: "\(row.d) \(row.s)") else { continue }
+            let end = dayAndTime.date(from: "\(row.d) \(row.e)") ?? start.addingTimeInterval(3600)
+            result.append(Lesson(
+                day: row.d, start: start, end: max(end, start), subject: row.n, location: row.l,
+                expected: row.x == 1, isTest: row.t == 1
+            ))
+        }
+        return result.sorted { $0.start < $1.start }
+    }
+
+    /// Made-up data for the widget gallery and the placeholder.
+    static func sample(now: Date) -> (WSnapshot, [Lesson]) {
+        let calendar = Calendar.current
+        let start = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: now.addingTimeInterval(86400)) ?? now
+        let lessons = [
+            Lesson(
+                day: dayKey.string(from: start), start: start, end: start.addingTimeInterval(7200),
+                subject: "DIGITAL FUNDAMENTALS", location: "BLK 5 # 05-01", expected: false, isTest: false
+            ),
+        ]
+        let snapshot = WSnapshot(
+            v: 1, today: dayKey.string(from: now), signed_in: true, nickname: nil,
+            hero: 0x3A3F9E, primary: 0x4F5BD5, danger: 0xE5484D, classes: [], blue: []
+        )
+        return (snapshot, lessons)
+    }
+}
+
+// MARK: - Timeline
+
+struct NPEntry: TimelineEntry {
+    let date: Date
+    let snapshot: WSnapshot?
+    let lessons: [Lesson]
+}
+
+struct NPProvider: TimelineProvider {
+    func placeholder(in context: Context) -> NPEntry {
+        let sample = NPStore.sample(now: Date())
+        return NPEntry(date: Date(), snapshot: sample.0, lessons: sample.1)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (NPEntry) -> Void) {
+        if context.isPreview {
+            completion(placeholder(in: context))
+            return
+        }
+        let snapshot = NPStore.load()
+        completion(NPEntry(date: Date(), snapshot: snapshot, lessons: NPStore.lessons(snapshot)))
+    }
+
+    /// An entry at every class start and end of the next day and a half, so the card changes
+    /// to "now" and then to the next class on time, without the app running.
+    func getTimeline(in context: Context, completion: @escaping (Timeline<NPEntry>) -> Void) {
+        let now = Date()
+        let snapshot = NPStore.load()
+        let lessons = NPStore.lessons(snapshot)
+        var moments: Set<Date> = [now]
+        let horizon = now.addingTimeInterval(36 * 3600)
+        for lesson in lessons {
+            for moment in [lesson.start, lesson.end] where moment > now && moment < horizon {
+                moments.insert(moment)
+            }
+        }
+        if let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)) {
+            moments.insert(midnight)
+        }
+        let entries = moments.sorted().prefix(40).map { NPEntry(date: $0, snapshot: snapshot, lessons: lessons) }
+        completion(Timeline(entries: Array(entries), policy: .after(now.addingTimeInterval(2 * 3600))))
+    }
+}
+
+// MARK: - Helpers
+
+extension Color {
+    init(hex: UInt32) {
+        self.init(
+            red: Double((hex >> 16) & 0xFF) / 255,
+            green: Double((hex >> 8) & 0xFF) / 255,
+            blue: Double(hex & 0xFF) / 255
+        )
+    }
+}
+
+extension NPEntry {
+    var hero: Color { Color(hex: snapshot?.hero ?? 0x3A3F9E) }
+    var primary: Color { Color(hex: snapshot?.primary ?? 0x4F5BD5) }
+    var danger: Color { Color(hex: snapshot?.danger ?? 0xE5484D) }
+    var signedIn: Bool { snapshot?.signed_in ?? false }
+
+    /// The class on now, or else the next one (tests and exams count).
+    var upcoming: Lesson? {
+        lessons.first { $0.end > date }
+    }
+
+    var isNow: Bool {
+        guard let lesson = upcoming else { return false }
+        return lesson.start <= date
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func npBackground(_ color: Color) -> some View {
+        if #available(iOS 17.0, *) {
+            containerBackground(color, for: .widget)
+        } else {
+            background(color)
+        }
+    }
+
+    @ViewBuilder
+    func npPlainBackground() -> some View {
+        if #available(iOS 17.0, *) {
+            containerBackground(.fill.tertiary, for: .widget)
+        } else {
+            background(Color(.secondarySystemBackground))
+        }
+    }
+}
+
+private let clock: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateFormat = "HH:mm"
+    return formatter
+}()
+
+private func range(_ lesson: Lesson) -> String {
+    "\(clock.string(from: lesson.start)) – \(clock.string(from: lesson.end))"
+}
+
+private func dayWord(_ lesson: Lesson, now: Date) -> String {
+    let calendar = Calendar.current
+    if calendar.isDate(lesson.start, inSameDayAs: now) { return "" }
+    if calendar.isDateInTomorrow(lesson.start) { return "Tomorrow · " }
+    let formatter = DateFormatter()
+    formatter.dateFormat = "EEE d MMM"
+    return formatter.string(from: lesson.start) + " · "
+}
+
+// MARK: - Scan (1x1)
+
+struct ScanView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: NPEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryCircular:
+            ZStack {
+                AccessoryWidgetBackground()
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 26, weight: .semibold))
+                    .widgetAccentable()
+            }
+            .widgetURL(NPGoShared.scanURL)
+        default:
+            VStack(spacing: 8) {
+                Image(systemName: "qrcode.viewfinder")
+                    .font(.system(size: 52, weight: .semibold))
+                Text("Scan")
+                    .font(.system(size: 17, weight: .bold))
+            }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .widgetURL(NPGoShared.scanURL)
+            .npBackground(entry.hero)
+        }
+    }
+}
+
+struct NPGoScanWidget: Widget {
+    let kind = "NPGoScan"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: NPProvider()) { entry in
+            ScanView(entry: entry)
+        }
+        .configurationDisplayName("Scan")
+        .description("Open the attendance scanner in one tap.")
+        .supportedFamilies([.accessoryCircular, .systemSmall])
+    }
+}
+
+// MARK: - Next class (2x1)
+
+struct NextView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: NPEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryRectangular:
+            rectangular
+        default:
+            medium
+        }
+    }
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if let lesson = entry.upcoming {
+                Text("\(entry.isNow ? "NOW" : "NEXT UP") · \(dayWord(lesson, now: entry.date))\(range(lesson))")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Text(lesson.subject.capitalized)
+                    .font(.system(size: 15, weight: .bold))
+                    .lineLimit(1)
+                    .widgetAccentable()
+                if !lesson.location.isEmpty {
+                    Text(lesson.location)
+                        .font(.system(size: 12))
+                        .lineLimit(1)
+                }
+            } else {
+                Text(entry.signedIn ? "No more classes" : "NPGo")
+                    .font(.system(size: 15, weight: .bold))
+                    .widgetAccentable()
+                Text(entry.signedIn ? "Enjoy the free time" : "Open the app to sign in")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var medium: some View {
+        ZStack {
+            if let lesson = entry.upcoming {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(lesson.isTest ? "CT / EXAM" : (entry.isNow ? "NOW" : "NEXT UP")) · \(dayWord(lesson, now: entry.date))\(range(lesson))")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .lineLimit(1)
+                    Text(lesson.subject)
+                        .font(.system(size: 21, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.7)
+                    if !lesson.location.isEmpty {
+                        Text(lesson.location)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(entry.isNow ? "Ends in" : "Starts in")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.7))
+                            // A live countdown: the system keeps it ticking without the app.
+                            Text(entry.isNow ? lesson.end : lesson.start, style: .relative)
+                                .font(.system(size: 20, weight: .bold).monospacedDigit())
+                                .foregroundStyle(.white)
+                                .lineLimit(1)
+                        }
+                        Spacer()
+                        Link(destination: NPGoShared.scanURL) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "qrcode.viewfinder")
+                                Text("Scan")
+                            }
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(.white.opacity(0.22)))
+                        }
+                    }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(entry.signedIn ? "No more classes" : "NPGo")
+                        .font(.system(size: 21, weight: .bold))
+                        .foregroundStyle(.white)
+                    Text(entry.signedIn ? "Nothing coming up. Enjoy the free time." : "Open the app to sign in and sync your timetable.")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.78))
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer()
+                        Link(destination: NPGoShared.scanURL) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "qrcode.viewfinder")
+                                Text("Scan")
+                            }
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(Capsule().fill(.white.opacity(0.22)))
+                        }
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .npBackground(entry.hero)
+    }
+}
+
+struct NPGoNextWidget: Widget {
+    let kind = "NPGoNext"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: NPProvider()) { entry in
+            NextView(entry: entry)
+        }
+        .configurationDisplayName("Next class")
+        .description("What is on now or next, with a live countdown and a Scan button.")
+        .supportedFamilies([.accessoryRectangular, .systemMedium])
+    }
+}
+
+// MARK: - Calendar (2x2)
+
+struct CalendarView: View {
+    let entry: NPEntry
+
+    /// Everything the month needs, worked out once so `body` only has to draw it.
+    private struct Month {
+        let calendar: Calendar
+        let monthStart: Date
+        let title: String
+        let days: Int
+        let offset: Int
+        let rows: Int
+        let blue: Set<String>
+        let classDays: [String: Bool] // day -> every class that day is only expected
+        let testDays: Set<String>
+        let todayKey: String
+    }
+
+    private func month() -> Month {
+        var calendar = Calendar.current
+        calendar.firstWeekday = 1
+        let monthStart = calendar.dateInterval(of: .month, for: entry.date)?.start ?? entry.date
+        let days = calendar.range(of: .day, in: .month, for: monthStart)?.count ?? 30
+        let offset = calendar.component(.weekday, from: monthStart) - 1
+        var classDays: [String: Bool] = [:]
+        var testDays = Set<String>()
+        for lesson in entry.lessons {
+            if lesson.isTest {
+                testDays.insert(lesson.day)
+            } else {
+                classDays[lesson.day] = (classDays[lesson.day] ?? true) && lesson.expected
+            }
+        }
+        let formatter = DateFormatter()
+        formatter.dateFormat = "MMMM"
+        return Month(
+            calendar: calendar, monthStart: monthStart, title: formatter.string(from: monthStart),
+            days: days, offset: offset, rows: (offset + days + 6) / 7,
+            blue: Set(entry.snapshot?.blue ?? []), classDays: classDays, testDays: testDays,
+            todayKey: NPStore.dayKey.string(from: entry.date)
+        )
+    }
+
+    var body: some View {
+        let month = self.month()
+        VStack(spacing: 1) {
+            HStack {
+                Text(month.title)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(entry.primary)
+                Spacer()
+            }
+            HStack(spacing: 0) {
+                ForEach(0..<7, id: \.self) { index in
+                    Text(["S", "M", "T", "W", "T", "F", "S"][index])
+                        .font(.system(size: 8, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+            ForEach(0..<month.rows, id: \.self) { row in
+                HStack(spacing: 0) {
+                    ForEach(0..<7, id: \.self) { column in
+                        dayCell(month: month, row: row, column: column)
+                    }
+                }
+            }
+        }
+        .padding(2)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .npPlainBackground()
+    }
+
+    @ViewBuilder
+    private func dayCell(month: Month, row: Int, column: Int) -> some View {
+        let day = row * 7 + column - month.offset + 1
+        if day >= 1 && day <= month.days,
+           let date = month.calendar.date(byAdding: .day, value: day - 1, to: month.monthStart) {
+            let key = NPStore.dayKey.string(from: date)
+            cell(
+                day: day,
+                isToday: key == month.todayKey,
+                isBlue: month.blue.contains(key),
+                classOnly: month.classDays[key],
+                hasTest: month.testDays.contains(key),
+                weekend: column == 0 || column == 6
+            )
+        } else {
+            Color.clear.frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16)
+        }
+    }
+
+    @ViewBuilder
+    private func cell(day: Int, isToday: Bool, isBlue: Bool, classOnly: Bool?, hasTest: Bool, weekend: Bool) -> some View {
+        ZStack {
+            if isBlue {
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(Color(hex: 0x4690E6).opacity(0.28))
+                    .padding(.horizontal, 0.5)
+            }
+            if isToday {
+                Circle().fill(hasTest ? entry.danger : entry.primary).frame(width: 15, height: 15)
+            }
+            Text("\(day)")
+                .font(.system(size: 9.5, weight: hasTest || isToday ? .bold : .medium))
+                .foregroundStyle(isToday ? Color.white : (hasTest ? entry.danger : (weekend || isBlue ? Color.secondary : Color.primary)))
+            if let classOnly {
+                Circle()
+                    .strokeBorder(entry.primary, lineWidth: classOnly ? 0.9 : 0)
+                    .background(Circle().fill(classOnly ? Color.clear : entry.primary))
+                    .frame(width: 3, height: 3)
+                    .offset(y: 8)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 16, maxHeight: 16)
+    }
+}
+
+struct NPGoCalendarWidget: Widget {
+    let kind = "NPGoCalendar"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: NPProvider()) { entry in
+            CalendarView(entry: entry)
+        }
+        .configurationDisplayName("Calendar")
+        .description("This month with your classes, holidays and exam days.")
+        .supportedFamilies([.systemSmall])
+    }
+}
+
+@main
+struct NPGoWidgetBundle: WidgetBundle {
+    var body: some Widget {
+        NPGoScanWidget()
+        NPGoNextWidget()
+        NPGoCalendarWidget()
+    }
+}

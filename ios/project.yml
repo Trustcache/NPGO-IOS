@@ -17,8 +17,15 @@ targets:
     deploymentTarget: "15.0"
     sources:
       - path: NPGo
+        excludes:
+          - NPGo.entitlements
+      - path: Shared
+    dependencies:
+      - target: NPGoWidgets
+        embed: true
     settings:
       base:
+        CODE_SIGN_ENTITLEMENTS: NPGo/NPGo.entitlements
         PRODUCT_BUNDLE_IDENTIFIER: com.apprewrite.npgo
         PRODUCT_NAME: NPGo
         INFOPLIST_FILE: NPGo/Info.plist
@@ -77,3 +84,26 @@ targets:
           - "-lz"
           - "-liconv"
           - "-lresolv"
+  NPGoWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.0"
+    sources:
+      - path: Widgets
+        excludes:
+          - Info.plist
+          - NPGoWidgets.entitlements
+      - path: Shared
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.apprewrite.npgo.widgets
+        PRODUCT_NAME: NPGoWidgets
+        INFOPLIST_FILE: Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widgets/NPGoWidgets.entitlements
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        SKIP_INSTALL: YES
+        GENERATE_INFOPLIST_FILE: NO
+        LD_RUNPATH_SEARCH_PATHS:
+          - "$(inherited)"
+          - "@executable_path/Frameworks"
+          - "@executable_path/../../Frameworks"

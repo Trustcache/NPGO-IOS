@@ -64,6 +64,19 @@ if [[ ! -d "$APP_PATH" ]]; then
   exit 1
 fi
 
+# The widgets share data with the app through an app group, which is an entitlement. An unsigned
+# build carries none, so give both bundles an ad-hoc signature that holds it; the sideloading tool
+# replaces the signature with its own and keeps the entitlement. A failure only costs the widgets.
+echo "==> Adding entitlements (ad-hoc signature, replaced when sideloaded)..."
+if [[ -d "$APP_PATH/PlugIns/NPGoWidgets.appex" ]]; then
+  codesign --force --sign - --timestamp=none \
+    --entitlements "$IOS_DIR/Widgets/NPGoWidgets.entitlements" \
+    "$APP_PATH/PlugIns/NPGoWidgets.appex" || echo "warning: could not sign the widget extension"
+fi
+codesign --force --sign - --timestamp=none \
+  --entitlements "$IOS_DIR/NPGo/NPGo.entitlements" \
+  "$APP_PATH" || echo "warning: could not sign the app"
+
 echo "==> Packaging unsigned IPA..."
 cp -R "$APP_PATH" "$PAYLOAD_DIR/NPGo.app"
 cd "$BUILD_DIR"

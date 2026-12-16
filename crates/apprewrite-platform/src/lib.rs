@@ -70,7 +70,7 @@ pub mod startup {
         FIRST_UI_FRAME.call_once(|| mark("first App::ui frame"));
     }
 
-    fn elapsed_ms() -> u128 {
+    pub fn elapsed_ms() -> u128 {
         origin().elapsed().as_millis()
     }
 }
@@ -84,6 +84,29 @@ pub fn register_repaint_context(ctx: &egui::Context) {
     // `App::ui` registers on every pass; the first marks the first frame handed to egui.
     startup::mark_first_ui_frame();
     let _ = REPAINT_CONTEXT.set(ctx.clone());
+}
+
+/// A widget asked for the attendance scanner (`com.apprewrite.npgo://scan`).
+static SCAN_REQUEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Remember that the scanner was asked for from outside the app (a widget tap).
+pub fn request_scan() {
+    SCAN_REQUEST.store(true, std::sync::atomic::Ordering::Release);
+    wake_ui();
+}
+
+/// Take the pending scanner request, if any.
+pub fn take_scan_request() -> bool {
+    SCAN_REQUEST.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
+/// Hand the home-screen widgets their data (a JSON snapshot). iOS only; elsewhere nothing
+/// reads it.
+pub fn publish_widget_snapshot(json: &str) {
+    #[cfg(target_os = "ios")]
+    ios::publish_widget_snapshot(json);
+    #[cfg(not(target_os = "ios"))]
+    let _ = json;
 }
 
 pub fn wake_ui() {
@@ -838,5 +861,18 @@ mod tests {
             bottom: -1,
         };
         assert_eq!(negative.to_points(3.25), egui::Margin::ZERO);
+    }
+}
+
+#[cfg(test)]
+mod scan_request_tests {
+    use super::*;
+
+    #[test]
+    fn a_widget_scan_request_is_taken_exactly_once() {
+        let _ = take_scan_request();
+        request_scan();
+        assert!(take_scan_request());
+        assert!(!take_scan_request());
     }
 }

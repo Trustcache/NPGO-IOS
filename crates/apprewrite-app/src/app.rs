@@ -95,6 +95,11 @@ pub struct NpgoApp {
     face_id_sent: Option<bool>,
     /// The native iPhone Settings and Themes screens (iOS only).
     native_settings: crate::native_settings::NativeSettings,
+    /// The widgets' data last handed to the platform, and when it was last compared.
+    widget_sent: String,
+    widget_checked: Option<std::time::Instant>,
+    /// A widget's Scan button was tapped and the scanner opens once the session is live.
+    scan_wanted_since: Option<std::time::Instant>,
 }
 
 /// What kind of change brought the current screen in. Switching between the tab-bar pages
@@ -194,6 +199,38 @@ impl NpgoApp {
             haptic_strength_sent: None,
             face_id_sent: None,
             native_settings: crate::native_settings::NativeSettings::default(),
+            widget_sent: String::new(),
+            widget_checked: None,
+            scan_wanted_since: None,
+        }
+    }
+
+    /// Keep the widgets' data current and open the scanner when a widget asked for it.
+    fn widgets_and_deep_links(&mut self) {
+        if apprewrite_platform::take_scan_request() {
+            self.scan_wanted_since = Some(std::time::Instant::now());
+        }
+        if let Some(since) = self.scan_wanted_since {
+            if self.state.is_logged_in() {
+                self.scan_wanted_since = None;
+                self.state.start_attendance_scan();
+            } else if since.elapsed() > std::time::Duration::from_secs(20) {
+                self.scan_wanted_since = None;
+            }
+        }
+        if !cfg!(target_os = "ios") {
+            return;
+        }
+        let due = self
+            .widget_checked
+            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(4));
+        if due {
+            self.widget_checked = Some(std::time::Instant::now());
+            let json = crate::widget_snapshot::build(&self.state, chrono::Local::now().date_naive());
+            if json != self.widget_sent {
+                apprewrite_platform::publish_widget_snapshot(&json);
+                self.widget_sent = json;
+            }
         }
     }
 
@@ -589,7 +626,7 @@ impl NpgoApp {
         let effective = theme::effective_theme(ctx, preference, platform_dark);
         let desired = self
             .host_palette
-            .unwrap_or_else(|| color_themes::palette(self.state.color_theme()));
+            .unwrap_or_else(|| color_themes::resolve(self.state.color_theme(), self.state.custom_theme()));
         if !self.styled
             || self.applied_theme != Some(effective)
             || self.applied_custom != desired
@@ -1042,6 +1079,7 @@ impl NpgoApp {
         // may arrive on any screen, including the login gate.
         self.state.poll_attendance_scan();
         self.state.poll_pending_scan();
+        self.widgets_and_deep_links();
         if let Some((ticket, picked)) = apprewrite_platform::take_mc_pick() {
             self.state.apply_mc_pick(ticket, picked);
         }

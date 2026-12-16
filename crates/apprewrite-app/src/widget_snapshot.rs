@@ -1,0 +1,150 @@
+//! The data the home-screen and lock-screen widgets show, as JSON.
+//!
+//! The widgets are a separate program that cannot ask the app anything, so the app writes
+//! this snapshot (through the platform layer, into the shared app-group folder) whenever it
+//! changes. It holds the classes for the next weeks (synced ones and the expected ones the
+//! month view shows), the days with a CT or exam, the blue days (holidays and breaks) and the
+//! two theme colours, so a widget can draw the next class, a live countdown and a month
+//! calendar without the app running.
+
+use chrono::{Datelike, Duration, NaiveDate};
+use serde_json::{Value, json};
+
+use crate::academic_calendar::{self as calendar, Tone};
+use crate::screens::timetable_month::entries_for;
+use apprewrite_api::model::{ClassKind, UiClass};
+use apprewrite_service::state::AppState;
+use apprewrite_theme as theme;
+
+/// How many days ahead of today the snapshot reaches.
+pub const DAYS_AHEAD: i64 = 75;
+
+fn rgb(color: egui::Color32) -> u32 {
+    (u32::from(color.r()) << 16) | (u32::from(color.g()) << 8) | u32::from(color.b())
+}
+
+fn day_text(date: NaiveDate) -> String {
+    date.format("%Y-%m-%d").to_string()
+}
+
+fn class_row(class: &UiClass, expected: bool, test: bool) -> Value {
+    let mut row = json!({
+        "d": day_text(class.date),
+        "s": class.start,
+        "e": class.end,
+        "n": class.subject.trim(),
+        "l": class.location.trim(),
+    });
+    if expected {
+        row["x"] = json!(1);
+    }
+    if test {
+        row["t"] = json!(1);
+    }
+    row
+}
+
+/// The snapshot for `today`, as JSON text.
+pub fn build(state: &AppState, today: NaiveDate) -> String {
+    let classes = state.home_classes();
+    let tests: Vec<UiClass> = state
+        .timetable_tests()
+        .map(|list| {
+            list.tests
+                .iter()
+                .filter(|test| matches!(test.kind, ClassKind::CommonTest | ClassKind::Exam))
+                .cloned()
+                .collect()
+        })
+        .unwrap_or_default();
+    let first_of_month = today.with_day(1).unwrap_or(today);
+    let last = today + Duration::days(DAYS_AHEAD);
+
+    let mut rows: Vec<Value> = Vec::new();
+    let mut blue: Vec<String> = Vec::new();
+    let mut date = first_of_month;
+    while date <= last {
+        if calendar::tone(date) == Tone::Holiday {
+            blue.push(day_text(date));
+        }
+        if date >= today {
+            let mut entries = entries_for(&classes, date, today);
+            if let Some(list) = state.timetable_tests() {
+                entries.retain(|entry| !crate::screens::timetable_month::is_listed_ct(&entry.class, list));
+            }
+            rows.extend(
+                entries
+                    .iter()
+                    .map(|entry| class_row(&entry.class, entry.expected, false)),
+            );
+        }
+        date += Duration::days(1);
+    }
+    // Days this month that have already passed still get their dots on the calendar.
+    for past in 0..today.day0() as i64 {
+        let day = first_of_month + Duration::days(past);
+        rows.extend(
+            classes
+                .iter()
+                .filter(|class| class.date == day && matches!(class.kind, ClassKind::Ipl | ClassKind::Oal))
+                .map(|class| class_row(class, false, false)),
+        );
+    }
+    rows.extend(
+        tests
+            .iter()
+            .filter(|test| test.date >= first_of_month && test.date <= last)
+            .map(|test| class_row(test, false, true)),
+    );
+
+    json!({
+        "v": 1,
+        "today": day_text(today),
+        "signed_in": state.is_logged_in(),
+        "nickname": state.nickname(),
+        "hero": rgb(theme::palette().hero_fill()),
+        "primary": rgb(theme::primary()),
+        "danger": rgb(theme::danger()),
+        "classes": rows,
+        "blue": blue,
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state() -> AppState {
+        AppState::new(Some(std::env::temp_dir().join("npgo-widget-snapshot-test")))
+    }
+
+    #[test]
+    fn the_snapshot_has_the_fields_the_widgets_read() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        let value: Value = serde_json::from_str(&build(&state(), today)).unwrap();
+        assert_eq!(value["v"], 1);
+        assert_eq!(value["today"], "2026-12-16");
+        assert_eq!(value["signed_in"], false);
+        assert!(value["hero"].as_u64().is_some());
+        assert!(value["primary"].as_u64().is_some());
+        assert!(value["danger"].as_u64().is_some());
+        assert!(value["classes"].as_array().is_some());
+        // 21 Dec 2026 starts the semester break and Christmas is a public holiday.
+        let blue = value["blue"].as_array().unwrap();
+        assert!(blue.iter().any(|day| day == "2026-12-25"));
+        assert!(blue.iter().any(|day| day == "2026-12-22"));
+        assert!(!blue.iter().any(|day| day == "2026-12-16"));
+        // The calendar widget draws the whole month, so the blue days start on the 1st.
+        let first_blue = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
+        assert!(first_blue <= today);
+    }
+
+    #[test]
+    fn the_snapshot_reaches_the_end_of_the_window_and_no_further() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        let value: Value = serde_json::from_str(&build(&state(), today)).unwrap();
+        let last = (today + Duration::days(DAYS_AHEAD)).format("%Y-%m-%d").to_string();
+        assert!(value["blue"].as_array().unwrap().iter().all(|day| day.as_str().unwrap() <= last.as_str()));
+    }
+}

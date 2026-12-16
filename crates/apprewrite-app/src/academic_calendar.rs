@@ -39,8 +39,6 @@ pub enum Tone {
     Plain,
     /// A public holiday, the semester break or a vacation (blue).
     Holiday,
-    /// Study and examination weeks (yellow).
-    ExamWeek,
 }
 
 use PeriodKind::{Break, StudyExam, Teaching, Vacation};
@@ -132,14 +130,13 @@ pub fn public_holiday(day: NaiveDate) -> Option<&'static str> {
 }
 
 /// How the day is shaded: public holidays, the break and vacations are blue, study and
-/// examination weeks yellow.
+/// examination weeks are plain (the Timetable marks the days with exams instead).
 pub fn tone(day: NaiveDate) -> Tone {
     if public_holiday(day).is_some() {
         return Tone::Holiday;
     }
     match period_on(day) {
         Some(Break | Vacation) => Tone::Holiday,
-        Some(StudyExam) => Tone::ExamWeek,
         _ => Tone::Plain,
     }
 }
@@ -150,7 +147,7 @@ pub fn note(day: NaiveDate) -> Option<String> {
         return Some(format!("Public holiday · {name}"));
     }
     match period_on(day) {
-        Some(Teaching) | None => None,
+        Some(Teaching | StudyExam) | None => None,
         Some(kind) => Some(kind.label().to_owned()),
     }
 }
@@ -189,7 +186,7 @@ pub fn semester_of(day: NaiveDate) -> Option<usize> {
 /// thing: the public holidays, or the whole week's label when it is not a teaching week.
 pub fn week_notes(monday: NaiveDate) -> Vec<String> {
     let mut notes = Vec::new();
-    let period = period_on(monday).filter(|kind| *kind != Teaching);
+    let period = period_on(monday).filter(|kind| !matches!(kind, Teaching | StudyExam));
     if let Some(kind) = period {
         notes.push(kind.label().to_owned());
     }
@@ -247,7 +244,7 @@ mod tests {
         assert_eq!(tone(day(2026, 12, 16)), Tone::Plain);
         assert_eq!(tone(day(2026, 12, 25)), Tone::Holiday, "Christmas, also in the break");
         assert_eq!(tone(day(2026, 12, 29)), Tone::Holiday, "semester break");
-        assert_eq!(tone(day(2027, 2, 16)), Tone::ExamWeek);
+        assert_eq!(tone(day(2027, 2, 16)), Tone::Plain, "exam weeks are not shaded");
         // A public holiday in a teaching week is blue too.
         assert_eq!(tone(day(2026, 11, 9)), Tone::Holiday);
         assert_eq!(public_holiday(day(2026, 11, 9)), Some("Deepavali (observed)"));
@@ -268,7 +265,7 @@ mod tests {
         assert_eq!(note(day(2026, 12, 16)), None);
         assert_eq!(note(day(2026, 12, 25)).as_deref(), Some("Public holiday · Christmas Day"));
         assert_eq!(note(day(2026, 12, 23)).as_deref(), Some("Semester break"));
-        assert_eq!(note(day(2027, 2, 20)).as_deref(), Some("Study & Examination Weeks"));
+        assert_eq!(note(day(2027, 2, 20)), None);
     }
 
     #[test]

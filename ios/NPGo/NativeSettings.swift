@@ -1283,6 +1283,7 @@ final class SettingsActionCell: UITableViewCell {
 final class ThemesViewController: UIViewController, UICollectionViewDataSource, UICollectionViewDelegateFlowLayout {
     private var values: NativeSettingsValues
     private let collectionView: UICollectionView
+    private weak var customHeader: ThemeCustomHeader?
 
     init(values: NativeSettingsValues) {
         self.values = values
@@ -1310,6 +1311,11 @@ final class ThemesViewController: UIViewController, UICollectionViewDataSource, 
         collectionView.delegate = self
         collectionView.alwaysBounceVertical = true
         collectionView.register(ThemeTileCell.self, forCellWithReuseIdentifier: "tile")
+        collectionView.register(
+            ThemeCustomHeader.self,
+            forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
+            withReuseIdentifier: "custom"
+        )
         applyStyle()
     }
 
@@ -1324,12 +1330,14 @@ final class ThemesViewController: UIViewController, UICollectionViewDataSource, 
         for case let cell as ThemeTileCell in collectionView.visibleCells {
             cell.applyStyle(NativeSettings.shared.theme)
         }
+        customHeader?.applyStyle(NativeSettings.shared.theme)
     }
 
     func apply(values newValues: NativeSettingsValues) {
         let changed = newValues.themes.count != values.themes.count
         values = newValues
         guard isViewLoaded else { return }
+        customHeader?.update(values: newValues)
         if changed {
             collectionView.reloadData()
             return
@@ -1359,6 +1367,33 @@ final class ThemesViewController: UIViewController, UICollectionViewDataSource, 
         values.themes.count
     }
 
+    func collectionView(
+        _ collectionView: UICollectionView,
+        viewForSupplementaryElementOfKind kind: String,
+        at indexPath: IndexPath
+    ) -> UICollectionReusableView {
+        let view = collectionView.dequeueReusableSupplementaryView(
+            ofKind: kind, withReuseIdentifier: "custom", for: indexPath
+        )
+        if let header = view as? ThemeCustomHeader {
+            header.update(values: values)
+            header.applyStyle(NativeSettings.shared.theme)
+            header.onChange = { key, color in
+                NativeSettings.shared.change(key, color.npgoHex)
+            }
+            customHeader = header
+        }
+        return view
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        layout collectionViewLayout: UICollectionViewLayout,
+        referenceSizeForHeaderInSection section: Int
+    ) -> CGSize {
+        CGSize(width: collectionView.bounds.width, height: ThemeCustomHeader.height)
+    }
+
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
         let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "tile", for: indexPath)
         if let tile = cell as? ThemeTileCell {
@@ -1386,6 +1421,117 @@ final class ThemesViewController: UIViewController, UICollectionViewDataSource, 
         let gaps = 10 * (columns - 1)
         let width = floor((collectionView.bounds.width - insets - gaps) / columns)
         return CGSize(width: max(width, 60), height: 100)
+    }
+}
+
+extension UIColor {
+    /// "RRGGBB", for the two custom theme colours.
+    var npgoHex: String {
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
+        getRed(&red, green: &green, blue: &blue, alpha: &alpha)
+        return String(
+            format: "%02X%02X%02X",
+            Int((red * 255).rounded()), Int((green * 255).rounded()), Int((blue * 255).rounded())
+        )
+    }
+}
+
+/// The top of the Themes page: the two colours of the student's own theme.
+final class ThemeCustomHeader: UICollectionReusableView {
+    static let height: CGFloat = 176
+
+    private let card = UIView()
+    private let titleLabel = UILabel()
+    private let noteLabel = UILabel()
+    private let mainLabel = UILabel()
+    private let secondLabel = UILabel()
+    private let mainWell = UIColorWell()
+    private let secondWell = UIColorWell()
+    private var pending: [String: DispatchWorkItem] = [:]
+    var onChange: ((String, UIColor) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        card.layer.cornerRadius = 16
+        card.layer.cornerCurve = .continuous
+        titleLabel.text = "Custom Theme"
+        titleLabel.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        noteLabel.text = "Pick two colours and the whole app follows."
+        noteLabel.font = UIFont.systemFont(ofSize: 13)
+        noteLabel.textColor = .secondaryLabel
+        mainLabel.text = "Main colour"
+        secondLabel.text = "Second colour"
+        for label in [mainLabel, secondLabel] {
+            label.font = UIFont.systemFont(ofSize: 16)
+        }
+        mainWell.title = "Main colour"
+        secondWell.title = "Second colour"
+        for well in [mainWell, secondWell] {
+            well.supportsAlpha = false
+        }
+        mainWell.addTarget(self, action: #selector(mainChanged), for: .valueChanged)
+        secondWell.addTarget(self, action: #selector(secondChanged), for: .valueChanged)
+        addSubview(card)
+        for view in [titleLabel, noteLabel, mainLabel, secondLabel, mainWell, secondWell] {
+            card.addSubview(view)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        card.frame = CGRect(x: 16, y: 8, width: bounds.width - 32, height: bounds.height - 12)
+        let width = card.bounds.width
+        titleLabel.frame = CGRect(x: 16, y: 14, width: width - 32, height: 22)
+        noteLabel.frame = CGRect(x: 16, y: 38, width: width - 32, height: 18)
+        mainLabel.frame = CGRect(x: 16, y: 72, width: width - 80, height: 36)
+        secondLabel.frame = CGRect(x: 16, y: 118, width: width - 80, height: 36)
+        mainWell.frame = CGRect(x: width - 16 - 36, y: 72, width: 36, height: 36)
+        secondWell.frame = CGRect(x: width - 16 - 36, y: 118, width: 36, height: 36)
+    }
+
+    func applyStyle(_ theme: NativeSettingsTheme) {
+        card.backgroundColor = theme.surface
+        card.layer.borderWidth = 1
+        card.layer.borderColor = theme.divider.cgColor
+        titleLabel.textColor = .label
+        mainLabel.textColor = .label
+        secondLabel.textColor = .label
+    }
+
+    /// Show the stored colours, without fighting a picker the student is dragging.
+    func update(values: NativeSettingsValues) {
+        let main = nativeSettingsColor(UInt32((values.raw["custom_theme_primary"] as? NSNumber)?.uint32Value ?? 0x2F6BFF))
+        let second = nativeSettingsColor(UInt32((values.raw["custom_theme_secondary"] as? NSNumber)?.uint32Value ?? 0xFF8A3D))
+        if mainWell.selectedColor?.npgoHex != main.npgoHex {
+            mainWell.selectedColor = main
+        }
+        if secondWell.selectedColor?.npgoHex != second.npgoHex {
+            secondWell.selectedColor = second
+        }
+    }
+
+    @objc private func mainChanged() {
+        send("custom_theme_primary", mainWell.selectedColor)
+    }
+
+    @objc private func secondChanged() {
+        send("custom_theme_secondary", secondWell.selectedColor)
+    }
+
+    /// A drag across the colour wheel changes the colour many times a second; only the
+    /// settled value is saved.
+    private func send(_ key: String, _ color: UIColor?) {
+        guard let color else { return }
+        pending[key]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.onChange?(key, color)
+        }
+        pending[key] = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12, execute: work)
     }
 }
 

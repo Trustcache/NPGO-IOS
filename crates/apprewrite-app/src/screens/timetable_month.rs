@@ -11,6 +11,11 @@ use chrono::{Datelike, Duration, NaiveDate};
 use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
 
 use super::timetable::{class_color_slot, listed_ct, monday_of, timetable_bar_colors};
+
+/// Whether the CT list names this class (it is then a test, not an ordinary lesson).
+pub(crate) fn is_listed_ct(class: &UiClass, list: &apprewrite_api::model::TimetableTests) -> bool {
+    listed_ct(class, list)
+}
 use crate::academic_calendar::{self as calendar, Tone};
 use crate::widgets::{self, Icon};
 use apprewrite_api::model::{ClassKind, UiClass};
@@ -173,16 +178,11 @@ pub(super) fn tone_fill(tone: Tone) -> Option<Color32> {
         } else {
             Color32::from_rgba_unmultiplied(110, 180, 240, 100)
         }),
-        Tone::ExamWeek => Some(if dark {
-            Color32::from_rgba_unmultiplied(235, 190, 50, 86)
-        } else {
-            Color32::from_rgba_unmultiplied(250, 205, 70, 130)
-        }),
     }
 }
 
-const SIDE: f32 = 8.0;
-const CELL_HEIGHT: f32 = 50.0;
+const SIDE: f32 = 6.0;
+const CELL_HEIGHT: f32 = 42.0;
 const WEEKDAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 
 /// Draw the month view. Returns a synced class the student tapped, to open its details.
@@ -217,19 +217,19 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
     let width = ui.available_width().max(1.0);
 
     // --- month header ----------------------------------------------------------------------
-    let (header, _) = ui.allocate_exact_size(Vec2::new(width, 44.0), Sense::hover());
+    let (header, _) = ui.allocate_exact_size(Vec2::new(width, 40.0), Sense::hover());
     let mid = header.center().y;
     ui.painter().text(
         Pos2::new(header.left() + SIDE, mid),
         Align2::LEFT_CENTER,
         view.month.format("%B %Y").to_string(),
-        theme::font_bold(20.0),
+        theme::font_bold(18.0),
         theme::text_strong(),
     );
     let next_rect = Rect::from_center_size(Pos2::new(header.right() - 20.0, mid), Vec2::splat(40.0));
     let previous_rect = Rect::from_center_size(Pos2::new(header.right() - 60.0, mid), Vec2::splat(40.0));
     let today_rect = Rect::from_center_size(Pos2::new(header.right() - 128.0, mid), Vec2::new(64.0, 32.0));
-    let today_text = ui.painter().layout_no_wrap("Today".to_owned(), theme::font_semi(14.0), theme::primary());
+    let today_text = ui.painter().layout_no_wrap("Today".to_owned(), theme::font_semi(13.5), theme::primary());
     let mut moved = false;
     for (rect, id, icon) in [
         (previous_rect, "month_previous", Icon::Back),
@@ -264,8 +264,8 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
     let offset = view.month.weekday().num_days_from_sunday() as usize;
     let days = days_in_month(view.month) as usize;
     let rows = (offset + days).div_ceil(7);
-    let weekday_row = 26.0;
-    let card_height = 8.0 + weekday_row + rows as f32 * CELL_HEIGHT + 8.0;
+    let weekday_row = 22.0;
+    let card_height = 6.0 + weekday_row + rows as f32 * CELL_HEIGHT + 6.0;
     let (card, _) = ui.allocate_exact_size(Vec2::new(width, card_height), Sense::hover());
     ui.painter().rect_filled(card, CornerRadius::same(theme::RADIUS_CARD), theme::surface());
     ui.painter().rect_stroke(
@@ -278,14 +278,14 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
     let cell_width = (card.width() - 2.0 * SIDE) / 7.0;
     for (index, name) in WEEKDAYS.iter().enumerate() {
         ui.painter().text(
-            Pos2::new(grid_left + cell_width * (index as f32 + 0.5), card.top() + 8.0 + weekday_row / 2.0),
+            Pos2::new(grid_left + cell_width * (index as f32 + 0.5), card.top() + 6.0 + weekday_row / 2.0),
             Align2::CENTER_CENTER,
             *name,
-            theme::font_semi(12.0),
+            theme::font_semi(11.0),
             theme::muted(),
         );
     }
-    let grid_top = card.top() + 8.0 + weekday_row;
+    let grid_top = card.top() + 6.0 + weekday_row;
     let mut picked_day = None;
     for day_index in 0..days {
         let date = view.month + Duration::days(day_index as i64);
@@ -296,23 +296,28 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
             Vec2::new(cell_width, CELL_HEIGHT),
         );
         if let Some(fill) = tone_fill(calendar::tone(date)) {
-            ui.painter().rect_filled(cell.shrink(1.5), CornerRadius::same(10), fill);
+            ui.painter().rect_filled(cell.shrink(1.5), CornerRadius::same(8), fill);
         }
         let response = ui.interact(cell, ui.scope_id().with(("month_day", day_index)), Sense::click());
         if response.clicked() {
             picked_day = Some(date);
         }
-        let center = Pos2::new(cell.center().x, cell.top() + 19.0);
+        let center = Pos2::new(cell.center().x, cell.top() + 16.0);
         let is_today = date == today;
         let is_selected = date == view.selected;
+        let has_test = test_dates.contains(&date);
+        // A day with a CT or exam has its number in red (a red disc when it is today).
         if is_today {
-            ui.painter().circle_filled(center, 15.0, theme::primary());
+            ui.painter()
+                .circle_filled(center, 13.0, if has_test { theme::danger() } else { theme::primary() });
         } else if is_selected {
-            ui.painter().circle_stroke(center, 14.5, Stroke::new(2.0, theme::primary()));
+            ui.painter().circle_stroke(center, 12.5, Stroke::new(1.8, theme::primary()));
         }
         let weekend = matches!(date.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun);
         let number_color = if is_today {
             theme::on_primary()
+        } else if has_test {
+            theme::danger()
         } else if weekend || calendar::public_holiday(date).is_some() {
             theme::muted()
         } else {
@@ -322,27 +327,17 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
             center,
             Align2::CENTER_CENTER,
             date.day().to_string(),
-            theme::font_semi(15.5),
+            if has_test { theme::font_bold(14.5) } else { theme::font_semi(14.5) },
             number_color,
         );
-        // Dots: classes (ring when only expected ones), and a red one for a test or exam.
+        // A dot under the number: solid for synced classes, a ring when they are only expected.
         let entries = lessons_on(date);
-        let has_test = test_dates.contains(&date);
-        let mut dots: Vec<(Color32, bool)> = Vec::new();
         if !entries.is_empty() {
-            dots.push((theme::primary(), entries.iter().all(|entry| entry.expected)));
-        }
-        if has_test {
-            dots.push((theme::danger(), false));
-        }
-        let dot_y = cell.bottom() - 9.0;
-        let start_x = cell.center().x - (dots.len().saturating_sub(1)) as f32 * 4.5;
-        for (index, (color, ring)) in dots.iter().enumerate() {
-            let at = Pos2::new(start_x + index as f32 * 9.0, dot_y);
-            if *ring {
-                ui.painter().circle_stroke(at, 2.6, Stroke::new(1.3, *color));
+            let at = Pos2::new(cell.center().x, cell.bottom() - 7.0);
+            if entries.iter().all(|entry| entry.expected) {
+                ui.painter().circle_stroke(at, 2.4, Stroke::new(1.2, theme::primary()));
             } else {
-                ui.painter().circle_filled(at, 2.8, *color);
+                ui.painter().circle_filled(at, 2.6, theme::primary());
             }
         }
     }
@@ -355,22 +350,24 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
     store(ui.ctx(), view);
 
     // --- legend ----------------------------------------------------------------------------
-    ui.add_space(10.0);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = Vec2::new(14.0, 6.0);
-        legend_swatch(ui, tone_fill(Tone::Holiday), "Holiday or break");
-        legend_swatch(ui, tone_fill(Tone::ExamWeek), "Exam weeks");
-        legend_dot(ui, theme::primary(), false, "Classes");
-        legend_dot(ui, theme::primary(), true, "Expected");
-        legend_dot(ui, theme::danger(), false, "CT or exam");
-    });
-    ui.add_space(14.0);
+    ui.add_space(8.0);
+    legend(
+        ui,
+        width,
+        &[
+            (Mark::Swatch(tone_fill(Tone::Holiday).unwrap_or(theme::divider())), "Holiday or break"),
+            (Mark::Dot, "Classes"),
+            (Mark::Ring, "Expected"),
+            (Mark::Red, "CT or exam"),
+        ],
+    );
+    ui.add_space(12.0);
 
     // --- the selected day ------------------------------------------------------------------
     let date = view.selected;
     ui.label(
         egui::RichText::new(date.format("%a, %d %b %Y").to_string())
-            .font(theme::font_bold(20.0))
+            .font(theme::font_bold(18.0))
             .color(theme::text_strong()),
     );
     let note = calendar::note(date);
@@ -398,13 +395,13 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
         widgets::empty(ui, &message);
     } else {
         for entry in &entries {
-            if class_row(ui, &entry.class, entry.expected, None) && !entry.expected {
+            if class_row(ui, width, &entry.class, entry.expected, None) && !entry.expected {
                 picked = Some(entry.class.clone());
             }
-            ui.add_space(8.0);
+            ui.add_space(6.0);
         }
         for test in day_tests {
-            class_row(ui, test, false, test.kind.tag());
+            class_row(ui, width, test, false, test.kind.tag());
             ui.add_space(8.0);
         }
         if entries.iter().any(|entry| entry.expected) {
@@ -418,34 +415,65 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
     picked
 }
 
-fn legend_swatch(ui: &mut Ui, fill: Option<Color32>, text: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(3), fill.unwrap_or(theme::divider()));
-        ui.label(egui::RichText::new(text).font(theme::font_body(12.5)).color(theme::muted()));
-    });
+/// What a legend entry shows beside its words.
+enum Mark {
+    Swatch(Color32),
+    Dot,
+    Ring,
+    Red,
 }
 
-fn legend_dot(ui: &mut Ui, color: Color32, ring: bool, text: &str) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let (rect, _) = ui.allocate_exact_size(Vec2::splat(12.0), Sense::hover());
-        if ring {
-            ui.painter().circle_stroke(rect.center(), 3.4, Stroke::new(1.4, color));
-        } else {
-            ui.painter().circle_filled(rect.center(), 3.6, color);
+/// The legend: laid out by hand so it wraps inside `width` and never makes the page wider.
+fn legend(ui: &mut Ui, width: f32, items: &[(Mark, &str)]) {
+    let font = theme::font_body(12.0);
+    let galleys: Vec<_> = items
+        .iter()
+        .map(|(_, text)| ui.painter().layout_no_wrap((*text).to_owned(), font.clone(), theme::muted()))
+        .collect();
+    let (mark_width, gap, spacing, line) = (14.0, 5.0, 14.0, 20.0);
+    let mut positions = Vec::with_capacity(items.len());
+    let (mut x, mut row) = (0.0_f32, 0_usize);
+    for galley in &galleys {
+        let item = mark_width + gap + galley.size().x;
+        if x > 0.0 && x + item > width {
+            x = 0.0;
+            row += 1;
         }
-        ui.label(egui::RichText::new(text).font(theme::font_body(12.5)).color(theme::muted()));
-    });
+        positions.push((x, row));
+        x += item + spacing;
+    }
+    let rows = row + 1;
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(width, rows as f32 * line), Sense::hover());
+    let painter = ui.painter();
+    for (((mark, _), galley), (x, row)) in items.iter().zip(galleys).zip(positions) {
+        let y = rect.top() + row as f32 * line + line / 2.0;
+        let mark_center = Pos2::new(rect.left() + x + mark_width / 2.0, y);
+        match mark {
+            Mark::Swatch(fill) => {
+                painter.rect_filled(Rect::from_center_size(mark_center, Vec2::splat(12.0)), CornerRadius::same(3), *fill);
+            }
+            Mark::Dot => {
+                painter.circle_filled(mark_center, 3.2, theme::primary());
+            }
+            Mark::Ring => {
+                painter.circle_stroke(mark_center, 3.0, Stroke::new(1.3, theme::primary()));
+            }
+            Mark::Red => {
+                painter.text(mark_center, Align2::CENTER_CENTER, "12", theme::font_bold(11.5), theme::danger());
+            }
+        }
+        painter.galley(
+            Pos2::new(rect.left() + x + mark_width + gap, y - galley.size().y / 2.0),
+            galley,
+            theme::muted(),
+        );
+    }
 }
 
 /// One class under the grid. Returns whether it was tapped.
-fn class_row(ui: &mut Ui, class: &UiClass, expected: bool, tag: Option<&'static str>) -> bool {
-    let width = ui.available_width().max(1.0);
+fn class_row(ui: &mut Ui, width: f32, class: &UiClass, expected: bool, tag: Option<&'static str>) -> bool {
     let (rect, response) = ui.allocate_exact_size(
-        Vec2::new(width, 72.0),
+        Vec2::new(width, 62.0),
         if expected { Sense::hover() } else { Sense::click() },
     );
     let pressed = response.is_pointer_button_down_on();
@@ -463,9 +491,9 @@ fn class_row(ui: &mut Ui, class: &UiClass, expected: bool, tag: Option<&'static 
         timetable_bar_colors(class_color_slot(class)).0
     };
     let bar = if expected { bar.gamma_multiply(0.55) } else { bar };
-    let strip = Rect::from_min_size(rect.min + Vec2::new(10.0, 12.0), Vec2::new(5.0, rect.height() - 24.0));
+    let strip = Rect::from_min_size(rect.min + Vec2::new(10.0, 11.0), Vec2::new(4.0, rect.height() - 22.0));
     ui.painter().rect_filled(strip, CornerRadius::same(3), bar);
-    let text_left = rect.left() + 26.0;
+    let text_left = rect.left() + 24.0;
     let time = if class.end.trim().is_empty() {
         class.start.clone()
     } else {
@@ -473,25 +501,25 @@ fn class_row(ui: &mut Ui, class: &UiClass, expected: bool, tag: Option<&'static 
     };
     let strong = if expected { theme::muted() } else { theme::text_strong() };
     ui.painter().text(
-        Pos2::new(text_left, rect.top() + 16.0),
+        Pos2::new(text_left, rect.top() + 14.0),
         Align2::LEFT_CENTER,
         time,
-        theme::font_semi(13.5),
+        theme::font_semi(12.0),
         theme::muted(),
     );
     ui.painter().text(
-        Pos2::new(text_left, rect.top() + 36.0),
+        Pos2::new(text_left, rect.top() + 31.0),
         Align2::LEFT_CENTER,
         class.subject.trim(),
-        theme::font_bold(16.5),
+        theme::font_bold(14.5),
         strong,
     );
     if !class.location.trim().is_empty() {
         ui.painter().text(
-            Pos2::new(text_left, rect.top() + 56.0),
+            Pos2::new(text_left, rect.top() + 49.0),
             Align2::LEFT_CENTER,
             class.location.trim(),
-            theme::font_body(13.5),
+            theme::font_body(12.0),
             theme::muted(),
         );
     }
@@ -499,9 +527,9 @@ fn class_row(ui: &mut Ui, class: &UiClass, expected: bool, tag: Option<&'static 
     if let Some(text) = badge {
         let galley = ui
             .painter()
-            .layout_no_wrap(text.to_owned(), theme::font_semi(11.5), theme::muted());
-        let size = galley.size() + Vec2::new(16.0, 8.0);
-        let pill = Rect::from_min_size(Pos2::new(rect.right() - 14.0 - size.x, rect.top() + 12.0), size);
+            .layout_no_wrap(text.to_owned(), theme::font_semi(10.5), theme::muted());
+        let size = galley.size() + Vec2::new(14.0, 6.0);
+        let pill = Rect::from_min_size(Pos2::new(rect.right() - 14.0 - size.x, rect.top() + 10.0), size);
         ui.painter().rect_filled(pill, CornerRadius::same(theme::RADIUS_PILL), theme::primary_tint());
         ui.painter().galley(pill.center() - galley.size() / 2.0, galley, theme::muted());
     }
@@ -665,6 +693,8 @@ mod tests {
                 },
                 |ui| {
                     assert!(month_view(ui, &mut state, &classes, today).is_none());
+                    // Nothing may be wider than the phone, however the legend wraps.
+                    assert!(ui.min_rect().width() <= 393.5, "{}", ui.min_rect().width());
                 },
             );
             output.textures_delta.clear();

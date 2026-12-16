@@ -319,6 +319,9 @@ pub const DEFAULT_GLASS_REFRACTION: u8 = 70;
 /// Strength of the haptic taps, in percent, until the person changes it.
 pub const DEFAULT_HAPTIC_STRENGTH: u8 = 60;
 
+/// The Custom colour theme's starting colours: a blue and an orange.
+pub const DEFAULT_CUSTOM_THEME: (u32, u32) = (0x2F6BFF, 0xFF8A3D);
+
 /// Application preferences. Diagnostics default to off so routine progress and
 /// empty-result messages never clutter a normal screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -399,6 +402,9 @@ pub struct SettingsFile {
     /// What the Home greeting calls the person instead of their school name. Empty means the
     /// school name is used.
     pub nickname: String,
+    /// The two colours of the Custom colour theme, as 0xRRGGBB.
+    pub custom_theme_primary: u32,
+    pub custom_theme_secondary: u32,
     /// iOS: ask for Face ID (or the passcode) before the app shows anything.
     pub face_id_lock: bool,
 }
@@ -450,6 +456,8 @@ impl Default for SettingsFile {
             haptics: true,
             haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             nickname: String::new(),
+            custom_theme_primary: DEFAULT_CUSTOM_THEME.0,
+            custom_theme_secondary: DEFAULT_CUSTOM_THEME.1,
             timetable_month: false,
             face_id_lock: false,
         }
@@ -1024,6 +1032,8 @@ mod tests {
             haptics: true,
             haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             nickname: String::new(),
+            custom_theme_primary: DEFAULT_CUSTOM_THEME.0,
+            custom_theme_secondary: DEFAULT_CUSTOM_THEME.1,
             timetable_month: false,
             face_id_lock: false,
         };
@@ -1247,6 +1257,8 @@ mod tests {
             haptics: true,
             haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             nickname: String::new(),
+            custom_theme_primary: DEFAULT_CUSTOM_THEME.0,
+            custom_theme_secondary: DEFAULT_CUSTOM_THEME.1,
             timetable_month: false,
             face_id_lock: false,
         };
@@ -1363,6 +1375,8 @@ mod tests {
                 haptics: true,
             haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             nickname: String::new(),
+            custom_theme_primary: DEFAULT_CUSTOM_THEME.0,
+            custom_theme_secondary: DEFAULT_CUSTOM_THEME.1,
             timetable_month: false,
                 face_id_lock: false,
             },

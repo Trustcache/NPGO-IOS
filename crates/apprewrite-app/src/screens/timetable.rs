@@ -48,7 +48,10 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
         (MenuEntry::Export, widgets::MenuItem::action("Export timetable")),
         (MenuEntry::Import, widgets::MenuItem::action("Import timetable")),
         (MenuEntry::Saved, widgets::MenuItem::action("Saved timetables")),
-        (MenuEntry::Month, widgets::MenuItem::toggle("Month View", month)),
+        (
+            MenuEntry::Month,
+            widgets::MenuItem::action(if month { "Weekly View" } else { "Month View" }),
+        ),
     ];
     if !ct_only {
         entries.push((MenuEntry::Oal, widgets::MenuItem::toggle("Show OAL classes", show_oal)));

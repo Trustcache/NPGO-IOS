@@ -46,6 +46,7 @@ unsafe extern "C" {
     fn npgo_ios_start_background_refresh(url: *const c_char);
     fn npgo_ios_cancel_background_refresh();
     fn npgo_ios_stored_npgo_cookies() -> *mut c_char;
+    fn npgo_ios_widget_publish(json: *const c_char);
     fn npgo_ios_clear_npgo_session_cookies() -> bool;
     fn npgo_ios_restore_npgo_session_cookies(header: *const c_char) -> bool;
     fn npgo_ios_export_identity_cookies() -> *mut c_char;
@@ -340,6 +341,14 @@ pub fn stored_web_session_probe() -> StoredWebSession {
     }
 }
 
+/// Write the widget snapshot where the widgets can read it and ask them to redraw.
+pub fn publish_widget_snapshot(json: &str) {
+    let Ok(text) = CString::new(json) else {
+        return;
+    };
+    unsafe { npgo_ios_widget_publish(text.as_ptr()) };
+}
+
 pub fn start_web_session_probe() -> super::WebSessionProbe {
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new()
@@ -508,6 +517,11 @@ pub extern "C" fn npgo_ios_on_insets_or_theme_changed() {
 pub extern "C" fn npgo_ios_on_open_url(uri: *const c_char) {
     let uri_text = unsafe { cstr_to_string(uri) };
     if uri_text.is_empty() {
+        return;
+    }
+    // A widget's Scan button.
+    if uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://scan")) {
+        super::request_scan();
         return;
     }
     if uri_text.starts_with(&format!("{SSO_PACKAGE}://")) {

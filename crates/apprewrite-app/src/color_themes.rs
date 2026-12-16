@@ -941,7 +941,45 @@ pub fn find(id: &str) -> Option<&'static ThemePalette> {
 }
 
 pub fn display_name(id: &str) -> &'static str {
+    if id == CUSTOM_ID {
+        return "Custom";
+    }
     find(id).map_or("Classic", |theme| theme.name)
+}
+
+/// The id of the theme the student builds from two colours.
+pub const CUSTOM_ID: &str = apprewrite_service::state::CUSTOM_COLOR_THEME;
+
+/// The palette for the stored theme id; `custom` is built from the student's two colours
+/// (`custom` is `(main, second)` as 0xRRGGBB), anything else comes from the named themes.
+pub fn resolve(id: &str, custom: (u32, u32)) -> CustomPalette {
+    if id == CUSTOM_ID {
+        custom_palette(custom.0, custom.1)
+    } else {
+        palette(id)
+    }
+}
+
+/// A full light and dark theme from two colours: the first is the main (brand) colour, the
+/// second the accent. Backgrounds, surfaces and text follow the same recipe as the imported
+/// themes, so any pair stays readable.
+pub fn custom_palette(main: u32, second: u32) -> CustomPalette {
+    let theme = imported(
+        CUSTOM_ID,
+        "Custom",
+        false,
+        [main & 0xFF_FFFF, second & 0xFF_FFFF, second & 0xFF_FFFF, 0xF8FAFC, 0xFFFFFF],
+    );
+    let (Some(light), Some(dark)) = (theme.light, theme.dark) else {
+        return CustomPalette::default();
+    };
+    let mut result = CustomPalette {
+        light: overrides(&light, false),
+        dark: overrides(&dark, true),
+    };
+    refine_imported(&mut result.light, &light, false, None);
+    refine_imported(&mut result.dark, &dark, true, None);
+    result
 }
 
 /// Resolve the stored id to a custom palette. Unknown ids and `classic`

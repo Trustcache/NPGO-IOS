@@ -1,4 +1,5 @@
 import UIKit
+import WidgetKit
 import WebKit
 import UserNotifications
 import UniformTypeIdentifiers
@@ -399,6 +400,26 @@ public func npgo_ios_app_version_code() -> UInt64 {
 @_cdecl("npgo_cookies_prewarm")
 public func npgo_cookies_prewarm() {
     CookieJarCache.shared.startObserving()
+}
+
+/// The widgets' data: written into the shared app-group folder, then the widgets are asked to
+/// redraw. Nothing happens (and nothing breaks) when this build has no app group.
+@_cdecl("npgo_ios_widget_publish")
+public func npgo_ios_widget_publish(_ json: UnsafePointer<CChar>?) {
+    guard let json else { return }
+    let text = String(cString: json)
+    DispatchQueue.global(qos: .utility).async {
+        guard let url = NPGoShared.fileURL, let data = text.data(using: .utf8) else { return }
+        if let old = try? Data(contentsOf: url), old == data { return }
+        do {
+            try data.write(to: url, options: .atomic)
+        } catch {
+            return
+        }
+        DispatchQueue.main.async {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
 }
 
 @_cdecl("npgo_ios_window_insets")
