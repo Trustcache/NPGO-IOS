@@ -95,6 +95,12 @@ impl PullRefresh {
     const REST_Y: f32 = 34.0;
     const RADIUS: f32 = 16.0;
     const PULSE_SECS: f64 = 1.2;
+    /// Spokes of the activity indicator, their length and width, and how fast it steps round.
+    const SPOKES: usize = 12;
+    const SPOKE_INNER: f32 = 6.0;
+    const SPOKE_OUTER: f32 = 11.5;
+    const SPOKE_WIDTH: f32 = 2.4;
+    const SPOKE_STEPS_PER_SEC: f64 = 12.0;
 
     /// Scroll the current body and run the pull gesture around it. Returns the
     /// body's value and whether the user completed a pull-to-refresh.
@@ -333,6 +339,19 @@ impl PullRefresh {
         )
     }
 
+    /// How visible spoke `index` is while the page is being pulled (`progress` 0 to 1): the
+    /// spokes appear one after another, clockwise from the top.
+    fn spoke_reveal(index: usize, progress: f32) -> f32 {
+        (progress * Self::SPOKES as f32 - index as f32).clamp(0.0, 1.0)
+    }
+
+    /// How visible spoke `index` is while refreshing: the spoke at `head` is the brightest and the
+    /// ones behind it fade out, never quite to nothing.
+    fn spoke_trail(index: usize, head: i64) -> f32 {
+        let behind = (head - index as i64).rem_euclid(Self::SPOKES as i64) as f32;
+        1.0 - behind / Self::SPOKES as f32 * 0.85
+    }
+
     fn refresh_dot(elapsed: f64) -> (f32, f32) {
         let phase = (elapsed.max(0.0) % Self::PULSE_SECS / Self::PULSE_SECS) as f32;
         // The filled circle reaches the outline before the next pulse;
@@ -347,7 +366,6 @@ impl PullRefresh {
         let now = ui.input(|input| input.time);
         let mut y = Self::HIDDEN_Y;
         let mut progress = 0.0;
-        let mut dot_opacity = 1.0;
         let mut active = false;
         let mut reanimate = false;
         if let Some(settle) = self.settle {
@@ -367,15 +385,10 @@ impl PullRefresh {
             match settle.phase {
                 PullPhase::Refreshing => {
                     active = true;
-                    (progress, dot_opacity) = if self.reduce_motion {
-                        (0.45, 1.0)
-                    } else {
-                        Self::refresh_dot(now - settle.start)
-                    };
+                    progress = 1.0;
                 }
-                PullPhase::Finishing { opacity } => {
+                PullPhase::Finishing { .. } => {
                     active = true;
-                    dot_opacity = opacity;
                 }
                 PullPhase::Returning => {}
             }
@@ -389,7 +402,6 @@ impl PullRefresh {
             if drag_y >= y {
                 y = drag_y;
                 progress = self.progress();
-                dot_opacity = 1.0;
                 active = false;
             }
         }
@@ -400,25 +412,35 @@ impl PullRefresh {
         let center = egui::pos2(body.center().x, body.top() + y);
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(body));
         let fade = ((y + Self::RADIUS) / (Self::RADIUS * 2.0)).clamp(0.0, 1.0);
-        let accented = active || progress >= 1.0;
-        let outline = if accented {
-            theme::primary_text()
-        } else {
-            theme::muted()
-        };
-        let radius = Self::RADIUS - 0.75;
-        let dot_radius = egui::lerp(1.8..=(radius - 0.75), progress);
+        // The system's activity indicator: twelve rounded spokes. They appear one after another
+        // as the page is pulled down, then a bright spoke steps around with a fading tail while
+        // the refresh runs.
         painter.circle_filled(center, Self::RADIUS, theme::surface().gamma_multiply(fade));
-        painter.circle_filled(
-            center,
-            dot_radius,
-            theme::primary_text().gamma_multiply(fade * dot_opacity),
-        );
-        painter.circle_stroke(
-            center,
-            radius,
-            Stroke::new(1.5, outline.gamma_multiply(fade)),
-        );
+        let spin_opacity = match self.settle.map(|settle| settle.phase) {
+            Some(PullPhase::Finishing { opacity }) if active => opacity,
+            _ => 1.0,
+        };
+        let head = if self.reduce_motion { 0 } else { (now * Self::SPOKE_STEPS_PER_SEC).floor() as i64 };
+        for index in 0..Self::SPOKES {
+            let strength = if active {
+                Self::spoke_trail(index, head) * spin_opacity
+            } else {
+                Self::spoke_reveal(index, progress)
+            };
+            if strength <= 0.0 {
+                continue;
+            }
+            let angle = -std::f32::consts::FRAC_PI_2
+                + index as f32 * std::f32::consts::TAU / Self::SPOKES as f32;
+            let direction = Vec2::angled(angle);
+            let color = theme::muted().gamma_multiply(fade * strength);
+            let from = center + direction * Self::SPOKE_INNER;
+            let to = center + direction * Self::SPOKE_OUTER;
+            painter.line_segment([from, to], Stroke::new(Self::SPOKE_WIDTH, color));
+            // Rounded ends, as on the system's spokes.
+            painter.circle_filled(from, Self::SPOKE_WIDTH / 2.0, color);
+            painter.circle_filled(to, Self::SPOKE_WIDTH / 2.0, color);
+        }
         if reanimate {
             ui.ctx().request_repaint();
         }
@@ -3231,8 +3253,20 @@ mod tests {
     }
 
     #[test]
-    fn refresh_indicator_paints_only_concentric_circles() {
-        fn circles_at(time: f64, reduce_motion: bool) -> [f32; 3] {
+    fn refresh_indicator_is_twelve_spokes_that_appear_then_spin() {
+        // Pulling: spokes appear one after another, clockwise from the top.
+        assert_eq!(PullRefresh::spoke_reveal(0, 0.0), 0.0);
+        assert_eq!(PullRefresh::spoke_reveal(0, 1.0 / 12.0), 1.0);
+        assert_eq!(PullRefresh::spoke_reveal(1, 1.0 / 12.0), 0.0);
+        let mid = PullRefresh::spoke_reveal(6, 0.55);
+        assert!(mid > 0.0 && mid < 1.0, "a spoke fades in rather than popping: {mid}");
+        assert!((0..12).all(|index| PullRefresh::spoke_reveal(index, 1.0) == 1.0));
+        // Refreshing: the head is brightest, the tail behind it fades but never vanishes.
+        assert_eq!(PullRefresh::spoke_trail(3, 3), 1.0);
+        assert!(PullRefresh::spoke_trail(2, 3) > PullRefresh::spoke_trail(1, 3));
+        assert!(PullRefresh::spoke_trail(4, 3) > 0.1);
+        // Painting it draws only simple shapes, and stepping the head moves the bright spoke.
+        fn shapes_at(time: f64, reduce_motion: bool) -> usize {
             let ctx = egui::Context::default();
             let pull = PullRefresh {
                 settle: Some(PullSettle {
@@ -3247,35 +3281,26 @@ mod tests {
             };
             let mut output = ctx.run_ui(
                 egui::RawInput {
-                    screen_rect: Some(Rect::from_min_size(
-                        egui::Pos2::ZERO,
-                        Vec2::new(375.0, 640.0),
-                    )),
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(375.0, 640.0))),
                     time: Some(time),
                     ..Default::default()
                 },
                 |ui| pull.paint(ui, ui.available_rect_before_wrap()),
             );
             output.textures_delta.clear();
-            let shapes: Vec<_> = output
+            output
                 .shapes
                 .into_iter()
-                .filter_map(|clipped| match clipped.shape {
-                    egui::Shape::Circle(circle) => Some(circle),
-                    egui::Shape::Noop => None,
-                    shape => panic!("unexpected refresh shape: {shape:?}"),
+                .filter(|clipped| match clipped.shape {
+                    egui::Shape::Circle(_) | egui::Shape::LineSegment { .. } => true,
+                    egui::Shape::Noop => false,
+                    ref shape => panic!("unexpected refresh shape: {shape:?}"),
                 })
-                .collect();
-            assert_eq!(shapes.len(), 3);
-            assert!(shapes.iter().all(|shape| shape.center == shapes[0].center));
-            [shapes[0].radius, shapes[1].radius, shapes[2].radius]
+                .count()
         }
-
-        let [outer, dot, _] = circles_at(0.0, false);
-        let [_, full, outline] = circles_at(1.06, false);
-        assert!(dot < full && full < outer);
-        assert_eq!(outline - full, 0.75);
-        assert_eq!(circles_at(0.0, true), circles_at(0.7, true));
+        // The disc, then twelve spokes of a line and two round ends each.
+        assert_eq!(shapes_at(0.0, false), 1 + 12 * 3);
+        assert_eq!(shapes_at(0.0, true), shapes_at(0.7, true));
     }
 
     #[test]

@@ -166,17 +166,11 @@ fn section_label(ui: &mut Ui, label: &str) {
 }
 
 fn profile_card(ui: &mut Ui, state: &mut AppState) {
-    let mut picker_error = None;
     widgets::card(ui, |ui| {
         let name = state.display_name();
         ui.horizontal_top(|ui| {
-            let (avatar, avatar_response) =
-                ui.allocate_exact_size(Vec2::splat(AVATAR), Sense::click());
-            if avatar_response.clicked() {
-                if let Err(err) = apprewrite_platform::pick_profile_picture() {
-                    picker_error = Some(err);
-                }
-            }
+            // The picture is changed in Settings > Appearance, not by touching it here.
+            let (avatar, _) = ui.allocate_exact_size(Vec2::splat(AVATAR), Sense::hover());
             let picture = state
                 .profile_picture()
                 .and_then(|bytes| profile_texture(ui.ctx(), bytes));
@@ -262,49 +256,13 @@ fn profile_card(ui: &mut Ui, state: &mut AppState) {
                 },
             );
         });
-        // A pencil at the card's bottom right edits the profile picture.
-        let content = ui.min_rect();
-        let pencil = Rect::from_center_size(
-            egui::pos2(content.right() - PENCIL / 2.0, content.bottom() - PENCIL / 2.0),
-            Vec2::splat(PENCIL),
-        );
-        let response = ui
-            .interact(pencil, ui.scope_id().with("profile_pencil"), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        let fill = if response.is_pointer_button_down_on() {
-            theme::primary_tint()
-        } else {
-            theme::surface_alt()
-        };
-        ui.painter().circle_filled(pencil.center(), PENCIL / 2.0, fill);
-        if let Some(texture) = widgets::sf_symbol(ui.ctx(), "pencil", 15.0, widgets::SYMBOL_SEMIBOLD) {
-            widgets::paint_symbol(ui.painter(), &texture, pencil.center(), theme::primary());
-        } else {
-            ui.painter().text(
-                pencil.center(),
-                egui::Align2::CENTER_CENTER,
-                "✎",
-                theme::font_semi(16.0),
-                theme::primary(),
-            );
-        }
-        if response.clicked() {
-            if let Err(err) = apprewrite_platform::pick_profile_picture() {
-                picker_error = Some(err);
-            }
-        }
     });
-    if let Some(err) = picker_error {
-        state.note_settings_action(err);
-    }
 }
 
 /// Side of the profile picture.
 const AVATAR: f32 = 92.0;
 /// Space between the picture and the text beside it.
 const AVATAR_GAP: f32 = 18.0;
-/// Side of the pencil button at the card's bottom right.
-const PENCIL: f32 = 34.0;
 /// How long "Copied" stays on the student number line.
 const COPIED_SECONDS: f64 = 1.6;
 

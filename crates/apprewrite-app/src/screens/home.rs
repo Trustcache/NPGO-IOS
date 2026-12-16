@@ -19,7 +19,7 @@ pub fn ui(
     let unread = super::unread_count(state);
     let (_, bell) = widgets::header_bell(
         ui,
-        &greeting_text(state.display_name()),
+        &greeting_text(state.nickname(), state.display_name()),
         &today.format("%A %d %b").to_string(),
         false,
         unread,
@@ -189,11 +189,12 @@ fn next_up(
 }
 
 /// Where the scan button (a glass pill reading "Scan") goes: at the right of the card, inside
-/// the same margin as the text, its middle level with the countdown's numbers; with no
-/// countdown it sits in the bottom right corner.
+/// the same margin as the text on the right and at the bottom (equal gaps), and never lower
+/// than the countdown's numbers.
 fn scan_button_rect(card: egui::Rect, timer_middle: Option<f32>) -> egui::Rect {
     let size = egui::vec2(SCAN_WIDTH, SCAN_HEIGHT);
-    let middle = timer_middle.unwrap_or(card.bottom() - CARD_MARGIN - size.y / 2.0);
+    let corner_middle = card.bottom() - CARD_MARGIN - size.y / 2.0;
+    let middle = timer_middle.map_or(corner_middle, |timer| timer.min(corner_middle));
     // Always inside the card, whatever the text above it takes.
     let top = (middle - size.y / 2.0).clamp(card.top() + 8.0, (card.bottom() - 8.0 - size.y).max(card.top() + 8.0));
     let right = card.right() - CARD_MARGIN;
@@ -281,7 +282,12 @@ fn next_up_class(classes: &[UiClass], today: NaiveDate, now_minutes: u32) -> Opt
         .min_by(|a, b| a.date.cmp(&b.date).then_with(|| a.start.cmp(&b.start)))
 }
 
-fn greeting_text(name: Option<&str>) -> String {
+/// "Hello, <nickname>" when a nickname is set (Settings > Appearance), else the school name.
+fn greeting_text(nickname: &str, name: Option<&str>) -> String {
+    let nickname = nickname.trim();
+    if !nickname.is_empty() {
+        return format!("Hello, {nickname}");
+    }
     match name.map(shortened_name) {
         Some(name) => format!("Hello, {name}"),
         None => "Hello there".to_owned(),
@@ -404,7 +410,10 @@ mod tests {
         let rect = scan_button_rect(card, Some(212.0));
         assert_eq!(rect.size(), egui::vec2(SCAN_WIDTH, SCAN_HEIGHT));
         assert_eq!(rect.right(), card.right() - CARD_MARGIN, "inside the text margin");
-        assert_eq!(rect.center().y, 212.0, "level with the countdown's numbers");
+        let low = scan_button_rect(card, Some(240.0));
+        assert_eq!(low.bottom(), card.bottom() - CARD_MARGIN, "same gap below as on the right");
+        let high = scan_button_rect(card, Some(150.0));
+        assert_eq!(high.center().y, 150.0, "never lower than the countdown's numbers");
         // No countdown: the bottom right corner, inside the text margin.
         let corner = scan_button_rect(card, None);
         assert_eq!(corner.bottom(), card.bottom() - CARD_MARGIN);
@@ -415,12 +424,14 @@ mod tests {
 
     #[test]
     fn greeting_uses_the_real_name_or_a_clean_fallback() {
-        assert_eq!(greeting_text(None), "Hello there");
+        assert_eq!(greeting_text("", None), "Hello there");
+        assert_eq!(greeting_text("Jay", Some("TAN WEI MING")), "Hello, Jay");
+        assert_eq!(greeting_text("  ", None), "Hello there");
         assert_eq!(
-            greeting_text(Some("KENNY WONG YU TENG")),
+            greeting_text("", Some("KENNY WONG YU TENG")),
             "Hello, KENNY WONG"
         );
-        assert_eq!(greeting_text(Some("TAN WEI MING")), "Hello, WEI MING");
+        assert_eq!(greeting_text("", Some("TAN WEI MING")), "Hello, WEI MING");
     }
 
     #[test]

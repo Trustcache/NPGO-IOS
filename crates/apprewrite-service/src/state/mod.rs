@@ -61,6 +61,8 @@ const MODULE_LIST_LABEL: &str = "Module list";
 const EXAM_RESULTS_LABEL: &str = "Exam results";
 const BALANCE_LABEL: &str = "Balance";
 /// Weakest and strongest haptic strength the slider offers, in percent.
+/// Longest nickname, in characters.
+pub const NICKNAME_MAX_CHARS: usize = 24;
 pub const HAPTIC_STRENGTH_RANGE: (u8, u8) = (10, 100);
 const NOTIFICATION_PAGE_LABEL: &str = "Notification page";
 const MODULE_ATTENDANCE_LABEL_PREFIX: &str = "Module attendance ";
@@ -1254,6 +1256,27 @@ impl AppState {
             return;
         }
         self.settings.haptic_strength = percent;
+        self.persist_settings();
+    }
+
+    /// The nickname the Home greeting uses (empty when none is set).
+    pub fn nickname(&self) -> &str {
+        self.settings.nickname.as_str()
+    }
+
+    pub fn set_nickname(&mut self, nickname: &str) {
+        // One line, no stray spaces, and short enough that the greeting cannot overflow.
+        let cleaned: String = nickname
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .chars()
+            .take(NICKNAME_MAX_CHARS)
+            .collect();
+        if self.settings.nickname == cleaned {
+            return;
+        }
+        self.settings.nickname = cleaned;
         self.persist_settings();
     }
 

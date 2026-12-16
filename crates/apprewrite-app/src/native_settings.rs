@@ -15,7 +15,7 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
-/// The app version as people read it: `3.8.0` is shown as `3.8`.
+/// The app version as people read it: `3.9.0` is shown as `3.9`.
 pub fn display_version() -> &'static str {
     let version = env!("CARGO_PKG_VERSION");
     version.strip_suffix(".0").unwrap_or(version)
@@ -112,6 +112,8 @@ pub fn snapshot(state: &AppState) -> String {
         "barcode_more": state.show_barcode_more(),
         "haptics": state.haptics(),
         "haptic_strength": state.haptic_strength(),
+        "nickname": state.nickname(),
+        "nickname_max": apprewrite_service::state::NICKNAME_MAX_CHARS,
         "haptic_strength_min": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.0,
         "haptic_strength_max": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.1,
         "face_id": state.face_id_lock(),
@@ -151,6 +153,7 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
         "barcode_home" => state.set_show_barcode_home(flag(value)),
         "barcode_more" => state.set_show_barcode_more(flag(value)),
         "haptics" => state.set_haptics(flag(value)),
+        "nickname" => state.set_nickname(value),
         "haptic_strength" => {
             if let Ok(percent) = value.parse::<u8>() {
                 state.set_haptic_strength(percent);
@@ -334,7 +337,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "3.8");
+        assert_eq!(display_version(), "3.9");
         assert_eq!(value["barcode_home"], false);
         assert!(value["themes"].as_array().is_some_and(|list| list.len() > 3));
         for key in [
@@ -425,6 +428,19 @@ mod tests {
         state.navigate(Screen::Settings);
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert!(value["page"].is_null());
+    }
+
+    #[test]
+    fn the_nickname_is_saved_cleaned_and_shortened() {
+        let mut state = state();
+        apply_event(&mut state, "nickname", "  Sheng   Jie ");
+        assert_eq!(state.nickname(), "Sheng Jie");
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["nickname"], "Sheng Jie");
+        apply_event(&mut state, "nickname", &"x".repeat(80));
+        assert_eq!(state.nickname().chars().count(), 24);
+        apply_event(&mut state, "nickname", "   ");
+        assert_eq!(state.nickname(), "");
     }
 
     #[test]

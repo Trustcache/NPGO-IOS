@@ -440,7 +440,9 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
                 Pos2::new(sheet_rect.left() + SIDE, body_top),
                 Pos2::new(sheet_rect.right() - SIDE, sheet_rect.bottom()),
             );
-            let view_height = (body_rect.height() - bottom_pad).max(40.0);
+            // The scroll view runs to the sheet's true bottom edge (the bottom margin is space at the
+            // end of the content): a view that stopped above it cut rows off in a hard line.
+            let view_height = body_rect.height().max(40.0);
             let mut body_ui = ui.new_child(
                 UiBuilder::new()
                     .max_rect(body_rect)
@@ -465,7 +467,7 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
             let output = area.show(&mut body_ui, |ui| {
                 ui.set_width(body_rect.width());
                 let value = body(ui);
-                ui.add_space(8.0);
+                ui.add_space(8.0 + bottom_pad);
                 value
             });
             if !scrolling {

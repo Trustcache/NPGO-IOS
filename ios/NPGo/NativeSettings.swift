@@ -520,6 +520,8 @@ private enum SettingsRowKind {
     case segmented(key: String, title: String?, options: [String])
     case slider(key: String, title: String, minKey: String, maxKey: String)
     case themes
+    case picture(title: String)
+    case text(key: String, title: String, placeholder: String)
     case preview
     case action(event: String, title: String)
     case info(title: String, detail: String)
@@ -543,6 +545,8 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
         SettingsSection(id: "appearance", header: "Appearance", footer: nil, rows: [
             SettingsRow(id: "theme_choice", kind: .segmented(key: "theme_choice", title: nil, options: ["System", "Light", "Dark"])),
             SettingsRow(id: "themes", kind: .themes),
+            SettingsRow(id: "profile_picture", kind: .picture(title: "Profile Picture")),
+            SettingsRow(id: "nickname", kind: .text(key: "nickname", title: "Nickname", placeholder: "Shown on Home")),
         ]),
         SettingsSection(id: "display", header: nil, footer: "Haptics are taps from the tab bar, controls and sliders.", rows: [
             SettingsRow(id: "barcode_home", kind: .toggle(key: "barcode_home", title: "Barcode on Home")),
@@ -629,6 +633,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         tableView.register(SettingsSliderCell.self, forCellReuseIdentifier: "slider")
         tableView.register(SettingsValueCell.self, forCellReuseIdentifier: "value")
         tableView.register(SettingsActionCell.self, forCellReuseIdentifier: "action")
+        tableView.register(SettingsTextCell.self, forCellReuseIdentifier: "text")
         tableView.register(SettingsPreviewCell.self, forCellReuseIdentifier: "preview")
         applyStyle()
     }
@@ -792,7 +797,8 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .segmented: identifier = "segmented"
         case .slider: identifier = "slider"
         case .preview: identifier = "preview"
-        case .themes, .info: identifier = "value"
+        case .themes, .info, .picture: identifier = "value"
+        case .text: identifier = "text"
         case .action: identifier = "action"
         }
         let cell = tableView.dequeueReusableCell(withIdentifier: identifier, for: indexPath)
@@ -866,6 +872,19 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
             cell.applyDot(theme.primary, from: values)
+        case let .picture(title):
+            guard let cell = cell as? SettingsValueCell else { return }
+            cell.textLabel?.text = title
+            cell.detailTextLabel?.text = nil
+            cell.accessoryType = .disclosureIndicator
+            cell.selectionStyle = .default
+            cell.imageView?.image = nil
+        case let .text(key, title, placeholder):
+            guard let cell = cell as? SettingsTextCell else { return }
+            cell.configure(title: title, placeholder: placeholder, text: values.string(key), maxLength: values.int("nickname_max", 24))
+            cell.onChange = { text in
+                NativeSettings.shared.change(key, text)
+            }
         case let .info(title, detail):
             guard let cell = cell as? SettingsValueCell else { return }
             cell.textLabel?.text = title
@@ -887,6 +906,10 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .themes:
             Haptics.light()
             NativeSettings.shared.change("screen", "colors")
+        case .picture:
+            Haptics.light()
+            view.endEditing(true)
+            ProfilePictureFlow.shared.start()
         case let .action(event, _):
             Haptics.light()
             NativeSettings.shared.change(event, "")
@@ -897,7 +920,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
 
     func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
         switch sections[indexPath.section].rows[indexPath.row].kind {
-        case .themes, .action: return true
+        case .themes, .action, .picture: return true
         default: return false
         }
     }
@@ -1093,6 +1116,82 @@ final class SettingsValueCell: UITableViewCell {
             UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
         }
         imageView?.image = image
+    }
+}
+
+/// A row with a title and a text field at the right (the nickname).
+final class SettingsTextCell: UITableViewCell, UITextFieldDelegate {
+    private let titleLabel = UILabel()
+    let field = UITextField()
+    private var maxLength = 24
+    var onChange: ((String) -> Void)?
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .default, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        titleLabel.font = UIFont.preferredFont(forTextStyle: .body)
+        titleLabel.textColor = .label
+        titleLabel.setContentHuggingPriority(.required, for: .horizontal)
+        titleLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        field.font = UIFont.preferredFont(forTextStyle: .body)
+        field.textAlignment = .right
+        field.textColor = .secondaryLabel
+        field.returnKeyType = .done
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .words
+        field.clearButtonMode = .never
+        field.delegate = self
+        field.addTarget(self, action: #selector(edited), for: .editingChanged)
+        let stack = UIStackView(arrangedSubviews: [titleLabel, field])
+        stack.axis = .horizontal
+        stack.spacing = 12
+        stack.alignment = .center
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stack)
+        let margins = contentView.layoutMarginsGuide
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 11),
+            stack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -11),
+            stack.leadingAnchor.constraint(equalTo: margins.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func configure(title: String, placeholder: String, text: String, maxLength: Int) {
+        titleLabel.text = title
+        field.placeholder = placeholder
+        self.maxLength = max(maxLength, 1)
+        // What is being typed belongs to the finger; the app's copy catches up afterwards.
+        if !field.isFirstResponder, field.text != text {
+            field.text = text
+        }
+    }
+
+    @objc private func edited() {
+        var text = field.text ?? ""
+        if text.count > maxLength {
+            text = String(text.prefix(maxLength))
+            field.text = text
+        }
+        onChange?(text)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        // Show the cleaned-up nickname (no stray spaces) once typing is over.
+        let cleaned = (textField.text ?? "").split(separator: " ").joined(separator: " ")
+        if cleaned != textField.text {
+            textField.text = cleaned
+        }
+        onChange?(cleaned)
     }
 }
 

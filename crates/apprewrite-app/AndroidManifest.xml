@@ -9,12 +9,12 @@
   (package, sdk versions, activities, permissions and queries); the metadata is
   still used for package/build targets/Java sources/signing. versionCode and
   versionName are the values cargo-apk2 derives from the workspace version
-  3.8.0 (3.8.0 -> 16975872) and must be bumped with it.
+  3.9.0 (3.9.0 -> 16976128) and must be bumped with it.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.apprewrite.npgo"
-    android:versionCode="16975872"
-    android:versionName="3.8.0">
+    android:versionCode="16976128"
+    android:versionName="3.9.0">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
 
