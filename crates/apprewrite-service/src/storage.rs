@@ -393,6 +393,9 @@ pub struct SettingsFile {
     pub haptics: bool,
     /// iOS: how strong the haptic taps are, 10 to 100 percent.
     pub haptic_strength: u8,
+    /// Timetable page shows a month calendar (holidays, exam weeks, expected classes) instead
+    /// of the week board.
+    pub timetable_month: bool,
     /// What the Home greeting calls the person instead of their school name. Empty means the
     /// school name is used.
     pub nickname: String,
@@ -447,6 +450,7 @@ impl Default for SettingsFile {
             haptics: true,
             haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             nickname: String::new(),
+            timetable_month: false,
             face_id_lock: false,
         }
     }
@@ -1020,6 +1024,7 @@ mod tests {
             haptics: true,
             haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             nickname: String::new(),
+            timetable_month: false,
             face_id_lock: false,
         };
         write_settings(&directory, &previous).unwrap();
@@ -1242,6 +1247,7 @@ mod tests {
             haptics: true,
             haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             nickname: String::new(),
+            timetable_month: false,
             face_id_lock: false,
         };
         write_settings(&directory, &settings).unwrap();
@@ -1357,6 +1363,7 @@ mod tests {
                 haptics: true,
             haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             nickname: String::new(),
+            timetable_month: false,
                 face_id_lock: false,
             },
         )

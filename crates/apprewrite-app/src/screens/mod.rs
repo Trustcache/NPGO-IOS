@@ -15,6 +15,7 @@ mod more;
 mod notifications;
 mod settings;
 mod timetable;
+mod timetable_month;
 
 pub use timetable::timetable_bar_colors;
 

@@ -3,6 +3,7 @@
 //! Live network is always available; signing in is the only gate before a
 //! screen issues its own typed core request.
 
+pub mod academic_calendar;
 pub mod app;
 pub mod color_themes;
 pub mod kit;

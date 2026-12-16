@@ -550,15 +550,18 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
         ] + (values.bool("has_profile_picture")
             ? [SettingsRow(id: "remove_profile_picture", kind: .picture(title: "Remove Profile Picture", remove: true))]
             : [])),
-        SettingsSection(id: "display", header: nil, footer: "Haptics are taps from the tab bar, controls and sliders.", rows: [
-            SettingsRow(id: "barcode_home", kind: .toggle(key: "barcode_home", title: "Barcode on Home")),
-            SettingsRow(id: "barcode_more", kind: .toggle(key: "barcode_more", title: "Barcode on More")),
-            SettingsRow(id: "haptics", kind: .toggle(key: "haptics", title: "Haptics")),
-        ]),
         SettingsSection(
-            id: "haptic_strength", header: nil,
-            footer: "How strong the taps feel. Drag the slider to feel each step.",
-            rows: [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic Strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max"))]
+            id: "display", header: nil,
+            footer: values.bool("haptics")
+                ? "Haptics are taps from the tab bar, controls and sliders. Drag Haptic Strength to feel each step."
+                : "Haptics are taps from the tab bar, controls and sliders.",
+            rows: [
+                SettingsRow(id: "barcode_home", kind: .toggle(key: "barcode_home", title: "Barcode on Home")),
+                SettingsRow(id: "barcode_more", kind: .toggle(key: "barcode_more", title: "Barcode on More")),
+                SettingsRow(id: "haptics", kind: .toggle(key: "haptics", title: "Haptics")),
+            ] + (values.bool("haptics")
+                ? [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic Strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max"))]
+                : [])
         ),
         SettingsSection(id: "security", header: "Security", footer: "Ask for Face ID (or your passcode) every time you open NP GO.", rows: [
             SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Face ID")),

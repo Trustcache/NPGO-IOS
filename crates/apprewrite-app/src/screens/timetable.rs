@@ -40,26 +40,33 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
     let monday = shown_monday(state, &classes, today);
     let show_oal = state.show_oal();
     let ct_only = state.ct_only();
+    let month = state.timetable_month();
     // OAL classes are part of the ordinary timetable, so the entry is left out of the menu while
     // only the CT timetable is shown.
-    let mut items = vec![
-        widgets::MenuItem::action("Add class"),
-        widgets::MenuItem::action("Export timetable"),
-        widgets::MenuItem::action("Import timetable"),
-        widgets::MenuItem::action("Saved timetables"),
+    let mut entries = vec![
+        (MenuEntry::Add, widgets::MenuItem::action("Add class")),
+        (MenuEntry::Export, widgets::MenuItem::action("Export timetable")),
+        (MenuEntry::Import, widgets::MenuItem::action("Import timetable")),
+        (MenuEntry::Saved, widgets::MenuItem::action("Saved timetables")),
+        (MenuEntry::Month, widgets::MenuItem::toggle("Month View", month)),
     ];
     if !ct_only {
-        items.push(widgets::MenuItem::toggle("Show OAL classes", show_oal));
+        entries.push((MenuEntry::Oal, widgets::MenuItem::toggle("Show OAL classes", show_oal)));
     }
-    items.push(widgets::MenuItem::toggle("Show CT Timetable", ct_only));
-    let (action, pick) =
-        widgets::header_menu(ui, "Timetable", &week_range(monday), false, &items);
+    entries.push((MenuEntry::CtTimetable, widgets::MenuItem::toggle("Show CT Timetable", ct_only)));
+    let items: Vec<widgets::MenuItem> = entries.iter().map(|(_, item)| item.clone()).collect();
+    let subtitle = if month && !state.timetable_tests_open() {
+        super::timetable_month::month_title(ui.ctx(), today)
+    } else {
+        week_range(monday)
+    };
+    let (action, pick) = widgets::header_menu(ui, "Timetable", &subtitle, false, &items);
     if action == HeaderAction::Back {
         state.back();
         return;
     }
-    if let Some(index) = pick {
-        menu_actions(state, index, show_oal, ct_only);
+    if let Some(entry) = pick.and_then(|index| entries.get(index)).map(|(entry, _)| *entry) {
+        menu_actions(state, entry, show_oal, ct_only, month);
     }
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());
@@ -80,8 +87,8 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
     }
     ui.add_space(12.0);
 
-    // The days stay put above the week as it scrolls under them.
-    if !state.timetable_tests_open() {
+    // The days stay put above the week as it scrolls under them (the month view has its own).
+    if !state.timetable_tests_open() && !state.timetable_month() {
         let width = ui.available_width().max(1.0);
         let chip_width = ((width - WEEK_TIME_WIDTH - COLUMN_GAP * 4.0) / 5.0).max(1.0);
         ui.horizontal(|ui| {
@@ -109,8 +116,22 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
 
     if state.timetable_tests_open() {
         tests_panel(ui, state);
+    } else if state.timetable_month() {
+        if let Some(class) = super::timetable_month::month_view(ui, state, &classes, today) {
+            state.open_timetable_detail(class);
+        }
     } else {
         let mut picked = None;
+        // A holiday or a break in the week, one line each, above the board.
+        let notes = crate::academic_calendar::week_notes(monday);
+        if !notes.is_empty() {
+            ui.label(
+                egui::RichText::new(notes.join("   ·   "))
+                    .font(theme::font_semi(13.0))
+                    .color(theme::muted()),
+            );
+            ui.add_space(8.0);
+        }
         if state.ct_only() {
             // The CT view: only the tests in the student's own CT list. The school's timetable
             // still lists ordinary classes in a CT week, and none of them are held, so none show.
@@ -198,7 +219,7 @@ fn is_connector(word: &str) -> bool {
     CONNECTORS.contains(&lower.as_str())
 }
 
-fn monday_of(date: NaiveDate) -> NaiveDate {
+pub(super) fn monday_of(date: NaiveDate) -> NaiveDate {
     date - Duration::days(i64::from(date.weekday().num_days_from_monday()))
 }
 
@@ -240,7 +261,7 @@ fn week_classes(classes: &[UiClass], monday: NaiveDate) -> Vec<&UiClass> {
 /// Is this board row one of the student's common tests? Only the CT & Exam list decides: the
 /// row must be the same occurrence (same day and start) of the same test, by key or by title.
 /// A class with the same title at another time, or one the server merely tags as a CT, is not.
-fn listed_ct(class: &UiClass, list: &apprewrite_api::model::TimetableTests) -> bool {
+pub(super) fn listed_ct(class: &UiClass, list: &apprewrite_api::model::TimetableTests) -> bool {
     use apprewrite_api::model::ClassKind;
     list.tests.iter().any(|test| {
         test.kind == ClassKind::CommonTest
@@ -330,27 +351,40 @@ fn empty_message(state: &AppState) -> String {
     )
 }
 
-/// Apply the entry chosen in the header menu (the order matches `ui`; the OAL entry is missing
-/// while the CT timetable is shown, so the CT entry is then right after Saved timetables).
-fn menu_actions(state: &mut AppState, index: usize, show_oal: bool, ct_only: bool) {
-    match (index, ct_only) {
-        (0, _) => state.open_add_modal(),
-        (1, _) => state.open_export_modal(),
-        (2, _) => state.open_import_modal(),
-        (3, _) => state.open_saved_list(),
-        (4, false) => state.set_show_oal(!show_oal),
-        (4, true) | (5, false) => state.set_ct_only(!ct_only),
-        _ => {}
+/// The entries of the header menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuEntry {
+    Add,
+    Export,
+    Import,
+    Saved,
+    Month,
+    Oal,
+    CtTimetable,
+}
+
+/// Apply the entry chosen in the header menu.
+fn menu_actions(state: &mut AppState, entry: MenuEntry, show_oal: bool, ct_only: bool, month: bool) {
+    match entry {
+        MenuEntry::Add => state.open_add_modal(),
+        MenuEntry::Export => state.open_export_modal(),
+        MenuEntry::Import => state.open_import_modal(),
+        MenuEntry::Saved => state.open_saved_list(),
+        MenuEntry::Month => state.set_timetable_month(!month),
+        MenuEntry::Oal => state.set_show_oal(!show_oal),
+        MenuEntry::CtTimetable => state.set_ct_only(!ct_only),
     }
 }
 
 fn day_chip(ui: &mut Ui, date: NaiveDate, today: NaiveDate, width: f32) {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(width, 48.0), Sense::hover());
     let is_today = date == today;
+    // Public holidays and breaks are blue, examination weeks yellow, as in the month view.
+    let tint = super::timetable_month::tone_fill(crate::academic_calendar::tone(date));
     let fill = if is_today {
         theme::primary()
     } else {
-        Color32::TRANSPARENT
+        tint.unwrap_or(Color32::TRANSPARENT)
     };
     let foreground = if is_today {
         theme::text_on(theme::primary())
@@ -558,6 +592,11 @@ fn week_board(
             egui::pos2(left, rect.top()),
             Vec2::new(column_width, height),
         );
+        // Public holidays and breaks tint their whole column blue, examination weeks yellow.
+        if let Some(tint) = super::timetable_month::tone_fill(crate::academic_calendar::tone(date)) {
+            ui.painter()
+                .rect_filled(grid, CornerRadius::same(theme::RADIUS_CONTROL), tint);
+        }
         let mut day_classes: Vec<&UiClass> = classes
             .iter()
             .copied()
@@ -609,7 +648,7 @@ fn merge_week_classes(classes: &[&UiClass]) -> Vec<UiClass> {
     merged
 }
 
-fn class_color_slot(class: &UiClass) -> usize {
+pub(super) fn class_color_slot(class: &UiClass) -> usize {
     // Colour is stable per module; a hand-added class has no module id, so its subject is the fallback key.
     let key = if class.module_id.trim().is_empty() {
         class.subject.trim()

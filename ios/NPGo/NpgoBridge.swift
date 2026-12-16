@@ -127,6 +127,8 @@ final class CookieJarCache {
 
     private let lock = NSLock()
     private var cookies: [HTTPCookie] = []
+    /// True once the jar has been read at least once, so the snapshot can be trusted.
+    private var loaded = false
 
     // Main thread only.
     private var observing = false
@@ -142,7 +144,14 @@ final class CookieJarCache {
     func replace(with new: [HTTPCookie]) {
         lock.lock()
         cookies = new
+        loaded = true
         lock.unlock()
+    }
+
+    var isLoaded: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return loaded
     }
 
     /// Re-read the jar asynchronously. Safe from any thread and never blocks.
@@ -216,9 +225,15 @@ final class CookieJarCache {
 
 /// Read the jar. Main thread: cached snapshot (a refresh is started for the next call).
 /// Other threads: waits up to `timeoutSeconds` for a fresh read.
-private func fetchCookiesSync(timeoutSeconds: TimeInterval = 5.0) -> [HTTPCookie] {
+private func fetchCookiesSync(timeoutSeconds: TimeInterval = 5.0, allowCached: Bool = false) -> [HTTPCookie] {
     let cache = CookieJarCache.shared
     if Thread.isMainThread {
+        cache.refresh()
+        return cache.snapshot()
+    }
+    // A caller that polls (the launch session probe) takes the warm snapshot at once and lets
+    // the refresh it starts answer the next poll, instead of waiting for WebKit every time.
+    if allowCached && cache.isLoaded {
         cache.refresh()
         return cache.snapshot()
     }
@@ -379,6 +394,13 @@ public func npgo_ios_app_version_code() -> UInt64 {
     return UInt64(raw) ?? 0
 }
 
+/// Called as soon as the app has launched: WebKit's cookie store starts up in parallel with the
+/// Rust UI, so the stored sign-in is already read by the time the first frame asks for it.
+@_cdecl("npgo_cookies_prewarm")
+public func npgo_cookies_prewarm() {
+    CookieJarCache.shared.startObserving()
+}
+
 @_cdecl("npgo_ios_window_insets")
 public func npgo_ios_window_insets(
     _ left: UnsafeMutablePointer<Int32>?,
@@ -531,7 +553,7 @@ public func npgo_ios_save_mc_file(
 
 @_cdecl("npgo_ios_stored_npgo_cookies")
 public func npgo_ios_stored_npgo_cookies() -> UnsafeMutablePointer<CChar>? {
-    let cookies = fetchCookiesSync()
+    let cookies = fetchCookiesSync(allowCached: true)
     let header = formatNpgoCookieHeader(from: cookies)
     return dupCString(header)
 }

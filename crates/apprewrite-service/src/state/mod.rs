@@ -371,7 +371,7 @@ const AUTO_LOGIN_WARMUP: Duration = Duration::from_secs(2);
 /// failure while activity and cookie store come up) says nothing about whether
 /// a session is stored; it gets a longer bound before the single launch attempt.
 const AUTO_LOGIN_UNREADABLE_CAP: Duration = Duration::from_secs(6);
-const AUTO_LOGIN_PROBE_INTERVAL: Duration = Duration::from_millis(500);
+const AUTO_LOGIN_PROBE_INTERVAL: Duration = Duration::from_millis(200);
 
 /// One-shot startup marker: the first successful session entry.
 static FIRST_ENTER_LIVE: std::sync::Once = std::sync::Once::new();
@@ -1256,6 +1256,19 @@ impl AppState {
             return;
         }
         self.settings.haptic_strength = percent;
+        self.persist_settings();
+    }
+
+    /// Whether the Timetable page shows the month calendar instead of the week board.
+    pub fn timetable_month(&self) -> bool {
+        self.settings.timetable_month
+    }
+
+    pub fn set_timetable_month(&mut self, on: bool) {
+        if self.settings.timetable_month == on {
+            return;
+        }
+        self.settings.timetable_month = on;
         self.persist_settings();
     }
 
