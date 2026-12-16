@@ -151,6 +151,8 @@ extension NPEntry {
     var primary: Color { Color(hex: snapshot?.primary ?? 0x4F5BD5) }
     var danger: Color { Color(hex: snapshot?.danger ?? 0xE5484D) }
     var signedIn: Bool { snapshot?.signed_in ?? false }
+    /// Shown when the widget has nothing to draw: why.
+    var problem: String? { snapshot == nil ? NPGoShared.problem : nil }
 
     /// The class on now, or else the next one (tests and exams count).
     var upcoming: Lesson? {
@@ -281,7 +283,7 @@ struct NextView: View {
                 Text(entry.signedIn ? "No more classes" : "NPGo")
                     .font(.system(size: 15, weight: .bold))
                     .widgetAccentable()
-                Text(entry.signedIn ? "Enjoy the free time" : "Open the app to sign in")
+                Text(entry.problem ?? (entry.signedIn ? "Enjoy the free time" : "Open the app to sign in"))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
@@ -339,7 +341,7 @@ struct NextView: View {
                     Text(entry.signedIn ? "No more classes" : "NPGo")
                         .font(.system(size: 21, weight: .bold))
                         .foregroundStyle(.white)
-                    Text(entry.signedIn ? "Nothing coming up. Enjoy the free time." : "Open the app to sign in and sync your timetable.")
+                    Text(entry.problem ?? (entry.signedIn ? "Nothing coming up. Enjoy the free time." : "Open the app to sign in and sync your timetable."))
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.78))
                     Spacer(minLength: 0)
@@ -430,6 +432,12 @@ struct CalendarView: View {
                     .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(entry.primary)
                 Spacer()
+                if let problem = entry.problem {
+                    Text(problem)
+                        .font(.system(size: 8, weight: .medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
             HStack(spacing: 0) {
                 ForEach(0..<7, id: \.self) { index in
