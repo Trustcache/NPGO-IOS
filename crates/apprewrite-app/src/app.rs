@@ -100,6 +100,9 @@ pub struct NpgoApp {
     widget_checked: Option<std::time::Instant>,
     /// A widget's Scan button was tapped and the scanner opens once the session is live.
     scan_wanted_since: Option<std::time::Instant>,
+    /// The class countdown last handed to the system, and when the classes were last looked at.
+    countdown_sent: Option<String>,
+    countdown_checked: Option<std::time::Instant>,
 }
 
 /// What kind of change brought the current screen in. Switching between the tab-bar pages
@@ -202,6 +205,47 @@ impl NpgoApp {
             widget_sent: String::new(),
             widget_checked: None,
             scan_wanted_since: None,
+            countdown_sent: None,
+            countdown_checked: None,
+        }
+    }
+
+    /// The Lock Screen / Dynamic Island countdown for the last three minutes before a class. It
+    /// is looked at once a second while a class is close, and the app is woken for the moment the
+    /// window opens. It is dropped as soon as the class is marked (the QR was scanned) or starts.
+    fn class_countdown(&mut self, ctx: &egui::Context) {
+        use std::time::Duration;
+        // Only iOS draws it; the check costs a copy of the week's classes, so off iOS (and with
+        // nobody signed in) it is skipped altogether.
+        if !cfg!(target_os = "ios") {
+            return;
+        }
+        let looked = self.countdown_checked.is_some_and(|at| at.elapsed() < Duration::from_millis(900));
+        if looked {
+            return;
+        }
+        self.countdown_checked = Some(std::time::Instant::now());
+        let now = chrono::Local::now();
+        let classes = if self.state.is_logged_in() { self.state.home_classes() } else { Vec::new() };
+        let state = &self.state;
+        let due = crate::class_countdown::due(&classes, now, |class| state.home_mark(class).is_some());
+        let json = due.as_ref().map(crate::class_countdown::Countdown::to_json).unwrap_or_default();
+        // The first look always tells Swift, so a countdown left over from a run that was
+        // killed is ended rather than lingering.
+        if self.countdown_sent.as_deref() != Some(json.as_str()) {
+            apprewrite_platform::set_class_countdown(&json);
+            self.countdown_sent = Some(json);
+        }
+        let wake = if due.is_some() {
+            Some(Duration::from_secs(1))
+        } else {
+            crate::class_countdown::seconds_until_window(&classes, now)
+                // Look again a little early, never less than a second and never later than five
+                // minutes from now (a clock change or a long sleep must not strand the check).
+                .map(|wait| Duration::from_secs(wait.clamp(1, 300) as u64))
+        };
+        if let Some(wake) = wake {
+            ctx.request_repaint_after(wake);
         }
     }
 
@@ -1059,7 +1103,17 @@ impl NpgoApp {
         // Taps on the native bottom bar arrive as a tab index.
         if let Some(index) = apprewrite_platform::take_native_nav_tap() {
             match widgets::nav_action_for_index(index) {
-                Some(widgets::NavAction::Screen(screen)) => self.state.switch_tab(screen),
+                Some(widgets::NavAction::Screen(screen)) => {
+                    // The tab you are on, tapped again from one of its native pages (Settings,
+                    // the map...): the page slides away to the tab's own page, like in any iPhone
+                    // app. UIKit reports "closed" when it lands and the state follows.
+                    let sliding = crate::native_settings::is_native_screen(self.state.screen())
+                        && crate::native_settings::page_under(&self.state) == screen
+                        && apprewrite_platform::pop_native_settings();
+                    if !sliding {
+                        self.state.switch_tab(screen);
+                    }
+                }
                 None => {}
             }
         }
@@ -1145,6 +1199,7 @@ impl eframe::App for NpgoApp {
         // The native Settings screens report their changes and are opened or closed to match
         // the app's screen, before anything below reads it.
         self.native_settings.sync(&mut self.state, ui.ctx());
+        self.class_countdown(ui.ctx());
         self.native_settings.sync_library(&self.state);
 
         // The side-by-side tablet layout is for hosts without the native glass bar: on iOS the

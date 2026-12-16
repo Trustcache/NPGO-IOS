@@ -355,10 +355,10 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
         ui,
         width,
         &[
-            (Mark::Swatch(tone_fill(Tone::Holiday).unwrap_or(theme::divider())), "Holiday or break"),
-            (Mark::Dot, "Classes"),
+            (Mark::Swatch(tone_fill(Tone::Holiday).unwrap_or(theme::divider())), "Holiday/Break"),
+            (Mark::Dot, "Class(es)"),
             (Mark::Ring, "Expected"),
-            (Mark::Red, "CT or exam"),
+            (Mark::Red, "CT/Exam"),
         ],
     );
     ui.add_space(12.0);

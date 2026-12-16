@@ -524,5 +524,6 @@ struct NPGoWidgetBundle: WidgetBundle {
         NPGoScanWidget()
         NPGoNextWidget()
         NPGoCalendarWidget()
+        NPGoClassLiveActivity()
     }
 }

@@ -34,6 +34,19 @@ public func npgo_ios_close_native_settings() {
     nativeSettingsOnMain { NativeSettings.shared.close() }
 }
 
+/// Tapping the tab the app is already on: the native screens slide away (Back, in one go, however
+/// deep) instead of vanishing. False when there is nothing to slide or UIKit is busy moving.
+@_cdecl("npgo_ios_pop_native_settings")
+public func npgo_ios_pop_native_settings() -> Bool {
+    var started = false
+    if Thread.isMainThread {
+        started = NativeSettings.shared.popToRoot()
+    } else {
+        DispatchQueue.main.sync { started = NativeSettings.shared.popToRoot() }
+    }
+    return started
+}
+
 @_cdecl("npgo_ios_native_settings_style")
 public func npgo_ios_native_settings_style(
     _ dark: Bool,
@@ -295,6 +308,18 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         } else {
             tearDown()
         }
+    }
+
+    /// Slide back to the page the screens were opened from. The stack's own delegate reports the
+    /// arrival ("closed") exactly as for a tap on Back, so the app's state follows by itself.
+    func popToRoot() -> Bool {
+        guard let nav, !closing, !pushPending, nav.viewControllers.count > 1,
+              nav.transitionCoordinator == nil
+        else { return false }
+        // A keyboard that belongs to the page being left goes with it.
+        nav.view.window?.endEditing(true)
+        nav.popToRootViewController(animated: true)
+        return true
     }
 
     /// The navigation stack is back at its empty root: Settings (or the map) has been left, by

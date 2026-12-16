@@ -685,6 +685,8 @@ pub fn paint_percent(
     const GAP: f32 = 0.04;
     /// Depth of the font's descender below the baseline, in ems (San Francisco: 0.24).
     const DESCENT: f32 = 0.24;
+    /// How much visual weight the "%" has next to the same width of digits.
+    const SIGN_WEIGHT: f32 = 0.5;
 
     let digits = format!("{:.0}", percentage.clamp(0.0, 100.0));
     let layout = |size: f32| {
@@ -704,7 +706,15 @@ pub fn paint_percent(
         (number, sign) = layout(size);
     }
     let total = width(&number, &sign, size);
-    let left = centre.x - total / 2.0;
+    // The thin "%" weighs less than the digits, so a label centred by its edges looks pushed to
+    // the left. Centre it by its visual weight instead: slide it right until the middle of the
+    // weight (digits in full, the sign at about half) is the ring's middle.
+    let (digits_width, sign_width) = (number.size().x, sign.size().x);
+    let weight = digits_width + SIGN_WEIGHT * sign_width;
+    let balance = (digits_width * digits_width / 2.0
+        + SIGN_WEIGHT * sign_width * (digits_width + size * GAP + sign_width / 2.0))
+        / weight.max(0.001);
+    let left = centre.x - balance;
     let top = centre.y - number.size().y / 2.0;
     let number_size = number.size();
     painter.galley(egui::pos2(left, top), number, color);
@@ -3854,7 +3864,9 @@ mod tests {
         output.textures_delta.clear();
         for rect in covered {
             assert!(rect.width() <= 30.5, "label wider than its ring: {}", rect.width());
-            assert!((rect.center().x - 100.0).abs() < 0.5, "centred: {rect:?}");
+            // Centred by weight: a touch to the right of the middle of its edges, never far.
+            let shift = rect.center().x - 100.0;
+            assert!(shift > 0.2 && shift < 3.0, "optically centred: {shift} ({rect:?})");
         }
     }
 

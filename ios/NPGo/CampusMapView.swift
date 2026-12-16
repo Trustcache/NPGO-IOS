@@ -230,13 +230,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         super.init(nibName: nil, bundle: nil)
         title = "Campus Map"
         navigationItem.largeTitleDisplayMode = .never
-        navigationItem.rightBarButtonItem = UIBarButtonItem(
-            image: UIImage(systemName: "arrow.triangle.turn.up.right.diamond.fill"),
-            style: .plain,
-            target: self,
-            action: #selector(directionsTapped)
-        )
-        navigationItem.rightBarButtonItem?.accessibilityLabel = "Directions"
+        // No button in the bar: directions start from a place's card (tap a place, then Directions).
         content.add(WeakScriptHandler(self), name: "np")
         content.addUserScript(
             WKUserScript(source: CampusMapViewController.cacheScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true)

@@ -109,6 +109,15 @@ pub fn publish_widget_snapshot(json: &str) {
     let _ = json;
 }
 
+/// Show, update or end the iOS Live Activity counting down to a class. `json` is the countdown
+/// (see the app's `class_countdown`), or an empty string for none. iOS only.
+pub fn set_class_countdown(json: &str) {
+    #[cfg(target_os = "ios")]
+    ios::set_class_countdown(json);
+    #[cfg(not(target_os = "ios"))]
+    let _ = json;
+}
+
 pub fn wake_ui() {
     if let Some(ctx) = REPAINT_CONTEXT.get() {
         ctx.request_repaint();
@@ -446,8 +455,8 @@ pub struct SwipeBackEvent {
 
 #[cfg(target_os = "ios")]
 pub use ios::{
-    close_native_settings, open_native_settings, set_native_settings_preview, set_native_settings_style, take_native_settings_events,
-    update_native_settings,
+    close_native_settings, open_native_settings, pop_native_settings, set_native_settings_preview, set_native_settings_style,
+    take_native_settings_events, update_native_settings,
     render_symbol, set_glass_behind_clip, set_glass_buttons, set_glass_refraction, set_glass_segments,
     set_glass_switches, set_native_nav, set_swipe_back_enabled, set_sync_present, system_font,
     take_glass_segment_picks, take_glass_switch_changes, take_glass_taps, take_native_nav_tap,
@@ -616,6 +625,14 @@ pub fn update_native_settings(_json: &str) {}
 
 #[cfg(not(target_os = "ios"))]
 pub fn close_native_settings() {}
+
+/// Slide the native Settings screens away to the page they were opened from, as tapping the
+/// current tab does in any iPhone app. False when there is no native stack to slide (or it is
+/// in the middle of a transition): the caller then switches pages the plain way.
+#[cfg(not(target_os = "ios"))]
+pub fn pop_native_settings() -> bool {
+    false
+}
 
 #[cfg(not(target_os = "ios"))]
 pub fn set_native_settings_preview(_bytes: &[u8], _key: u64) {}

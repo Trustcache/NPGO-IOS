@@ -17,10 +17,12 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>3.99</string>
+	<string>4.0</string>
 	<key>CFBundleVersion</key>
-	<string>16976137</string>
+	<string>17039360</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
+	<true/>
+	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>

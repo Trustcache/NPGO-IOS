@@ -1,11 +1,11 @@
 //! Home: greeting, the next real class, barcode and today's timeline.
 
-use chrono::{Local, NaiveDate, Timelike};
+use chrono::{Datelike, Local, NaiveDate, Timelike};
 use egui::{Align2, Sense, Vec2};
 
 use crate::widgets;
 use apprewrite_api::Screen;
-use apprewrite_api::model::{AttendanceRowKind, UiClass, clock_minutes};
+use apprewrite_api::model::{AttendanceRowKind, ClassKind, UiClass, clock_minutes};
 use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 
@@ -16,11 +16,16 @@ pub fn ui(
 ) -> Option<Screen> {
     let now = Local::now();
     let today = now.date_naive();
+    // The date in the header (and "today" below it) is read afresh every frame; this makes sure
+    // there is a frame just after midnight even if the app is left open and untouched.
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs(
+        seconds_to_next_day(now).clamp(1, 3600),
+    ));
     let unread = super::unread_count(state);
     let (_, bell) = widgets::header_bell(
         ui,
         &greeting_text(state.nickname(), state.display_name()),
-        &today.format("%A %d %b").to_string(),
+        &long_date(today),
         false,
         unread,
     );
@@ -55,6 +60,25 @@ pub fn ui(
         }
         ui.add_space(10.0);
     }
+    // In the week of a common test or exam, the next one has a card of its own unless it is
+    // already the class above.
+    state.ensure_ct_list();
+    let next_test = state.timetable_tests().and_then(|list| {
+        next_test_this_week(&list.tests, today, now_minutes)
+            .filter(|test| {
+                !hero.is_some_and(|class| {
+                    (class.date == test.date && class.start.trim() == test.start.trim())
+                        || super::timetable_month::is_listed_ct(class, list)
+                })
+            })
+            .cloned()
+    });
+    if let Some(test) = next_test {
+        if next_test_card(ui, &test, today) {
+            open_class = Some(test);
+        }
+        ui.add_space(10.0);
+    }
 
     if barcode.has_image() && state.show_barcode_home() {
         widgets::barcode_card(ui, barcode, true, "");
@@ -86,6 +110,107 @@ pub fn ui(
     ui.add_space(8.0);
     super::status(ui, state);
     None
+}
+
+/// Seconds until just after the next midnight (one past it, so the frame it wakes lands on the
+/// new day).
+fn seconds_to_next_day(now: chrono::DateTime<Local>) -> u64 {
+    let midnight = (now.date_naive() + chrono::Duration::days(1)).and_time(chrono::NaiveTime::MIN);
+    let wait = midnight
+        .and_local_timezone(Local)
+        .earliest()
+        .map_or(3600, |midnight| (midnight - now).num_seconds());
+    u64::try_from(wait.max(0)).unwrap_or(0) + 1
+}
+
+/// "Wednesday, 16th December".
+fn long_date(date: NaiveDate) -> String {
+    let day = date.day();
+    let suffix = match (day % 10, day % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{}, {day}{suffix} {}", date.format("%A"), date.format("%B"))
+}
+
+/// The next common test or exam that falls in this calendar week (Monday to Sunday) and has not
+/// finished yet: one still in progress counts.
+fn next_test_this_week(tests: &[UiClass], today: NaiveDate, now_minutes: u32) -> Option<&UiClass> {
+    let monday = today - chrono::Duration::days(i64::from(today.weekday().num_days_from_monday()));
+    let sunday = monday + chrono::Duration::days(6);
+    tests
+        .iter()
+        .filter(|test| matches!(test.kind, ClassKind::CommonTest | ClassKind::Exam))
+        .filter(|test| test.date >= today && test.date <= sunday)
+        .filter(|test| {
+            test.date > today
+                || clock_minutes(&test.end)
+                    .or_else(|| clock_minutes(&test.start))
+                    .is_none_or(|end| end > now_minutes)
+        })
+        .min_by(|a, b| a.date.cmp(&b.date).then_with(|| a.start.cmp(&b.start)))
+}
+
+/// A card for the next test, red like its day in the month view. True when it was tapped.
+fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate) -> bool {
+    let when = match (test.date - today).num_days() {
+        0 => "Today".to_owned(),
+        1 => "Tomorrow".to_owned(),
+        days => format!("In {days} days"),
+    };
+    let kind = if test.kind == ClassKind::Exam { "NEXT EXAM" } else { "NEXT CT" };
+    let red = theme::danger();
+    let response = egui::Frame::new()
+        .fill(theme::surface().lerp_to_gamma(red, 0.12))
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CARD))
+        .stroke(egui::Stroke::new(1.0, red.gamma_multiply(0.55)))
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let width = ui.available_width();
+            let top = ui.cursor().min;
+            ui.label(
+                egui::RichText::new(format!(
+                    "{kind} · {} · {} – {}",
+                    test.date.format("%a %d %b"),
+                    test.start,
+                    test.end
+                ))
+                .font(theme::font_semi(12.5))
+                .color(red),
+            );
+            ui.add_space(2.0);
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(test.subject.trim())
+                        .font(theme::font_bold(17.0))
+                        .color(theme::text_strong()),
+                )
+                .truncate(),
+            );
+            if !test.location.trim().is_empty() {
+                ui.label(
+                    egui::RichText::new(test.location.trim())
+                        .font(theme::font_body(12.5))
+                        .color(theme::muted()),
+                );
+            }
+            // The day, at the right of the first line.
+            let galley = ui
+                .painter()
+                .layout_no_wrap(when, theme::font_semi(11.5), red);
+            let pill = egui::Rect::from_min_size(
+                egui::pos2(top.x + width - galley.size().x - 14.0, top.y),
+                galley.size() + Vec2::new(14.0, 6.0),
+            );
+            ui.painter().rect_filled(pill, egui::CornerRadius::same(theme::RADIUS_PILL), red.gamma_multiply(0.18));
+            ui.painter().galley(pill.center() - galley.size() / 2.0, galley, red);
+        })
+        .response;
+    response.interact(Sense::click()).clicked()
 }
 
 /// The class card. Returns (scan button tapped, card tapped).
@@ -391,6 +516,69 @@ mod tests {
             module_id: String::new(),
             repeat_weekly: false,
         }
+    }
+
+    fn test_on(date: NaiveDate, start: &str, end: &str, kind: ClassKind) -> UiClass {
+        UiClass { end: end.to_owned(), kind, ..class(date, start) }
+    }
+
+    fn day(day: u32) -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, day).unwrap()
+    }
+
+    #[test]
+    fn the_header_date_changes_at_midnight() {
+        use chrono::TimeZone;
+        let at = |day: u32, hour: u32, minute: u32, second: u32| {
+            Local.with_ymd_and_hms(2026, 12, day, hour, minute, second).earliest().unwrap()
+        };
+        // Half a minute before midnight the app wakes 31 seconds later: on the next day.
+        let before = at(16, 23, 59, 30);
+        assert_eq!(seconds_to_next_day(before), 31);
+        let after = before + chrono::Duration::seconds(31);
+        assert_eq!(after.date_naive(), day(17));
+        assert_eq!(long_date(after.date_naive()), "Thursday, 17th December");
+        assert_eq!(long_date(before.date_naive()), "Wednesday, 16th December");
+        // In the middle of the day the next look is a long way off (the caller caps it).
+        assert_eq!(seconds_to_next_day(at(16, 12, 0, 0)), 12 * 3600 + 1);
+    }
+
+    #[test]
+    fn the_date_is_spelled_out_with_its_ordinal() {
+        assert_eq!(long_date(day(16)), "Wednesday, 16th December");
+        assert_eq!(long_date(day(1)), "Tuesday, 1st December");
+        assert_eq!(long_date(day(2)), "Wednesday, 2nd December");
+        assert_eq!(long_date(day(3)), "Thursday, 3rd December");
+        assert_eq!(long_date(day(11)), "Friday, 11th December");
+        assert_eq!(long_date(day(12)), "Saturday, 12th December");
+        assert_eq!(long_date(day(13)), "Sunday, 13th December");
+        assert_eq!(long_date(day(21)), "Monday, 21st December");
+        assert_eq!(long_date(day(22)), "Tuesday, 22nd December");
+        assert_eq!(long_date(day(23)), "Wednesday, 23rd December");
+        assert_eq!(long_date(day(31)), "Thursday, 31st December");
+    }
+
+    #[test]
+    fn the_next_test_is_only_offered_in_the_week_it_falls_in() {
+        // Wed 16 Dec 2026: this week is Mon 14 to Sun 20.
+        let tests = vec![
+            test_on(day(15), "09:00", "10:00", ClassKind::CommonTest),
+            test_on(day(18), "16:00", "17:30", ClassKind::CommonTest),
+            test_on(day(22), "09:00", "10:00", ClassKind::Exam),
+            test_on(day(17), "09:00", "10:00", ClassKind::Ipl),
+        ];
+        let pick = |now: u32| next_test_this_week(&tests, day(16), now).map(|test| test.date);
+        // Tuesday's has passed; Friday's is the next. Thursday's class is no test; the exam
+        // next Tuesday is another week's.
+        assert_eq!(pick(8 * 60), Some(day(18)));
+        // Nothing left once the week's last test is over...
+        assert_eq!(next_test_this_week(&tests, day(18), 17 * 60 + 31), None);
+        // ...but one still in progress is shown.
+        assert_eq!(next_test_this_week(&tests, day(18), 17 * 60).map(|test| test.date), Some(day(18)));
+        // Sunday still belongs to the week; the Monday after does not.
+        let sunday = vec![test_on(day(20), "09:00", "10:00", ClassKind::Exam)];
+        assert_eq!(next_test_this_week(&sunday, day(14), 0).map(|test| test.date), Some(day(20)));
+        assert_eq!(next_test_this_week(&sunday, day(21), 0), None);
     }
 
     #[test]

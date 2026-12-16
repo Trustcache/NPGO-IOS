@@ -81,13 +81,15 @@ targets:
           - "IOSurface"
           - "-framework"
           - "CoreServices"
+          - "-weak_framework"
+          - "ActivityKit"
           - "-lz"
           - "-liconv"
           - "-lresolv"
   NPGoWidgets:
     type: app-extension
     platform: iOS
-    deploymentTarget: "16.0"
+    deploymentTarget: "16.2"
     sources:
       - path: Widgets
         excludes:
@@ -100,7 +102,7 @@ targets:
         PRODUCT_NAME: NPGoWidgets
         INFOPLIST_FILE: Widgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: Widgets/NPGoWidgets.entitlements
-        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.2"
         SKIP_INSTALL: YES
         GENERATE_INFOPLIST_FILE: NO
         LD_RUNPATH_SEARCH_PATHS:

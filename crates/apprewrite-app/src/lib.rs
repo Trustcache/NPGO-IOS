@@ -6,6 +6,7 @@
 pub mod academic_calendar;
 pub mod widget_snapshot;
 pub mod app;
+pub mod class_countdown;
 pub mod color_themes;
 pub mod kit;
 pub mod loaders;

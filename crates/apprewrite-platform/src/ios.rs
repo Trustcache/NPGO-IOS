@@ -47,6 +47,7 @@ unsafe extern "C" {
     fn npgo_ios_cancel_background_refresh();
     fn npgo_ios_stored_npgo_cookies() -> *mut c_char;
     fn npgo_ios_widget_publish(json: *const c_char);
+    fn npgo_ios_class_countdown(json: *const c_char);
     fn npgo_ios_clear_npgo_session_cookies() -> bool;
     fn npgo_ios_restore_npgo_session_cookies(header: *const c_char) -> bool;
     fn npgo_ios_export_identity_cookies() -> *mut c_char;
@@ -62,6 +63,7 @@ unsafe extern "C" {
     fn npgo_ios_open_native_settings(json: *const c_char);
     fn npgo_ios_update_native_settings(json: *const c_char);
     fn npgo_ios_close_native_settings();
+    fn npgo_ios_pop_native_settings() -> bool;
     fn npgo_ios_set_native_settings_preview(data: *const u8, len: usize, key: u64);
     fn npgo_ios_native_settings_style(
         dark: bool,
@@ -347,6 +349,14 @@ pub fn publish_widget_snapshot(json: &str) {
         return;
     };
     unsafe { npgo_ios_widget_publish(text.as_ptr()) };
+}
+
+/// Hand Swift the class countdown (JSON), or an empty string to end it.
+pub fn set_class_countdown(json: &str) {
+    let Ok(text) = CString::new(json) else {
+        return;
+    };
+    unsafe { npgo_ios_class_countdown(text.as_ptr()) };
 }
 
 pub fn start_web_session_probe() -> super::WebSessionProbe {
@@ -921,6 +931,13 @@ pub fn set_native_settings_preview(bytes: &[u8], key: u64) {
 pub fn close_native_settings() {
     // SAFETY: no arguments, called on the UI thread.
     unsafe { npgo_ios_close_native_settings() };
+}
+
+/// Slide the native Settings screens away to the page they were opened from. Returns whether
+/// the slide started; when it did, Swift reports "closed" once the page underneath is back.
+pub fn pop_native_settings() -> bool {
+    // SAFETY: no arguments, called on the UI thread.
+    unsafe { npgo_ios_pop_native_settings() }
 }
 
 /// Give the native Settings screen the app's theme colours.
