@@ -477,15 +477,27 @@ fn class_row(ui: &mut Ui, width: f32, class: &UiClass, expected: bool, tag: Opti
         if expected { Sense::hover() } else { Sense::click() },
     );
     let pressed = response.is_pointer_button_down_on();
+    let test = tag.is_some() && !expected;
     let fill = if pressed { theme::primary_tint() } else { theme::surface_alt() };
     ui.painter().rect_filled(rect, CornerRadius::same(theme::RADIUS_CARD), fill);
+    if test {
+        ui.painter().rect_filled(
+            rect,
+            CornerRadius::same(theme::RADIUS_CARD),
+            theme::danger().gamma_multiply(0.10),
+        );
+    }
+    let outline = if test { theme::danger().gamma_multiply(0.55) } else { theme::divider() };
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(theme::RADIUS_CARD),
-        Stroke::new(1.0, theme::divider()),
+        Stroke::new(1.0, outline),
         egui::StrokeKind::Inside,
     );
-    let bar = if matches!(class.kind, ClassKind::CommonTest | ClassKind::Exam) {
+    // A CT or exam (the rows that come with a badge) is red, like its day number in the grid.
+    let bar = if test {
+        theme::danger()
+    } else if matches!(class.kind, ClassKind::CommonTest | ClassKind::Exam) {
         widgets::class_color(class.kind)
     } else {
         timetable_bar_colors(class_color_slot(class)).0
@@ -525,13 +537,16 @@ fn class_row(ui: &mut Ui, width: f32, class: &UiClass, expected: bool, tag: Opti
     }
     let badge = if expected { Some("Expected") } else { tag };
     if let Some(text) = badge {
-        let galley = ui
-            .painter()
-            .layout_no_wrap(text.to_owned(), theme::font_semi(10.5), theme::muted());
+        let (ink, back) = if test {
+            (theme::danger(), theme::danger().gamma_multiply(0.18))
+        } else {
+            (theme::muted(), theme::primary_tint())
+        };
+        let galley = ui.painter().layout_no_wrap(text.to_owned(), theme::font_semi(10.5), ink);
         let size = galley.size() + Vec2::new(14.0, 6.0);
         let pill = Rect::from_min_size(Pos2::new(rect.right() - 14.0 - size.x, rect.top() + 10.0), size);
-        ui.painter().rect_filled(pill, CornerRadius::same(theme::RADIUS_PILL), theme::primary_tint());
-        ui.painter().galley(pill.center() - galley.size() / 2.0, galley, theme::muted());
+        ui.painter().rect_filled(pill, CornerRadius::same(theme::RADIUS_PILL), back);
+        ui.painter().galley(pill.center() - galley.size() / 2.0, galley, ink);
     }
     response.clicked()
 }
@@ -703,6 +718,33 @@ mod tests {
         }
         // The month on show and the picked day are remembered between frames.
         assert_eq!(month_title(&ctx, today), "December 2026");
+    }
+
+    #[test]
+    fn a_ct_row_is_red_and_an_ordinary_row_is_not() {
+        let ctx = egui::Context::default();
+        apprewrite_theme::apply(&ctx, apprewrite_theme::ThemePreference::Dark, None);
+        let red = theme::danger();
+        let class = class(date(2026, 12, 17), "16:00", "AC CIRCUITS");
+        let has_red = |tag: Option<&'static str>, expected: bool| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(393.0, 200.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    class_row(ui, 340.0, &class, expected, tag);
+                },
+            );
+            output.textures_delta.clear();
+            output.shapes.iter().any(|clipped| {
+                matches!(&clipped.shape, egui::Shape::Rect(rect) if rect.fill == red)
+            })
+        };
+        assert!(has_red(Some("CT"), false), "the accent strip of a CT is red");
+        assert!(has_red(Some("Exam"), false), "so is an exam's");
+        assert!(!has_red(None, false), "an ordinary class keeps its module colour");
+        assert!(!has_red(Some("CT"), true), "a projected row is never a test");
     }
 
     #[test]

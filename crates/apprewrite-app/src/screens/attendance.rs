@@ -361,13 +361,8 @@ fn attendance_ring(ui: &mut Ui, percentage: f64, accent: Color32) {
         ui.painter()
             .add(egui::Shape::line(points, Stroke::new(stroke, accent)));
     }
-    ui.painter().text(
-        centre,
-        egui::Align2::CENTER_CENTER,
-        format!("{percentage:.0}%"),
-        theme::font_bold(23.0),
-        accent,
-    );
+    // 64pt fits inside the 75pt the ring leaves.
+    widgets::paint_percent(ui.painter(), centre, percentage, 26.0, accent, 64.0);
 }
 
 /// One pill per lesson in the module's skip allowance: spent skips first in a

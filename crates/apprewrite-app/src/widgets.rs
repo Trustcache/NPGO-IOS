@@ -53,20 +53,24 @@ pub struct PullRefresh {
     reduce_motion: bool,
 }
 
+/// The page sliding back (or to its held position) after the finger lets go. `y` is how far the
+/// page is pushed down, in points.
 #[derive(Debug, Clone, Copy)]
 struct PullSettle {
     start: f64,
     y: f32,
     velocity: f32,
-    progress: f32,
     phase: PullPhase,
 }
 
 #[derive(Debug, Clone, Copy)]
 enum PullPhase {
+    /// Let go without enough pull: the page goes back up.
     Returning,
+    /// The refresh runs: the page is held down and the spinner turns in the gap.
     Refreshing,
-    Finishing { opacity: f32 },
+    /// The refresh is done: the page goes back up while the spinner fades.
+    Finishing,
 }
 
 impl PullSettle {
@@ -90,11 +94,19 @@ impl PullSettle {
 const FIT_TOLERANCE: f32 = 40.0;
 
 impl PullRefresh {
-    const THRESHOLD: f32 = 64.0;
-    const HIDDEN_Y: f32 = -18.0;
-    const REST_Y: f32 = 34.0;
-    const RADIUS: f32 = 16.0;
-    const PULSE_SECS: f64 = 1.2;
+    /// How far the finger has to travel down to start a refresh.
+    const THRESHOLD: f32 = 110.0;
+    /// How far the page stays pushed down while the refresh runs. A finger pull of
+    /// [`Self::THRESHOLD`] pushes the page down by about this much, so letting go there hands over
+    /// smoothly to the held position.
+    const HOLD: f32 = 56.0;
+    /// Where the spinner sits below the top of the page once the gap is big enough for it: the
+    /// middle of the gap that [`Self::HOLD`] leaves.
+    const SPINNER_Y: f32 = 28.0;
+    /// The rubber band: the page follows the finger at about half speed to start with and
+    /// resists more the further it goes (the curve UIScrollView uses past its edge).
+    const RUBBER_RANGE: f32 = 600.0;
+    const RUBBER_GRIP: f32 = 0.55;
     /// Spokes of the activity indicator, their length and width, and how fast it steps round.
     const SPOKES: usize = 12;
     const SPOKE_INNER: f32 = 6.0;
@@ -173,9 +185,15 @@ impl PullRefresh {
             area = area.vertical_scroll_offset(y);
         }
         let mut content_fits = false;
+        // The page is pushed down by the pull: the content starts that far lower, so the gap
+        // opens between the header and the first row, like Instagram's.
+        let shift = pull.content_offset(ui.ctx().input(|input| input.time));
         let output = area.show(ui, |ui| {
+            if shift > 0.0 {
+                ui.add_space(shift);
+            }
             let inner = add(ui);
-            let content_height = ui.min_rect().height();
+            let content_height = ui.min_rect().height() - shift;
             // Room for the floating bar goes under the content.
             if clearance > 0.0 {
                 ui.add_space(clearance);
@@ -202,7 +220,7 @@ impl PullRefresh {
             ui.ctx().data_mut(|d| d.insert_temp(mem, y));
         }
         let triggered = pull.update(ui, output.inner_rect, was_at_top, *at_top, busy);
-        pull.paint(ui, output.inner_rect);
+        pull.paint(ui, output.inner_rect, shift);
         (output.inner, triggered)
     }
 
@@ -275,15 +293,11 @@ impl PullRefresh {
             let (y, derivative) = self.drag_position();
             // A regrab may still be following the previous retraction until
             // the finger catches up: release from whichever is visible.
-            if self
-                .settle
-                .is_none_or(|s| s.position(now, Self::HIDDEN_Y).0 < y)
-            {
+            if self.settle.is_none_or(|s| s.position(now, 0.0).0 < y) {
                 self.settle = Some(PullSettle {
                     start: now,
                     y,
                     velocity: (velocity * derivative).clamp(-180.0, 180.0),
-                    progress: self.progress(),
                     phase: PullPhase::Returning,
                 });
             }
@@ -307,36 +321,55 @@ impl PullRefresh {
         };
         match settle.phase {
             PullPhase::Refreshing if !busy => {
-                let (y, velocity) = settle.position(now, Self::REST_Y);
-                let (progress, opacity) = Self::refresh_dot(now - settle.start);
+                let (y, velocity) = settle.position(now, Self::HOLD);
                 self.settle = (!self.reduce_motion).then_some(PullSettle {
                     start: now,
                     y,
                     velocity,
-                    progress,
-                    phase: PullPhase::Finishing { opacity },
+                    phase: PullPhase::Finishing,
                 });
             }
             PullPhase::Refreshing => {}
-            _ if self.reduce_motion || settle.position(now, Self::HIDDEN_Y).0 <= -Self::RADIUS => {
+            _ if self.reduce_motion || settle.position(now, 0.0).0 <= 0.3 => {
                 self.settle = None;
             }
             _ => {}
         }
     }
 
-    fn progress(&self) -> f32 {
-        (self.distance / Self::THRESHOLD).clamp(0.0, 1.0)
+    /// How far the page is pushed down for the finger's distance, and how fast that grows with it.
+    fn drag_position(&self) -> (f32, f32) {
+        Self::rubber_band(self.distance)
     }
 
-    fn drag_position(&self) -> (f32, f32) {
-        let scale = 36.0;
-        let max_travel = 82.0;
-        let sum = scale + self.distance;
+    fn rubber_band(distance: f32) -> (f32, f32) {
+        let distance = distance.max(0.0);
+        let grip = Self::RUBBER_GRIP / Self::RUBBER_RANGE;
         (
-            Self::HIDDEN_Y + max_travel * self.distance / sum,
-            max_travel * scale / (sum * sum),
+            Self::RUBBER_RANGE * (1.0 - 1.0 / (distance * grip + 1.0)),
+            Self::RUBBER_GRIP / (distance * grip + 1.0).powi(2),
         )
+    }
+
+    /// How far the page is pushed down right now: following the finger, held while the refresh
+    /// runs, or on its way back up. Nothing moves when the system asks for reduced motion.
+    fn content_offset(&self, now: f64) -> f32 {
+        if self.reduce_motion {
+            return 0.0;
+        }
+        let mut y = 0.0_f32;
+        if let Some(settle) = self.settle {
+            let target = if matches!(settle.phase, PullPhase::Refreshing) {
+                Self::HOLD
+            } else {
+                0.0
+            };
+            y = settle.position(now, target).0.max(0.0);
+        }
+        if self.distance > 0.0 {
+            y = y.max(self.drag_position().0);
+        }
+        y
     }
 
     /// How visible spoke `index` is while the page is being pulled (`progress` 0 to 1): the
@@ -352,80 +385,45 @@ impl PullRefresh {
         1.0 - behind / Self::SPOKES as f32 * 0.85
     }
 
-    fn refresh_dot(elapsed: f64) -> (f32, f32) {
-        let phase = (elapsed.max(0.0) % Self::PULSE_SECS / Self::PULSE_SECS) as f32;
-        // The filled circle reaches the outline before the next pulse;
-        // fade its edge late in the cycle so the restart is not a flash.
-        (
-            (phase / 0.88).min(1.0),
-            1.0 - ((phase - 0.88) / 0.12).clamp(0.0, 1.0),
-        )
-    }
-
-    fn paint(&self, ui: &egui::Ui, body: Rect) {
+    /// The spinner in the gap the pull opens above the page, `offset` being how far the page is
+    /// pushed down. Instagram's way: the spinner stays put under the header, growing and filling
+    /// in (spoke by spoke) as the gap opens, and turns while the page is held down.
+    fn paint(&self, ui: &egui::Ui, body: Rect, offset: f32) {
         let now = ui.input(|input| input.time);
-        let mut y = Self::HIDDEN_Y;
-        let mut progress = 0.0;
-        let mut active = false;
-        let mut reanimate = false;
-        if let Some(settle) = self.settle {
-            let refreshing = matches!(settle.phase, PullPhase::Refreshing);
-            if !self.reduce_motion {
-                let target = if refreshing {
-                    Self::REST_Y
-                } else {
-                    Self::HIDDEN_Y
-                };
-                y = settle.position(now, target).0;
-                reanimate = y > -Self::RADIUS || refreshing;
-            } else if refreshing {
-                y = Self::REST_Y;
-            }
-            progress = settle.progress;
-            match settle.phase {
-                PullPhase::Refreshing => {
-                    active = true;
-                    progress = 1.0;
-                }
-                PullPhase::Finishing { .. } => {
-                    active = true;
-                }
-                PullPhase::Returning => {}
-            }
+        let phase = self.settle.map(|settle| settle.phase);
+        let active = matches!(phase, Some(PullPhase::Refreshing | PullPhase::Finishing));
+        let (reveal, scale, y, fade) = if self.reduce_motion {
+            // Nothing moves: the spinner just shows over the top of the page while it works.
+            let shown = active || self.distance > 0.0;
+            (if shown { 1.0 } else { 0.0 }, 1.0, Self::SPINNER_Y, 1.0)
+        } else {
+            (
+                (offset / (Self::HOLD * 0.85)).clamp(0.0, 1.0),
+                (offset / 34.0).clamp(0.45, 1.0),
+                (offset / 2.0).min(Self::SPINNER_Y),
+                (offset / 24.0).clamp(0.0, 1.0),
+            )
+        };
+        let settling = self.settle.is_some() || self.distance > 0.0;
+        if settling {
+            ui.ctx().request_repaint();
         }
-        if self.distance > 0.0 {
-            let drag_y = if self.reduce_motion {
-                Self::REST_Y
-            } else {
-                self.drag_position().0
-            };
-            if drag_y >= y {
-                y = drag_y;
-                progress = self.progress();
-                active = false;
-            }
-        }
-        if y <= -Self::RADIUS || !ui.is_rect_visible(body) {
+        if reveal <= 0.0 || fade <= 0.0 || !ui.is_rect_visible(body) {
             return;
         }
 
         let center = egui::pos2(body.center().x, body.top() + y);
         let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(body));
-        let fade = ((y + Self::RADIUS) / (Self::RADIUS * 2.0)).clamp(0.0, 1.0);
         // The system's activity indicator: twelve rounded spokes. They appear one after another
         // as the page is pulled down, then a bright spoke steps around with a fading tail while
         // the refresh runs.
-        painter.circle_filled(center, Self::RADIUS, theme::surface().gamma_multiply(fade));
-        let spin_opacity = match self.settle.map(|settle| settle.phase) {
-            Some(PullPhase::Finishing { opacity }) if active => opacity,
-            _ => 1.0,
-        };
         let head = if self.reduce_motion { 0 } else { (now * Self::SPOKE_STEPS_PER_SEC).floor() as i64 };
+        let width = Self::SPOKE_WIDTH * scale;
         for index in 0..Self::SPOKES {
             let strength = if active {
-                Self::spoke_trail(index, head) * spin_opacity
+                Self::spoke_trail(index, head)
             } else {
-                Self::spoke_reveal(index, progress)
+                Self::spoke_reveal(index, reveal)
             };
             if strength <= 0.0 {
                 continue;
@@ -434,15 +432,12 @@ impl PullRefresh {
                 + index as f32 * std::f32::consts::TAU / Self::SPOKES as f32;
             let direction = Vec2::angled(angle);
             let color = theme::muted().gamma_multiply(fade * strength);
-            let from = center + direction * Self::SPOKE_INNER;
-            let to = center + direction * Self::SPOKE_OUTER;
-            painter.line_segment([from, to], Stroke::new(Self::SPOKE_WIDTH, color));
+            let from = center + direction * Self::SPOKE_INNER * scale;
+            let to = center + direction * Self::SPOKE_OUTER * scale;
+            painter.line_segment([from, to], Stroke::new(width, color));
             // Rounded ends, as on the system's spokes.
-            painter.circle_filled(from, Self::SPOKE_WIDTH / 2.0, color);
-            painter.circle_filled(to, Self::SPOKE_WIDTH / 2.0, color);
-        }
-        if reanimate {
-            ui.ctx().request_repaint();
+            painter.circle_filled(from, width / 2.0, color);
+            painter.circle_filled(to, width / 2.0, color);
         }
     }
 }
@@ -670,6 +665,58 @@ pub fn progress(ui: &mut egui::Ui, label: &str, value: f32, accent: Color32) {
     let fill = Rect::from_min_size(rect.min, Vec2::new(rect.width() * value, rect.height()));
     ui.painter()
         .rect_filled(fill, CornerRadius::same(4), accent);
+}
+
+/// A percentage painted the way Apple's own rings label theirs: bold San Francisco digits with a
+/// smaller semibold "%" sitting on the same baseline, centred on `centre` and shrunk, if it has
+/// to be, so the whole label stays within `max_width` (inside the ring, clear of its stroke).
+/// Returns the rectangle the label covers.
+pub fn paint_percent(
+    painter: &egui::Painter,
+    centre: egui::Pos2,
+    percentage: f64,
+    size: f32,
+    color: Color32,
+    max_width: f32,
+) -> Rect {
+    /// How big the "%" is next to the digits.
+    const SIGN: f32 = 0.62;
+    /// Gap between the digits and the sign, in ems of the digits.
+    const GAP: f32 = 0.04;
+    /// Depth of the font's descender below the baseline, in ems (San Francisco: 0.24).
+    const DESCENT: f32 = 0.24;
+
+    let digits = format!("{:.0}", percentage.clamp(0.0, 100.0));
+    let layout = |size: f32| {
+        (
+            painter.layout_no_wrap(digits.clone(), theme::font_bold(size), color),
+            painter.layout_no_wrap("%".to_owned(), theme::font_semi(size * SIGN), color),
+        )
+    };
+    let mut size = size;
+    let (mut number, mut sign) = layout(size);
+    let width = |number: &Galley, sign: &Galley, size: f32| {
+        number.size().x + sign.size().x + size * GAP
+    };
+    let natural = width(&number, &sign, size);
+    if natural > max_width && max_width > 0.0 {
+        size *= max_width / natural;
+        (number, sign) = layout(size);
+    }
+    let total = width(&number, &sign, size);
+    let left = centre.x - total / 2.0;
+    let top = centre.y - number.size().y / 2.0;
+    let number_size = number.size();
+    painter.galley(egui::pos2(left, top), number, color);
+    // Bottom-aligned, then lifted by the difference in descender depth so the baselines meet.
+    let sign_size = sign.size();
+    let sign_top = top + number_size.y - sign_size.y - DESCENT * (size - size * SIGN);
+    painter.galley(
+        egui::pos2(left + number_size.x + size * GAP, sign_top),
+        sign,
+        color,
+    );
+    Rect::from_min_size(egui::pos2(left, top), egui::vec2(total, number_size.y))
 }
 
 // --- SF Symbols ----------------------------------------------------------------------
@@ -3240,19 +3287,6 @@ mod tests {
     }
 
     #[test]
-    fn refresh_dot_expands_to_the_edge_before_restarting() {
-        let start = PullRefresh::refresh_dot(0.0);
-        let mid = PullRefresh::refresh_dot(0.6);
-        let full = PullRefresh::refresh_dot(1.06);
-        let end = PullRefresh::refresh_dot(1.19);
-        assert!(start.0 < mid.0 && mid.0 < end.0);
-        assert_eq!(full.0, 1.0);
-        assert!(full.1 > 0.95);
-        assert!(end.1 < mid.1, "fade the outer edge before restarting");
-        assert_eq!(PullRefresh::refresh_dot(1.2), start);
-    }
-
-    #[test]
     fn refresh_indicator_is_twelve_spokes_that_appear_then_spin() {
         // Pulling: spokes appear one after another, clockwise from the top.
         assert_eq!(PullRefresh::spoke_reveal(0, 0.0), 0.0);
@@ -3271,9 +3305,8 @@ mod tests {
             let pull = PullRefresh {
                 settle: Some(PullSettle {
                     start: 0.0,
-                    y: PullRefresh::REST_Y,
+                    y: PullRefresh::HOLD,
                     velocity: 0.0,
-                    progress: 1.0,
                     phase: PullPhase::Refreshing,
                 }),
                 reduce_motion,
@@ -3285,7 +3318,10 @@ mod tests {
                     time: Some(time),
                     ..Default::default()
                 },
-                |ui| pull.paint(ui, ui.available_rect_before_wrap()),
+                |ui| {
+                    let offset = pull.content_offset(time);
+                    pull.paint(ui, ui.available_rect_before_wrap(), offset)
+                },
             );
             output.textures_delta.clear();
             output
@@ -3298,9 +3334,103 @@ mod tests {
                 })
                 .count()
         }
-        // The disc, then twelve spokes of a line and two round ends each.
-        assert_eq!(shapes_at(0.0, false), 1 + 12 * 3);
+        // Twelve spokes of a line and two round ends each, on the page's own background.
+        assert_eq!(shapes_at(0.0, false), 12 * 3);
         assert_eq!(shapes_at(0.0, true), shapes_at(0.7, true));
+    }
+
+    #[test]
+    fn the_page_follows_the_finger_with_rubber_band_resistance() {
+        let (none, _) = PullRefresh::rubber_band(0.0);
+        assert_eq!(none, 0.0);
+        let mut last = (0.0, f32::MAX);
+        for distance in [10.0, 40.0, 110.0, 250.0, 600.0, 2000.0] {
+            let (offset, slope) = PullRefresh::rubber_band(distance);
+            assert!(offset > last.0, "the page keeps following: {distance} -> {offset}");
+            assert!(slope < last.1, "but it resists more and more: {distance} -> {slope}");
+            assert!(offset < distance, "never ahead of the finger");
+            last = (offset, slope);
+        }
+        assert!(PullRefresh::rubber_band(2000.0).0 < PullRefresh::RUBBER_RANGE, "it has a limit");
+        // Close to the start it follows at about half speed.
+        assert!((PullRefresh::rubber_band(1.0).1 - PullRefresh::RUBBER_GRIP).abs() < 0.01);
+        // Letting go at the threshold hands over to the held position without a jump.
+        let (at_threshold, _) = PullRefresh::rubber_band(PullRefresh::THRESHOLD);
+        assert!((at_threshold - PullRefresh::HOLD).abs() < 3.0, "{at_threshold}");
+    }
+
+    #[test]
+    fn the_page_is_held_down_while_it_refreshes_and_returns_afterwards() {
+        let mut pull = PullRefresh {
+            origin: Some(egui::Pos2::ZERO),
+            distance: 60.0,
+            ..Default::default()
+        };
+        let pulled = pull.content_offset(0.0);
+        assert!(pulled > 20.0 && pulled < PullRefresh::HOLD, "{pulled}");
+        // Let go: the page starts from where the finger left it...
+        pull.settle = Some(PullSettle {
+            start: 1.0,
+            y: pulled,
+            velocity: 0.0,
+            phase: PullPhase::Returning,
+        });
+        pull.distance = 0.0;
+        assert!((pull.content_offset(1.0) - pulled).abs() < 0.01);
+        // ...and without a refresh goes back to the top.
+        assert!(pull.content_offset(3.0) < 0.5);
+        // With a refresh it settles on the held position and stays there while work runs.
+        let ctx = egui::Context::default();
+        pull.refresh_started(&ctx);
+        pull.update_work(1.0, true);
+        for now in [2.5, 6.0, 30.0] {
+            pull.update_work(now, true);
+            assert!((pull.content_offset(now) - PullRefresh::HOLD).abs() < 0.5, "{now}");
+        }
+        // Done: it goes back up, and the pull is over once it has.
+        pull.update_work(30.0, false);
+        assert!(pull.content_offset(30.0) > 40.0, "it starts the way back from the held position");
+        assert!(pull.content_offset(32.0) < 0.5);
+        pull.update_work(32.0, false);
+        assert!(pull.settle.is_none());
+        // Reduced motion: the page never moves.
+        let still = PullRefresh { distance: 80.0, reduce_motion: true, ..Default::default() };
+        assert_eq!(still.content_offset(0.0), 0.0);
+    }
+
+    #[test]
+    fn a_pulled_page_starts_lower_so_the_gap_opens_above_it() {
+        fn first_row_top(distance: f32) -> f32 {
+            let ctx = egui::Context::default();
+            apprewrite_theme::apply(&ctx, apprewrite_theme::ThemePreference::Dark, None);
+            let mut pull = PullRefresh {
+                origin: Some(egui::Pos2::ZERO),
+                distance,
+                ..Default::default()
+            };
+            let mut at_top = true;
+            let mut top = 0.0;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(375.0, 640.0))),
+                    ..Default::default()
+                },
+                |ui| {
+                    let _ = PullRefresh::body(ui, "gap", &mut pull, &mut at_top, None, false, |ui| {
+                        top = ui.label("first row").rect.top();
+                    });
+                },
+            );
+            output.textures_delta.clear();
+            top
+        }
+        let rest = first_row_top(0.0);
+        let pulled = first_row_top(110.0);
+        let gap = pulled - rest;
+        assert!(
+            (gap - PullRefresh::rubber_band(110.0).0).abs() < 0.5,
+            "the page moved down by the rubber-banded pull: {gap}"
+        );
     }
 
     #[test]
@@ -3311,7 +3441,6 @@ mod tests {
                 start: 1.0,
                 y: 40.0,
                 velocity: 0.0,
-                progress: 1.0,
                 phase: PullPhase::Returning,
             }),
             ..Default::default()
@@ -3333,7 +3462,7 @@ mod tests {
         };
         pull.reset();
         assert!(pull.origin.is_none());
-        assert_eq!(pull.progress(), 0.0);
+        assert_eq!(pull.distance, 0.0);
         assert!(pull.settle.is_none());
     }
 
@@ -3698,6 +3827,35 @@ mod tests {
         let off = [MenuItem::toggle("Only", false)];
         // A divider before the very first entry would be an empty group: it is left out.
         assert_eq!(menu_text(&off), "0\tOnly\n");
+    }
+
+    #[test]
+    fn a_ring_percentage_stays_inside_the_width_it_is_given() {
+        let ctx = egui::Context::default();
+        apprewrite_theme::apply(&ctx, apprewrite_theme::ThemePreference::Light, None);
+        let mut covered = Vec::new();
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::pos2(0.0, 0.0), Vec2::new(200.0, 200.0))),
+                ..Default::default()
+            },
+            |ui| {
+                for percentage in [0.0, 7.0, 93.0, 100.0] {
+                    let centre = egui::pos2(100.0, 100.0);
+                    covered.push(paint_percent(ui.painter(), centre, percentage, 13.0, Color32::WHITE, 30.0));
+                }
+                // A roomy limit leaves the size alone: a bigger label than a tight one.
+                let tight = paint_percent(ui.painter(), egui::pos2(100.0, 100.0), 100.0, 26.0, Color32::WHITE, 30.0);
+                let roomy = paint_percent(ui.painter(), egui::pos2(100.0, 100.0), 100.0, 26.0, Color32::WHITE, 200.0);
+                assert!(roomy.width() > tight.width() + 5.0, "{} vs {}", roomy.width(), tight.width());
+                assert!(tight.width() <= 30.5, "{}", tight.width());
+            },
+        );
+        output.textures_delta.clear();
+        for rect in covered {
+            assert!(rect.width() <= 30.5, "label wider than its ring: {}", rect.width());
+            assert!((rect.center().x - 100.0).abs() < 0.5, "centred: {rect:?}");
+        }
     }
 
     #[test]

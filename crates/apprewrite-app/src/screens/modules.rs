@@ -217,13 +217,8 @@ fn paint_ring(painter: &egui::Painter, rect: Rect, percentage: f64) {
             accent,
         );
     }
-    painter.text(
-        centre,
-        egui::Align2::CENTER_CENTER,
-        format!("{percentage:.0}%"),
-        theme::font_bold(11.5),
-        theme::text_strong(),
-    );
+    // The label has to clear the ring's stroke: 30pt fits inside the 35pt the ring leaves.
+    widgets::paint_percent(painter, centre, percentage, 13.0, theme::text_strong(), 30.0);
 }
 
 pub fn classes(ui: &mut Ui, state: &mut AppState, module_id: &str) -> Option<Screen> {
@@ -454,17 +449,13 @@ fn summary_ring(ui: &mut Ui, percentage: f64, accent: Color32) {
             accent,
         );
     }
-    ui.painter().text(
-        centre,
-        egui::Align2::CENTER_CENTER,
-        format!("{percentage:.0}%"),
-        theme::font_bold(18.0),
-        if accent == theme::accent() {
-            theme::accent_on_tint()
-        } else {
-            accent
-        },
-    );
+    let ink = if accent == theme::accent() {
+        theme::accent_on_tint()
+    } else {
+        accent
+    };
+    // 50pt fits inside the 57pt the ring leaves.
+    widgets::paint_percent(ui.painter(), centre, percentage, 20.0, ink, 50.0);
 }
 
 const SKIP_PILL: Vec2 = Vec2::new(16.0, 10.0);

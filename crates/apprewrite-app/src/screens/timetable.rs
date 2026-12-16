@@ -41,22 +41,7 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
     let show_oal = state.show_oal();
     let ct_only = state.ct_only();
     let month = state.timetable_month();
-    // OAL classes are part of the ordinary timetable, so the entry is left out of the menu while
-    // only the CT timetable is shown.
-    let mut entries = vec![
-        (MenuEntry::Add, widgets::MenuItem::action("Add class")),
-        (MenuEntry::Export, widgets::MenuItem::action("Export timetable")),
-        (MenuEntry::Import, widgets::MenuItem::action("Import timetable")),
-        (MenuEntry::Saved, widgets::MenuItem::action("Saved timetables")),
-        (
-            MenuEntry::Month,
-            widgets::MenuItem::action(if month { "Weekly View" } else { "Month View" }),
-        ),
-    ];
-    if !ct_only {
-        entries.push((MenuEntry::Oal, widgets::MenuItem::toggle("Show OAL classes", show_oal)));
-    }
-    entries.push((MenuEntry::CtTimetable, widgets::MenuItem::toggle("Show CT Timetable", ct_only)));
+    let entries = menu_entries(show_oal, ct_only, month);
     let items: Vec<widgets::MenuItem> = entries.iter().map(|(_, item)| item.clone()).collect();
     let subtitle = if month && !state.timetable_tests_open() {
         super::timetable_month::month_title(ui.ctx(), today)
@@ -353,6 +338,41 @@ fn empty_message(state: &AppState) -> String {
         super::empty_hint(&state.view().source, "classes")
     )
 }
+
+/// The ⋯ menu: the timetable actions, then the view switch on its own, then the two switches that
+/// narrow the board (OAL classes and the CT timetable) together.
+fn menu_entries(show_oal: bool, ct_only: bool, month: bool) -> Vec<(MenuEntry, widgets::MenuItem<'static>)> {
+    // OAL classes are part of the ordinary timetable, so the entry is left out of the menu while
+    // only the CT timetable is shown.
+    let mut entries = vec![
+        (MenuEntry::Add, widgets::MenuItem::action("Add class")),
+        (MenuEntry::Export, widgets::MenuItem::action("Export timetable")),
+        (MenuEntry::Import, widgets::MenuItem::action("Import timetable")),
+        (MenuEntry::Saved, widgets::MenuItem::action("Saved timetables")),
+        // The view switch is a group of its own.
+        (
+            MenuEntry::Month,
+            widgets::MenuItem {
+                divider_before: true,
+                ..widgets::MenuItem::action(if month { "Weekly View" } else { "Monthly View" })
+            },
+        ),
+    ];
+    // "Show OAL classes" and "Show CT Timetable" sit together in one group: the divider goes
+    // before whichever of the two comes first.
+    if !ct_only {
+        entries.push((MenuEntry::Oal, widgets::MenuItem::toggle("Show OAL classes", show_oal)));
+    }
+    entries.push((
+        MenuEntry::CtTimetable,
+        widgets::MenuItem {
+            divider_before: ct_only,
+            ..widgets::MenuItem::toggle("Show CT Timetable", ct_only)
+        },
+    ));
+    entries
+}
+
 
 /// The entries of the header menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1354,6 +1374,38 @@ mod tests {
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(year, month, day).unwrap()
+    }
+
+    /// The titles of the menu, one list per divider-separated group.
+    fn menu_groups(show_oal: bool, ct_only: bool, month: bool) -> Vec<Vec<&'static str>> {
+        let mut groups: Vec<Vec<&'static str>> = Vec::new();
+        for (index, (_, item)) in menu_entries(show_oal, ct_only, month).iter().enumerate() {
+            if index == 0 || item.divider_before {
+                groups.push(Vec::new());
+            }
+            groups.last_mut().unwrap().push(item.title);
+        }
+        groups
+    }
+
+    #[test]
+    fn the_view_switch_is_its_own_group_and_oal_and_ct_share_one() {
+        assert_eq!(
+            menu_groups(false, false, false),
+            vec![
+                vec!["Add class", "Export timetable", "Import timetable", "Saved timetables"],
+                vec!["Monthly View"],
+                vec!["Show OAL classes", "Show CT Timetable"],
+            ]
+        );
+        // In the month view the same entry offers the way back.
+        assert_eq!(menu_groups(true, false, true)[1], vec!["Weekly View"]);
+        // With only the CT timetable shown the OAL entry is gone and the CT switch still has a
+        // group after the view switch.
+        assert_eq!(
+            menu_groups(false, true, false)[1..],
+            [vec!["Monthly View"], vec!["Show CT Timetable"]]
+        );
     }
 
     fn class(date: NaiveDate, subject: &str) -> UiClass {
