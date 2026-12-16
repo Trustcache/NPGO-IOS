@@ -20,7 +20,7 @@ pub fn ui(
     widgets::error_banner(ui, state.last_error());
 
     profile_card(ui, state);
-    if barcode.has_image() && state.show_barcode_more() {
+    if barcode.has_image() && (state.show_barcode_more() || barcode.spotlight) {
         ui.add_space(10.0);
         widgets::barcode_card(ui, barcode, false, "Student barcode");
     }

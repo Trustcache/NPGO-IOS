@@ -534,6 +534,11 @@ pub extern "C" fn npgo_ios_on_open_url(uri: *const c_char) {
         super::request_scan();
         return;
     }
+    // The Action Button's "Show Student Barcode".
+    if uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://barcode")) {
+        super::request_barcode();
+        return;
+    }
     if uri_text.starts_with(&format!("{SSO_PACKAGE}://")) {
         store_callback(&uri_text, "");
     } else if crate::scan::parse_attendance_qr(&uri_text).is_ok() {

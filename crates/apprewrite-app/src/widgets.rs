@@ -2698,6 +2698,9 @@ pub fn keep_ime_while_clipped(ctx: &egui::Context) {
 pub struct BarcodeCache {
     pub png: Option<Vec<u8>>,
     pub revealed: bool,
+    /// Show the barcode on the More page even if the "Barcode on More" setting is off. Set when
+    /// the Action Button asked for the barcode; cleared once the page is left.
+    pub spotlight: bool,
     pub full: Option<egui::TextureHandle>,
     pub mosaic: Option<egui::TextureHandle>,
     image: Option<egui::ColorImage>,

@@ -100,6 +100,21 @@ pub fn take_scan_request() -> bool {
     SCAN_REQUEST.swap(false, std::sync::atomic::Ordering::AcqRel)
 }
 
+/// The Action Button (or a shortcut) asked for the student barcode
+/// (`com.apprewrite.npgo://barcode`).
+static BARCODE_REQUEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Remember that the student barcode was asked for from outside the app.
+pub fn request_barcode() {
+    BARCODE_REQUEST.store(true, std::sync::atomic::Ordering::Release);
+    wake_ui();
+}
+
+/// Take the pending barcode request, if any.
+pub fn take_barcode_request() -> bool {
+    BARCODE_REQUEST.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
 /// Hand the home-screen widgets their data (a JSON snapshot). iOS only; elsewhere nothing
 /// reads it.
 pub fn publish_widget_snapshot(json: &str) {
@@ -891,5 +906,15 @@ mod scan_request_tests {
         request_scan();
         assert!(take_scan_request());
         assert!(!take_scan_request());
+    }
+
+    #[test]
+    fn a_barcode_request_is_taken_exactly_once_and_is_not_a_scan_request() {
+        let _ = take_barcode_request();
+        let _ = take_scan_request();
+        request_barcode();
+        assert!(!take_scan_request(), "the two requests are separate");
+        assert!(take_barcode_request());
+        assert!(!take_barcode_request());
     }
 }

@@ -100,6 +100,11 @@ pub struct NpgoApp {
     widget_checked: Option<std::time::Instant>,
     /// A widget's Scan button was tapped and the scanner opens once the session is live.
     scan_wanted_since: Option<std::time::Instant>,
+    /// When the Action Button asked for the student barcode and the app has not yet shown it
+    /// (not signed in yet).
+    barcode_wanted_since: Option<std::time::Instant>,
+    /// Bumped to bring the More page back to its top, where the barcode is.
+    more_scroll_epoch: u32,
     /// The class countdown last handed to the system, and when the classes were last looked at.
     countdown_sent: Option<String>,
     countdown_checked: Option<std::time::Instant>,
@@ -205,6 +210,8 @@ impl NpgoApp {
             widget_sent: String::new(),
             widget_checked: None,
             scan_wanted_since: None,
+            barcode_wanted_since: None,
+            more_scroll_epoch: 0,
             countdown_sent: None,
             countdown_checked: None,
         }
@@ -263,6 +270,25 @@ impl NpgoApp {
             } else if since.elapsed() > std::time::Duration::from_secs(20) {
                 self.scan_wanted_since = None;
             }
+        }
+        // The Action Button's "Show Student Barcode": the More page, at its top, with the barcode
+        // showing whatever the "Barcode on More" setting says.
+        if apprewrite_platform::take_barcode_request() {
+            self.barcode_wanted_since = Some(std::time::Instant::now());
+        }
+        if let Some(since) = self.barcode_wanted_since {
+            if self.state.is_logged_in() {
+                self.barcode_wanted_since = None;
+                self.state.switch_tab(apprewrite_api::Screen::More);
+                self.barcode.spotlight = true;
+                self.more_scroll_epoch = self.more_scroll_epoch.wrapping_add(1);
+            } else if since.elapsed() > std::time::Duration::from_secs(20) {
+                self.barcode_wanted_since = None;
+            }
+        }
+        // The barcode is only forced on while the More page is the page.
+        if self.barcode.spotlight && *self.state.screen() != apprewrite_api::Screen::More {
+            self.barcode.spotlight = false;
         }
         if !cfg!(target_os = "ios") {
             return;
@@ -1033,6 +1059,8 @@ impl NpgoApp {
         let screen = self.state.screen().clone();
         let busy = self.state.has_pending_work();
         let nav_clearance = self.nav_clearance;
+        // Only the More page's scroll position is ever reset this way.
+        let more_scroll_epoch = if *scroll_id == apprewrite_api::Screen::More { self.more_scroll_epoch } else { 0 };
         let Self {
             state,
             overrides,
@@ -1051,7 +1079,7 @@ impl NpgoApp {
         }
         let (_, triggered) = widgets::PullRefresh::body_with(
             ui,
-            ("screen_scroll", scroll_id),
+            ("screen_scroll", scroll_id, more_scroll_epoch),
             pull,
             scroll_at_top,
             max_height,
