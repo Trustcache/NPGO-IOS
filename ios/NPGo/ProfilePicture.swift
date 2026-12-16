@@ -37,7 +37,7 @@ final class ProfilePictureFlow: NSObject, PHPickerViewControllerDelegate {
     /// The first step: Choose photo / Remove photo.
     func start() {
         guard let presenter = topViewController() else { return }
-        let sheet = UIAlertController(title: "Profile picture", message: nil, preferredStyle: .actionSheet)
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
         sheet.addAction(UIAlertAction(title: "Choose Photo…", style: .default) { [weak self] _ in
             self?.presentPicker()
         })

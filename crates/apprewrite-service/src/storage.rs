@@ -316,6 +316,8 @@ pub struct TimetableFile {
 
 /// Default strength of the Liquid Glass lens refraction, in percent.
 pub const DEFAULT_GLASS_REFRACTION: u8 = 70;
+/// Strength of the haptic taps, in percent, until the person changes it.
+pub const DEFAULT_HAPTIC_STRENGTH: u8 = 60;
 
 /// Application preferences. Diagnostics default to off so routine progress and
 /// empty-result messages never clutter a normal screen.
@@ -389,6 +391,8 @@ pub struct SettingsFile {
     pub glass_refraction: u8,
     /// iOS: light taps and ticks from the native controls and the tab bar.
     pub haptics: bool,
+    /// iOS: how strong the haptic taps are, 10 to 100 percent.
+    pub haptic_strength: u8,
     /// iOS: ask for Face ID (or the passcode) before the app shows anything.
     pub face_id_lock: bool,
 }
@@ -438,6 +442,7 @@ impl Default for SettingsFile {
             access_migrated: false,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
+            haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             face_id_lock: false,
         }
     }
@@ -1009,6 +1014,7 @@ mod tests {
             access_migrated: false,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
+            haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             face_id_lock: false,
         };
         write_settings(&directory, &previous).unwrap();
@@ -1229,6 +1235,7 @@ mod tests {
             access_migrated: false,
             glass_refraction: DEFAULT_GLASS_REFRACTION,
             haptics: true,
+            haptic_strength: DEFAULT_HAPTIC_STRENGTH,
             face_id_lock: false,
         };
         write_settings(&directory, &settings).unwrap();
@@ -1342,6 +1349,7 @@ mod tests {
                 access_migrated: false,
                 glass_refraction: DEFAULT_GLASS_REFRACTION,
                 haptics: true,
+            haptic_strength: DEFAULT_HAPTIC_STRENGTH,
                 face_id_lock: false,
             },
         )

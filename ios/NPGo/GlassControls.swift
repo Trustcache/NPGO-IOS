@@ -7,20 +7,23 @@ import UIKit
 
 enum Haptics {
     static var enabled = true
-    private static let selectionGenerator = UISelectionFeedbackGenerator()
-    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    /// How strong the taps are, 0.1 to 1. Set from Settings; every tap in the app goes through
+    /// here, so the slider changes all of them at once.
+    static var strength: CGFloat = 0.6
+    private static let selectionGenerator = UIImpactFeedbackGenerator(style: .soft)
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .medium)
 
     /// The soft tick of a selection changing: tabs, segments, slider steps.
     static func selection() {
         guard enabled else { return }
-        selectionGenerator.selectionChanged()
+        selectionGenerator.impactOccurred(intensity: strength)
         selectionGenerator.prepare()
     }
 
-    /// A light tap: buttons and the end of a swipe.
+    /// A tap: buttons and the end of a swipe.
     static func light() {
         guard enabled else { return }
-        lightGenerator.impactOccurred()
+        lightGenerator.impactOccurred(intensity: strength)
         lightGenerator.prepare()
     }
 }
@@ -84,6 +87,11 @@ final class DragHaptics: NSObject, UIGestureRecognizerDelegate {
 @_cdecl("npgo_ios_set_haptics_enabled")
 public func npgo_ios_set_haptics_enabled(_ enabled: Bool) {
     Haptics.enabled = enabled
+}
+
+@_cdecl("npgo_ios_set_haptics_strength")
+public func npgo_ios_set_haptics_strength(_ percent: Int32) {
+    Haptics.strength = CGFloat(min(max(percent, 10), 100)) / 100
 }
 
 @_cdecl("npgo_ios_haptic")

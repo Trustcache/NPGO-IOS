@@ -1276,14 +1276,21 @@ fn glass_covered(ui: &egui::Ui, rect: Rect) -> bool {
     // covering, and neither does the sheet's full-screen scrim (a middle layer): controls
     // above a sheet stay real glass under the native blur. A floating layer drawn over the
     // control (a sheet, a dialog, a popup) does, and the control then simply steps aside.
-    points.iter().any(|point| {
+    let covered = points.iter().any(|point| {
         ui.ctx().layer_id_at(*point).is_some_and(|layer| {
             layer != ui.layer_id()
                 && layer.order != egui::Order::Tooltip
                 && layer.order != egui::Order::Background
                 && layer.order != egui::Order::Middle
         })
-    })
+    });
+    if covered {
+        // egui learns that a floating layer has gone (a dialog or sheet just closed) one frame
+        // late, and an idle app draws no further frame: the control would stay missing until the
+        // next touch. Look again shortly, so it comes back by itself.
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(60));
+    }
+    covered
 }
 
 /// Share of `rect` that is visible inside the current clip rect (1.0 = fully).
@@ -1964,12 +1971,12 @@ pub fn scan_button(ui: &mut egui::Ui, rect: Rect) -> bool {
     // The QR symbol with "Scan" beside it, together in the middle of the pill.
     let label = ui.painter().layout_no_wrap(
         "Scan".to_owned(),
-        theme::font_semi(18.0),
+        theme::font_semi(16.0),
         theme::primary_text(),
     );
-    let symbol = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 24.0, SYMBOL_SEMIBOLD);
-    let icon = if symbol.is_some() { 24.0 } else { 0.0 };
-    let gap = if symbol.is_some() { 8.0 } else { 0.0 };
+    let symbol = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 20.0, SYMBOL_SEMIBOLD);
+    let icon = if symbol.is_some() { 20.0 } else { 0.0 };
+    let gap = if symbol.is_some() { 6.0 } else { 0.0 };
     let left = rect.center().x - (icon + gap + label.size().x) / 2.0;
     if let Some(texture) = symbol {
         paint_symbol(

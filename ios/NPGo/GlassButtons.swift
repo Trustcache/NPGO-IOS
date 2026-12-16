@@ -138,10 +138,10 @@ protocol GlassHeaderButton: UIView {
 /// beside it. Every other header button is a plain circle with a symbol.
 private let scanSymbol = "qrcode.viewfinder"
 private let scanTitle = "Scan"
-private let scanFont = UIFont.systemFont(ofSize: 18, weight: .semibold)
+private let scanFont = UIFont.systemFont(ofSize: 16, weight: .semibold)
 
 private func glassSymbolConfig(for symbol: String) -> UIImage.SymbolConfiguration {
-    UIImage.SymbolConfiguration(pointSize: symbol == scanSymbol ? 22 : 18, weight: .semibold)
+    UIImage.SymbolConfiguration(pointSize: symbol == scanSymbol ? 20 : 18, weight: .semibold)
 }
 
 private func glassButtonLabel(for symbol: String) -> String {
@@ -225,7 +225,7 @@ private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
             if symbol == scanSymbol {
                 // The symbol with the word beside it, centred in the pill.
                 configuration.imagePlacement = .leading
-                configuration.imagePadding = 8
+                configuration.imagePadding = 6
                 configuration.title = scanTitle
                 configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                     var outgoing = incoming
@@ -409,8 +409,8 @@ private final class LegacyGlassCircleButton: UIControl, GlassHeaderButton {
             iconView.frame = bounds
         } else {
             // Symbol and word side by side, together in the middle of the pill.
-            let icon: CGFloat = 26
-            let gap: CGFloat = 8
+            let icon: CGFloat = 22
+            let gap: CGFloat = 6
             titleLabel.sizeToFit()
             let total = icon + gap + titleLabel.bounds.width
             let left = (bounds.width - total) / 2

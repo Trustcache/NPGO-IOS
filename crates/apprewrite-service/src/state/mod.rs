@@ -60,6 +60,8 @@ const OAL_CLASSES_LABEL: &str = "OAL classes";
 const MODULE_LIST_LABEL: &str = "Module list";
 const EXAM_RESULTS_LABEL: &str = "Exam results";
 const BALANCE_LABEL: &str = "Balance";
+/// Weakest and strongest haptic strength the slider offers, in percent.
+pub const HAPTIC_STRENGTH_RANGE: (u8, u8) = (10, 100);
 const NOTIFICATION_PAGE_LABEL: &str = "Notification page";
 const MODULE_ATTENDANCE_LABEL_PREFIX: &str = "Module attendance ";
 
@@ -1239,6 +1241,20 @@ impl AppState {
     pub fn reload_profile_picture(&mut self) {
         self.profile_picture =
             storage::read_profile_picture(&self.storage.directory).map(Arc::new);
+    }
+
+    /// How strong the haptic taps are, 10 to 100 percent.
+    pub fn haptic_strength(&self) -> u8 {
+        self.settings.haptic_strength.clamp(HAPTIC_STRENGTH_RANGE.0, HAPTIC_STRENGTH_RANGE.1)
+    }
+
+    pub fn set_haptic_strength(&mut self, percent: u8) {
+        let percent = percent.clamp(HAPTIC_STRENGTH_RANGE.0, HAPTIC_STRENGTH_RANGE.1);
+        if self.settings.haptic_strength == percent {
+            return;
+        }
+        self.settings.haptic_strength = percent;
+        self.persist_settings();
     }
 
     pub fn set_haptics(&mut self, on: bool) {

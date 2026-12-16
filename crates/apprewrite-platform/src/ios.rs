@@ -88,6 +88,7 @@ unsafe extern "C" {
         dark: bool,
     );
     fn npgo_ios_set_haptics_enabled(enabled: bool);
+    fn npgo_ios_set_haptics_strength(percent: i32);
     fn npgo_ios_set_face_id_lock(enabled: bool);
     fn npgo_ios_pick_profile_picture() -> bool;
     fn npgo_ios_remove_profile_picture() -> bool;
@@ -1138,6 +1139,12 @@ pub fn set_glass_backdrop(backdrop: Option<GlassBackdrop>, dark: bool) {
 pub fn set_haptics_enabled(enabled: bool) {
     // SAFETY: plain boolean argument.
     unsafe { npgo_ios_set_haptics_enabled(enabled) };
+}
+
+/// How strong the haptic taps are, 10 to 100 percent.
+pub fn set_haptics_strength(percent: u8) {
+    // SAFETY: plain integer argument.
+    unsafe { npgo_ios_set_haptics_strength(i32::from(percent)) };
 }
 
 /// Ask for Face ID (or the passcode) before the app shows anything, or stop asking.

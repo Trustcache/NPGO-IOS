@@ -168,7 +168,13 @@ pub fn is_open(ctx: &Context) -> bool {
 pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Out<R> {
     let now = ctx.input(|input| input.time);
     ctx.data_mut(|data| data.insert_temp(shown_key(), now));
-    let screen = ctx.content_rect();
+    // The sheet reaches the very bottom of the screen, under the home indicator. (The content
+    // rect stops above it: a sheet that stopped there left a dark strip of the page under its
+    // bottom edge, which showed up as a bar while the sheet was up and while it slid away.)
+    let content = ctx.content_rect();
+    let full = ctx.viewport_rect();
+    let screen = Rect::from_min_max(content.min, Pos2::new(content.max.x, full.max.y.max(content.max.y)));
+    let home_indicator = screen.bottom() - content.bottom();
     let (safe_top, _safe_bottom) = widgets::safe_area();
     let ppp = ctx.pixels_per_point().max(0.5);
     let keyboard = (apprewrite_platform::ime_inset() as f32 / ppp).max(0.0);
@@ -429,7 +435,7 @@ pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Ou
 
             // Body.
             let body_top = sheet_rect.top() + BODY_TOP;
-            let bottom_pad = keyboard.max(18.0) + 18.0;
+            let bottom_pad = keyboard.max(18.0 + home_indicator) + 18.0;
             let body_rect = Rect::from_min_max(
                 Pos2::new(sheet_rect.left() + SIDE, body_top),
                 Pos2::new(sheet_rect.right() - SIDE, sheet_rect.bottom()),

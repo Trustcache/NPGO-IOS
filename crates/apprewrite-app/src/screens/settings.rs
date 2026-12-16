@@ -22,6 +22,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     let mut barcode_home = state.show_barcode_home();
     let mut barcode_more = state.show_barcode_more();
     let mut haptics = state.haptics();
+    let mut haptic_strength = state.haptic_strength();
     group(ui, "Appearance", |ui| {
         let labels: Vec<&str> = ThemeChoice::ALL
             .iter()
@@ -37,11 +38,19 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         widgets::toggle(ui, "Barcode on More", &mut barcode_more);
         if apprewrite_platform::HAS_NATIVE_NAV {
             widgets::toggle(ui, "Haptics", &mut haptics);
-            widgets::caption(ui, "Light taps from the tab bar, controls and sliders.");
+            ui.add(
+                egui::Slider::new(&mut haptic_strength, 10..=100)
+                    .suffix("%")
+                    .text("Haptic strength"),
+            );
+            widgets::caption(ui, "Taps from the tab bar, controls and sliders.");
         }
     });
     if haptics != state.haptics() {
         state.set_haptics(haptics);
+    }
+    if haptic_strength != state.haptic_strength() {
+        state.set_haptic_strength(haptic_strength);
     }
     if barcode_home != state.show_barcode_home() {
         state.set_show_barcode_home(barcode_home);

@@ -15,7 +15,7 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
-/// The app version as people read it: `3.6.0` is shown as `3.6`.
+/// The app version as people read it: `3.8.0` is shown as `3.8`.
 pub fn display_version() -> &'static str {
     let version = env!("CARGO_PKG_VERSION");
     version.strip_suffix(".0").unwrap_or(version)
@@ -111,6 +111,9 @@ pub fn snapshot(state: &AppState) -> String {
         "barcode_home": state.show_barcode_home(),
         "barcode_more": state.show_barcode_more(),
         "haptics": state.haptics(),
+        "haptic_strength": state.haptic_strength(),
+        "haptic_strength_min": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.0,
+        "haptic_strength_max": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.1,
         "face_id": state.face_id_lock(),
         "rendering": state.webview_rendering().index(),
         "direct_saml": state.direct_saml_refresh(),
@@ -148,6 +151,11 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
         "barcode_home" => state.set_show_barcode_home(flag(value)),
         "barcode_more" => state.set_show_barcode_more(flag(value)),
         "haptics" => state.set_haptics(flag(value)),
+        "haptic_strength" => {
+            if let Ok(percent) = value.parse::<u8>() {
+                state.set_haptic_strength(percent);
+            }
+        }
         "face_id" => state.set_face_id_lock(flag(value)),
         "direct_saml" => state.set_direct_saml_refresh(flag(value)),
         "enhanced_qr" => state.set_qr_enhanced_detection(flag(value)),
@@ -191,10 +199,26 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
     }
 }
 
+/// How long a native page may take to appear before it is handed to Swift again.
+const REOPEN_AFTER: std::time::Duration = std::time::Duration::from_millis(900);
+/// How many times in a row a missing page is handed over again.
+const MAX_REOPENS: u8 = 4;
+
+/// Whether a page that was handed to Swift `waited` ago and is still unconfirmed should be
+/// handed over again.
+fn needs_reopen(waited: Option<std::time::Duration>, reopens: u8) -> bool {
+    reopens < MAX_REOPENS && waited.is_some_and(|waited| waited >= REOPEN_AFTER)
+}
+
 /// Keeps the native screens in step with the app's state, once per frame.
 #[derive(Default)]
 pub struct NativeSettings {
     open: bool,
+    /// When the current native page was handed to Swift, and whether Swift has said it is on
+    /// screen. A page that is not confirmed in time is handed over again.
+    opened_at: Option<std::time::Instant>,
+    confirmed: bool,
+    reopens: u8,
     last_json: String,
     last_style: Option<NativeSettingsStyle>,
     library_shown: bool,
@@ -228,6 +252,14 @@ impl NativeSettings {
         let events = apprewrite_platform::take_native_settings_events();
         let changed = !events.is_empty();
         for (key, value) in events {
+            match key.as_str() {
+                "shown" => self.confirmed = true,
+                "closed" => {
+                    self.confirmed = false;
+                    self.opened_at = None;
+                }
+                _ => {}
+            }
             apply_event(state, &key, &value);
         }
         if changed {
@@ -240,6 +272,9 @@ impl NativeSettings {
                 self.open = false;
                 self.last_json.clear();
             }
+            self.confirmed = false;
+            self.opened_at = None;
+            self.reopens = 0;
             return;
         }
         let style = style_now();
@@ -261,10 +296,25 @@ impl NativeSettings {
         if !self.open {
             apprewrite_platform::open_native_settings(&json);
             self.open = true;
+            self.confirmed = false;
+            self.opened_at = Some(std::time::Instant::now());
+            self.reopens = 0;
             self.last_json = json;
         } else if json != self.last_json {
             apprewrite_platform::update_native_settings(&json);
             self.last_json = json;
+        }
+        // Watchdog: Swift confirms every page it shows. If this one was handed over and nothing
+        // showed up (an open that raced a close, a push UIKit dropped), hand it over again so a
+        // tap on a row never ends in a page that does not come.
+        if self.open && !self.confirmed {
+            let waited = self.opened_at.map(|at| at.elapsed());
+            if needs_reopen(waited, self.reopens) {
+                self.reopens += 1;
+                self.opened_at = Some(std::time::Instant::now());
+                apprewrite_platform::open_native_settings(&self.last_json);
+            }
+            ctx.request_repaint_after(REOPEN_AFTER);
         }
     }
 }
@@ -284,7 +334,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "3.6");
+        assert_eq!(display_version(), "3.8");
         assert_eq!(value["barcode_home"], false);
         assert!(value["themes"].as_array().is_some_and(|list| list.len() > 3));
         for key in [
@@ -375,6 +425,35 @@ mod tests {
         state.navigate(Screen::Settings);
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert!(value["page"].is_null());
+    }
+
+    #[test]
+    fn a_page_that_never_showed_is_handed_over_again_a_few_times() {
+        let ms = std::time::Duration::from_millis;
+        assert!(!needs_reopen(None, 0));
+        assert!(!needs_reopen(Some(ms(300)), 0));
+        assert!(needs_reopen(Some(ms(900)), 0));
+        assert!(needs_reopen(Some(ms(2000)), MAX_REOPENS - 1));
+        assert!(!needs_reopen(Some(ms(2000)), MAX_REOPENS));
+    }
+
+    #[test]
+    fn the_haptic_strength_slider_reaches_the_app_and_stays_in_range() {
+        let mut state = state();
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["haptic_strength_min"], 10);
+        assert_eq!(value["haptic_strength_max"], 100);
+        apply_event(&mut state, "haptic_strength", "85");
+        assert_eq!(state.haptic_strength(), 85);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["haptic_strength"], 85);
+        // Never below the weakest tap (a slider at zero would look like a broken button).
+        apply_event(&mut state, "haptic_strength", "0");
+        assert_eq!(state.haptic_strength(), 10);
+        apply_event(&mut state, "haptic_strength", "250");
+        assert_eq!(state.haptic_strength(), 100);
+        apply_event(&mut state, "haptic_strength", "banana");
+        assert_eq!(state.haptic_strength(), 100);
     }
 
     #[test]

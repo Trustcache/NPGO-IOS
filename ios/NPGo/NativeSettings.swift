@@ -135,6 +135,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     /// The page Rust last said is showing ("settings" or "colors").
     private var reportedScreen = "settings"
     private var openAttempts = 0
+    /// A page is about to be pushed (scheduled, not yet done).
+    private var pushPending = false
     private var bottomInset: CGFloat = -1
     /// True once a page has started to come in (a push began); the placeholder showing before
     /// that is not a close. Set when the push STARTS, not when it ends: a swipe back during the
@@ -165,6 +167,13 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
                 tearDown()
             } else {
                 update(json: json)
+                // Rust says a page should be showing. If the stack is still empty (a push that
+                // never happened), show it now instead of leaving the app waiting for it.
+                if let nav, let placeholder, nav.viewControllers.count == 1,
+                   nav.transitionCoordinator == nil, !pushPending
+                {
+                    presentPage(on: nav, placeholder: placeholder, screen: values.string("screen"))
+                }
                 return
             }
         }
@@ -219,7 +228,11 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
             clearBar(at: top, in: host)
         }
 
-        let screen = values.string("screen")
+        presentPage(on: nav, placeholder: placeholder, screen: values.string("screen"))
+    }
+
+    /// Make the page for `screen` and push it onto the stack (which holds only the empty root).
+    private func presentPage(on nav: UINavigationController, placeholder: UIViewController, screen: String) {
         let wantsInfo = screen == "exams" || screen == "balance"
         let wantsMap = screen == "map"
         let wantsThemes = screen == "colors"
@@ -234,8 +247,11 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         // moment after it is added: pushing at once would just appear. The page underneath shows
         // meanwhile.
         nav.view.layoutIfNeeded()
+        pushPending = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self, weak nav] in
-            guard let self, let nav, self.nav === nav, nav.viewControllers.count == 1 else { return }
+            guard let self else { return }
+            self.pushPending = false
+            guard let nav, self.nav === nav, nav.viewControllers.count == 1 else { return }
             if let info {
                 nav.pushViewController(info, animated: true)
             } else if let map {
@@ -492,6 +508,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
             reportedScreen = screen
             nativeSettingsEmit("screen", screen)
         }
+        // Tell the app the page really is on screen, so it knows it need not ask again.
+        nativeSettingsEmit("shown", screen)
     }
 }
 
@@ -526,11 +544,16 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
             SettingsRow(id: "theme_choice", kind: .segmented(key: "theme_choice", title: nil, options: ["System", "Light", "Dark"])),
             SettingsRow(id: "themes", kind: .themes),
         ]),
-        SettingsSection(id: "display", header: nil, footer: "Haptics are light taps from the tab bar, controls and sliders.", rows: [
+        SettingsSection(id: "display", header: nil, footer: "Haptics are taps from the tab bar, controls and sliders.", rows: [
             SettingsRow(id: "barcode_home", kind: .toggle(key: "barcode_home", title: "Barcode on Home")),
             SettingsRow(id: "barcode_more", kind: .toggle(key: "barcode_more", title: "Barcode on More")),
             SettingsRow(id: "haptics", kind: .toggle(key: "haptics", title: "Haptics")),
         ]),
+        SettingsSection(
+            id: "haptic_strength", header: nil,
+            footer: "How strong the taps feel. Drag the slider to feel each step.",
+            rows: [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max"))]
+        ),
         SettingsSection(id: "security", header: "Security", footer: "Ask for Face ID (or your passcode) every time you open NP GO.", rows: [
             SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Face ID")),
         ]),
@@ -812,6 +835,10 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             )
             cell.onLive = { [weak self] value in
                 self?.live[key] = value
+                if key == "haptic_strength" {
+                    // The tap for this very step is already as strong as the slider says.
+                    Haptics.strength = CGFloat(value) / 100
+                }
                 self?.refreshPreview()
             }
             cell.onCommit = { [weak self] value in
@@ -1008,8 +1035,8 @@ final class SettingsSliderCell: UITableViewCell {
         guard now != lastStep else { return }
         lastStep = now
         valueLabel.text = "\(now)%"
-        Haptics.selection()
         onLive?(now)
+        Haptics.selection()
     }
 
     @objc private func released() {

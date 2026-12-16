@@ -89,6 +89,8 @@ pub struct NpgoApp {
     motion: PageMotion,
     /// Last haptics preference sent to the platform.
     haptics_sent: Option<bool>,
+    /// Last haptic strength sent to the platform.
+    haptic_strength_sent: Option<u8>,
     /// Last Face ID lock preference sent to the platform.
     face_id_sent: Option<bool>,
     /// The native iPhone Settings and Themes screens (iOS only).
@@ -189,6 +191,7 @@ impl NpgoApp {
             nav_clearance: 0.0,
             motion: PageMotion::default(),
             haptics_sent: None,
+            haptic_strength_sent: None,
             face_id_sent: None,
             native_settings: crate::native_settings::NativeSettings::default(),
         }
@@ -1002,6 +1005,11 @@ impl NpgoApp {
         if self.haptics_sent != Some(haptics) {
             self.haptics_sent = Some(haptics);
             apprewrite_platform::set_haptics_enabled(haptics);
+        }
+        let strength = self.state.haptic_strength();
+        if self.haptic_strength_sent != Some(strength) {
+            self.haptic_strength_sent = Some(strength);
+            apprewrite_platform::set_haptics_strength(strength);
         }
         // The Face ID lock follows its setting (sent only when it changes).
         let face_id = self.state.face_id_lock();

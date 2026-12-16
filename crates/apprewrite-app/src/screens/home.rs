@@ -145,14 +145,14 @@ fn next_up(
                 widgets::truncated_text(ui, &class.subject, theme::font_bold(24.0), strong);
                 if !class.location.trim().is_empty() {
                     ui.add_space(3.0);
-                    widgets::truncated_text(ui, &class.location, theme::font_body(14.0), soft);
+                    widgets::truncated_text(ui, &class.location, theme::font_semi(19.0), soft);
                 }
             });
             // A marked card shows the result for its 30-minute window, then
             // advances without a tap, so keep repainting while it is shown.
             if mark.is_none() {
                 if let Some(countdown) = countdown_text(class, Local::now()) {
-                    ui.add_space(10.0);
+                    ui.add_space(5.0);
                     ui.label(
                         egui::RichText::new("STARTS IN")
                             .font(theme::font_semi(11.0))
@@ -164,8 +164,6 @@ fn next_up(
                             .color(strong),
                     );
                     timer_middle = Some(timer.rect.center().y);
-                    // Room under the countdown for the part of the button that hangs below it.
-                    ui.add_space(SCAN_ROOM);
                     // Keep the seconds live while the screen is idle.
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs(1));
@@ -203,16 +201,14 @@ fn scan_button_rect(card: egui::Rect, timer_middle: Option<f32>) -> egui::Rect {
 }
 
 /// Size of the scan button: the system's QR symbol with the word "Scan" beside it.
-const SCAN_WIDTH: f32 = 132.0;
-const SCAN_HEIGHT: f32 = 48.0;
+const SCAN_WIDTH: f32 = 104.0;
+const SCAN_HEIGHT: f32 = 38.0;
 /// Space kept between the title and the scan button.
 const SCAN_GAP: f32 = 10.0;
 /// Margin inside the class card.
 const CARD_MARGIN: f32 = 18.0;
 /// The card is never shorter than this.
 const CARD_MIN_HEIGHT: f32 = 118.0;
-/// Space under the countdown, for the part of the scan button that hangs below its numbers.
-const SCAN_ROOM: f32 = 12.0;
 
 /// Compact countdown to the next class; days and hours only appear when non-zero.
 fn countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<String> {

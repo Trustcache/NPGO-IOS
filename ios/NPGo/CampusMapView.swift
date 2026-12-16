@@ -359,7 +359,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     }
 
     private func buildSearch() {
-        configure(searchField, placeholder: "Search Ngee Ann campus", symbol: "magnifyingglass", tint: .secondaryLabel)
+        configure(searchField, placeholder: "Search", symbol: "magnifyingglass", tint: .secondaryLabel)
         searchCard.contentView.addSubview(searchField)
         view.addSubview(searchCard)
 
@@ -1155,7 +1155,7 @@ final class CampusSearchResultsController: UITableViewController {
     var onPick: ((CampusPlace?) -> Void)?
     private var items: [CampusPlace?] = []
     private let message = UILabel()
-    private static let rowHeight: CGFloat = 60
+    private static let rowHeight: CGFloat = 72
 
     /// How tall the list is when every match is shown (every row is the same height).
     var contentHeight: CGFloat {
@@ -1225,6 +1225,13 @@ final class CampusSearchResultsController: UITableViewController {
             content.image = UIImage(systemName: "location.circle.fill")
             content.imageProperties.tintColor = .systemBlue
         }
+        // Room for both lines: the name and, under it, what the place is (nothing is cut off).
+        content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
+        content.textProperties.numberOfLines = 1
+        content.secondaryTextProperties.numberOfLines = 1
+        content.secondaryTextProperties.font = UIFont.preferredFont(forTextStyle: .footnote)
+        content.secondaryTextProperties.color = .secondaryLabel
+        content.textToSecondaryTextVerticalPadding = 3
         cell.contentConfiguration = content
         cell.backgroundColor = .clear
         return cell

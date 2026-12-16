@@ -171,7 +171,7 @@ fn profile_card(ui: &mut Ui, state: &mut AppState) {
         let name = state.display_name();
         ui.horizontal_top(|ui| {
             let (avatar, avatar_response) =
-                ui.allocate_exact_size(Vec2::splat(64.0), Sense::click());
+                ui.allocate_exact_size(Vec2::splat(AVATAR), Sense::click());
             if avatar_response.clicked() {
                 if let Err(err) = apprewrite_platform::pick_profile_picture() {
                     picker_error = Some(err);
@@ -181,20 +181,20 @@ fn profile_card(ui: &mut Ui, state: &mut AppState) {
                 .profile_picture()
                 .and_then(|bytes| profile_texture(ui.ctx(), bytes));
             ui.painter()
-                .circle_filled(avatar.center(), 32.0, theme::primary());
+                .circle_filled(avatar.center(), AVATAR / 2.0, theme::primary());
             if let Some(texture) = &picture {
-                egui::Image::new((texture.id(), Vec2::splat(64.0)))
-                    .corner_radius(CornerRadius::same(32))
+                egui::Image::new((texture.id(), Vec2::splat(AVATAR)))
+                    .corner_radius(CornerRadius::same((AVATAR / 2.0) as u8))
                     .paint_at(ui, avatar);
                 ui.painter().circle_stroke(
                     avatar.center(),
-                    31.5,
+                    AVATAR / 2.0 - 0.5,
                     Stroke::new(1.0, theme::glass_rim()),
                 );
             } else if let Some(initials) = name.and_then(initials) {
                 let galley = ui.painter().layout_no_wrap(
                     initials,
-                    theme::font_bold(22.0),
+                    theme::font_bold(30.0),
                     theme::on_primary(),
                 );
                 ui.painter().galley(
@@ -205,14 +205,15 @@ fn profile_card(ui: &mut Ui, state: &mut AppState) {
             } else {
                 widgets::paint_icon(
                     ui.painter(),
-                    avatar.shrink(18.0),
+                    avatar.shrink(AVATAR * 0.28),
                     Icon::Person,
                     theme::on_primary(),
                     2.0,
                 );
             }
 
-            let text_width = (ui.available_width() - 14.0).max(1.0);
+            ui.add_space(AVATAR_GAP - ui.spacing().item_spacing.x);
+            let text_width = (ui.available_width() - 8.0).max(1.0);
             ui.allocate_ui_with_layout(
                 Vec2::new(text_width, 0.0),
                 Layout::top_down(Align::Min),
@@ -250,7 +251,7 @@ fn profile_card(ui: &mut Ui, state: &mut AppState) {
                     }
                     let student = &state.view().student;
                     if !student.number.trim().is_empty() {
-                        profile_detail(ui, &format!("Student no. {}", student.number.trim()));
+                        copy_student_number(ui, student.number.trim());
                     }
                     if !student.course.trim().is_empty() {
                         profile_detail(ui, student.course.trim());
@@ -261,9 +262,80 @@ fn profile_card(ui: &mut Ui, state: &mut AppState) {
                 },
             );
         });
+        // A pencil at the card's bottom right edits the profile picture.
+        let content = ui.min_rect();
+        let pencil = Rect::from_center_size(
+            egui::pos2(content.right() - PENCIL / 2.0, content.bottom() - PENCIL / 2.0),
+            Vec2::splat(PENCIL),
+        );
+        let response = ui
+            .interact(pencil, ui.scope_id().with("profile_pencil"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        let fill = if response.is_pointer_button_down_on() {
+            theme::primary_tint()
+        } else {
+            theme::surface_alt()
+        };
+        ui.painter().circle_filled(pencil.center(), PENCIL / 2.0, fill);
+        if let Some(texture) = widgets::sf_symbol(ui.ctx(), "pencil", 15.0, widgets::SYMBOL_SEMIBOLD) {
+            widgets::paint_symbol(ui.painter(), &texture, pencil.center(), theme::primary());
+        } else {
+            ui.painter().text(
+                pencil.center(),
+                egui::Align2::CENTER_CENTER,
+                "✎",
+                theme::font_semi(16.0),
+                theme::primary(),
+            );
+        }
+        if response.clicked() {
+            if let Err(err) = apprewrite_platform::pick_profile_picture() {
+                picker_error = Some(err);
+            }
+        }
     });
     if let Some(err) = picker_error {
         state.note_settings_action(err);
+    }
+}
+
+/// Side of the profile picture.
+const AVATAR: f32 = 92.0;
+/// Space between the picture and the text beside it.
+const AVATAR_GAP: f32 = 18.0;
+/// Side of the pencil button at the card's bottom right.
+const PENCIL: f32 = 34.0;
+/// How long "Copied" stays on the student number line.
+const COPIED_SECONDS: f64 = 1.6;
+
+/// The student number line: tapping it copies the number.
+fn copy_student_number(ui: &mut Ui, number: &str) {
+    let key = egui::Id::NULL.with("student_number_copied_at");
+    let now = ui.input(|input| input.time);
+    let copied_at = ui.ctx().data(|data| data.get_temp::<f64>(key));
+    let recently = copied_at.is_some_and(|at| now - at < COPIED_SECONDS);
+    let text = if recently {
+        format!("Student no. {number} · Copied")
+    } else {
+        format!("Student no. {number}")
+    };
+    let response = ui
+        .add(
+            egui::Label::new(
+                RichText::new(text)
+                    .font(theme::font_body(12.5))
+                    .color(if recently { theme::primary() } else { theme::muted() }),
+            )
+            .wrap()
+            .sense(Sense::click()),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        if apprewrite_platform::copy_to_clipboard(number).is_err() {
+            ui.ctx().copy_text(number.to_owned());
+        }
+        ui.ctx().data_mut(|data| data.insert_temp(key, now));
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(COPIED_SECONDS + 0.05));
     }
 }
 

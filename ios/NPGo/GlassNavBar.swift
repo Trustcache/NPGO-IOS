@@ -132,11 +132,32 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
     /// over it. A rectangular clip is done by the compositor for free, unlike a layer mask,
     /// which would make the glass bar render offscreen on every frame a sheet is up.
     private let cover = CoverView()
+    /// A sheet is over the bar: the bar has been eased away.
+    private var tucked = false
 
     private func applyCover(_ clipY: CGFloat, to view: UITabBar, host: UIView) {
         let barFrame = view.convert(view.bounds, to: host)
         guard barFrame.height > 0 else { return }
         let visible = clipY - barFrame.minY
+        // The bar does not track the sheet's edge as it comes down (that follows the sheet a
+        // frame late and looks choppy): it eases away when the sheet reaches it, and eases back
+        // in once the sheet has cleared it, with UIKit animating both.
+        let overlapped = visible < barFrame.height
+        if overlapped != tucked {
+            tucked = overlapped
+            if overlapped {
+                UIView.animate(
+                    withDuration: 0.14, delay: 0,
+                    options: [.curveEaseIn, .beginFromCurrentState, .allowUserInteraction]
+                ) { self.cover.alpha = 0 }
+            } else {
+                cover.isHidden = false
+                UIView.animate(
+                    withDuration: 0.3, delay: 0.03,
+                    options: [.curveEaseOut, .beginFromCurrentState, .allowUserInteraction]
+                ) { self.cover.alpha = 1 }
+            }
+        }
         // Fully covered: nothing of the bar is drawn at all.
         let covered = visible <= 0.5
         if cover.isHidden != covered {

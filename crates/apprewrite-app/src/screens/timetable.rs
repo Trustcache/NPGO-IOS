@@ -31,9 +31,9 @@ const CONNECTORS: [&str; 12] = [
 pub fn pinned(ui: &mut Ui, state: &mut AppState) {
     state.auto_load_timetable();
     state.auto_load_oal();
-    if state.ct_only() {
-        state.ensure_ct_list();
-    }
+    // The CT list is needed in both views: it picks the tests out of the board (switch off) or is
+    // the whole board (switch on).
+    state.ensure_ct_list();
 
     let classes = state.home_classes();
     let today = Local::now().date_naive();
@@ -46,7 +46,7 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
         widgets::MenuItem::action("Import timetable"),
         widgets::MenuItem::action("Saved timetables"),
         widgets::MenuItem::toggle("Show OAL classes", show_oal),
-        widgets::MenuItem::toggle("Show CT Only", ct_only),
+        widgets::MenuItem::toggle("Show CT", ct_only),
     ];
     let (action, pick) =
         widgets::header_menu(ui, "Timetable", &week_range(monday), false, &items);
@@ -100,9 +100,7 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     let classes = state.home_classes();
     let today = Local::now().date_naive();
-    if state.ct_only() {
-        state.ensure_ct_list();
-    }
+    state.ensure_ct_list();
     let monday = shown_monday(state, &classes, today);
 
     if state.timetable_tests_open() {
@@ -122,7 +120,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
                 None if state.timetable_tests_loading() => {
                     "Looking up your CT list…".to_owned()
                 }
-                None => "Your CT list could not be loaded. Turn off “Show CT Only” in the menu to see your classes.".to_owned(),
+                None => "Your CT list could not be loaded. Turn off “Show CT” in the menu to see your classes.".to_owned(),
             };
             if visible.is_empty() {
                 widgets::empty(ui, &note);
@@ -132,7 +130,13 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
                 ui.label(egui::RichText::new(note).size(12.0).color(theme::muted()));
             }
         } else {
-            let visible = week_classes(&classes, monday);
+            // The normal timetable: the common tests the student's CT list names are left out
+            // of it (they are on the board of the CT view instead). Until the list is known
+            // nothing is left out, so a class is never hidden by a guess.
+            let mut visible = week_classes(&classes, monday);
+            if let Some(list) = state.timetable_tests() {
+                visible.retain(|class| !listed_ct(class, list));
+            }
             if classes.is_empty() {
                 let hint = empty_message(state);
                 widgets::empty(ui, &hint);
@@ -229,6 +233,20 @@ fn week_classes(classes: &[UiClass], monday: NaiveDate) -> Vec<&UiClass> {
         .collect()
 }
 
+/// Is this board row one of the student's common tests? Only the CT & Exam list decides: the
+/// row must be the same occurrence (same day and start) of the same test, by key or by title.
+/// A class with the same title at another time, or one the server merely tags as a CT, is not.
+fn listed_ct(class: &UiClass, list: &apprewrite_api::model::TimetableTests) -> bool {
+    use apprewrite_api::model::ClassKind;
+    list.tests.iter().any(|test| {
+        test.kind == ClassKind::CommonTest
+            && test.date == class.date
+            && test.start.trim() == class.start.trim()
+            && (test.key == class.key
+                || test.subject.trim().eq_ignore_ascii_case(class.subject.trim()))
+    })
+}
+
 /// The week on show. With the CT-only view on, and no common test in that week, it is the week
 /// of the next one, so the tests are never hidden behind an empty week.
 fn shown_monday(state: &AppState, classes: &[UiClass], today: NaiveDate) -> NaiveDate {
@@ -277,7 +295,7 @@ fn ct_rows_in_week(list: &apprewrite_api::model::TimetableTests, monday: NaiveDa
 fn ct_only_note(list: &apprewrite_api::model::TimetableTests, shown: usize) -> String {
     use apprewrite_api::model::ClassKind;
     if shown > 0 {
-        "Showing only your common tests. Turn off “Show CT Only” in the menu to see your classes."
+        "Showing only your common tests. Turn off “Show CT” in the menu to see your classes."
             .to_owned()
     } else if list.tests.iter().any(|test| test.kind == ClassKind::CommonTest) {
         "None of your common tests is this week or later.".to_owned()
@@ -1494,6 +1512,31 @@ mod tests {
         let rows = ct_rows_in_week(&list, monday);
         let names: Vec<&str> = rows.iter().map(|row| row.subject.as_str()).collect();
         assert_eq!(names, ["AE", "AC"], "in day order, tests only");
+    }
+
+    #[test]
+    fn only_rows_in_the_ct_list_are_left_out_of_the_normal_timetable() {
+        use apprewrite_api::model::TimetableTests;
+        let day = date(2026, 12, 14);
+        let at = |subject: &str, start: &str, kind: ClassKind| {
+            let mut row = class(day, subject);
+            row.start = start.to_owned();
+            row.end = "17:30".to_owned();
+            row.kind = kind;
+            row
+        };
+        let list = TimetableTests {
+            tests: vec![at("Analogue Electronics", "16:00", ClassKind::CommonTest)],
+            ..Default::default()
+        };
+        assert!(listed_ct(&at("Analogue Electronics", "16:00", ClassKind::CommonTest), &list));
+        assert!(listed_ct(&at("Analogue Electronics", "16:00", ClassKind::Ipl), &list));
+        // Same title at another time, or tagged a CT by the server but not listed: a class.
+        assert!(!listed_ct(&at("Analogue Electronics", "09:00", ClassKind::Ipl), &list));
+        assert!(!listed_ct(&at("Fundamentals", "09:00", ClassKind::CommonTest), &list));
+        let mut other_day = at("Analogue Electronics", "16:00", ClassKind::CommonTest);
+        other_day.date = day + Duration::days(3);
+        assert!(!listed_ct(&other_day, &list));
     }
 
     #[test]
