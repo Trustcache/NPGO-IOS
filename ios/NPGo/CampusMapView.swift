@@ -59,13 +59,17 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
 }
 
 final class CampusMapViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate,
-    CLLocationManagerDelegate, UISearchResultsUpdating, UISearchControllerDelegate
+    CLLocationManagerDelegate, UISearchBarDelegate
 {
     private let webView: WKWebView
     private let locationManager = CLLocationManager()
     private let locateButton = ScannerGlassButton(symbol: "location.fill", adaptive: true)
     private let results = CampusSearchResultsController()
-    private var searchController: UISearchController!
+    /// The search field floats over the top of the map, in plain sight. (The system search
+    /// controller puts its field at the bottom of the screen on iOS 26, behind the tab bar.)
+    private let searchBar = UISearchBar()
+    private let searchCard = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+    private var resultsShown = false
     private var places: [CampusPlace] = []
     private var loadFailed = false
     private var pageReady = false
@@ -157,15 +161,55 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             locateButton.heightAnchor.constraint(equalToConstant: 54),
         ])
 
-        searchController = UISearchController(searchResultsController: results)
-        searchController.searchResultsUpdater = self
-        searchController.delegate = self
-        searchController.obscuresBackgroundDuringPresentation = false
-        searchController.searchBar.placeholder = "Search Ngee Ann campus"
-        navigationItem.searchController = searchController
-        navigationItem.hidesSearchBarWhenScrolling = false
-        definesPresentationContext = true
+        // The search field, a rounded blurred card just under the navigation bar.
+        searchCard.translatesAutoresizingMaskIntoConstraints = false
+        searchCard.clipsToBounds = true
+        searchCard.layer.cornerRadius = 24
+        searchCard.layer.cornerCurve = .continuous
+        searchBar.translatesAutoresizingMaskIntoConstraints = false
+        searchBar.searchBarStyle = .minimal
+        searchBar.placeholder = "Search Ngee Ann campus"
+        searchBar.autocapitalizationType = .none
+        searchBar.autocorrectionType = .no
+        searchBar.returnKeyType = .search
+        searchBar.delegate = self
+        searchCard.contentView.addSubview(searchBar)
+        view.addSubview(searchCard)
+
+        // The matches, a card of its own under the field while searching.
+        addChild(results)
+        let resultsView: UIView = results.view
+        resultsView.translatesAutoresizingMaskIntoConstraints = false
+        resultsView.clipsToBounds = true
+        resultsView.layer.cornerRadius = 20
+        resultsView.layer.cornerCurve = .continuous
+        resultsView.alpha = 0
+        resultsView.isHidden = true
+        view.addSubview(resultsView)
+        results.didMove(toParent: self)
         results.onPick = { [weak self] place in self?.select(place) }
+
+        NSLayoutConstraint.activate([
+            searchCard.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            searchCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
+            searchCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
+            searchCard.heightAnchor.constraint(equalToConstant: 48),
+
+            searchBar.topAnchor.constraint(equalTo: searchCard.contentView.topAnchor),
+            searchBar.bottomAnchor.constraint(equalTo: searchCard.contentView.bottomAnchor),
+            searchBar.leadingAnchor.constraint(equalTo: searchCard.contentView.leadingAnchor),
+            searchBar.trailingAnchor.constraint(equalTo: searchCard.contentView.trailingAnchor),
+
+            resultsView.topAnchor.constraint(equalTo: searchCard.bottomAnchor, constant: 8),
+            resultsView.leadingAnchor.constraint(equalTo: searchCard.leadingAnchor),
+            resultsView.trailingAnchor.constraint(equalTo: searchCard.trailingAnchor),
+            // Above the tab bar, and above the keyboard while typing: whichever is higher.
+            resultsView.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -8),
+            resultsView.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
+        ])
+        let resultsBottom = resultsView.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -8)
+        resultsBottom.priority = .defaultHigh
+        resultsBottom.isActive = true
 
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
@@ -292,7 +336,9 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     // MARK: Search
 
-    func willPresentSearchController(_ searchController: UISearchController) {
+    func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
+        searchBar.setShowsCancelButton(true, animated: true)
+        showResults(true)
         if places.isEmpty {
             loadFailed = false
             webView.evaluateJavaScript("window.npReload && window.npReload()", completionHandler: nil)
@@ -300,12 +346,42 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         refreshResults()
     }
 
-    func updateSearchResults(for searchController: UISearchController) {
+    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
         refreshResults()
     }
 
+    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+        // The keyboard goes; the matches stay to be picked from.
+        searchBar.resignFirstResponder()
+    }
+
+    func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
+        searchBar.text = ""
+        searchBar.setShowsCancelButton(false, animated: true)
+        searchBar.resignFirstResponder()
+        showResults(false)
+    }
+
+    private func showResults(_ show: Bool) {
+        guard show != resultsShown else { return }
+        resultsShown = show
+        let resultsView: UIView = results.view
+        if show {
+            resultsView.isHidden = false
+        }
+        UIView.animate(
+            withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction],
+            animations: { resultsView.alpha = show ? 1 : 0 },
+            completion: { [weak self] _ in
+                if self?.resultsShown == false {
+                    resultsView.isHidden = true
+                }
+            }
+        )
+    }
+
     private func refreshResults() {
-        let query = searchController?.searchBar.text ?? ""
+        let query = searchBar.text ?? ""
         results.show(matches: matches(for: query), query: query, hasPlaces: !places.isEmpty, failed: loadFailed)
     }
 
@@ -331,7 +407,10 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     private func select(_ place: CampusPlace) {
         Haptics.light()
-        searchController.isActive = false
+        searchBar.text = place.name
+        searchBar.setShowsCancelButton(false, animated: true)
+        searchBar.resignFirstResponder()
+        showResults(false)
         // Ids are made by the page (a letter and digits); anything else is not sent.
         let safe = place.id.filter { $0.isLetter || $0.isNumber }
         guard safe == place.id else { return }

@@ -516,7 +516,7 @@ impl NpgoApp {
             let salt = screen.clone();
             state.with_screen_shown(screen, |state| {
                 screens::pinned_ui(ui, state);
-                widgets::PullRefresh::body_clear_of(
+                widgets::PullRefresh::body_with(
                     ui,
                     ("screen_scroll", &salt),
                     &mut pull,
@@ -524,6 +524,7 @@ impl NpgoApp {
                     None,
                     false,
                     nav_clearance,
+                    salt != apprewrite_api::Screen::Timetable,
                     |ui| {
                         let _ = screens::default_ui(ui, state, barcode);
                     },
@@ -962,7 +963,7 @@ impl NpgoApp {
         if *cx.service.screen() != screen {
             ui.ctx().request_discard("the page changed");
         }
-        let (_, triggered) = widgets::PullRefresh::body_clear_of(
+        let (_, triggered) = widgets::PullRefresh::body_with(
             ui,
             ("screen_scroll", scroll_id),
             pull,
@@ -970,6 +971,7 @@ impl NpgoApp {
             max_height,
             busy,
             nav_clearance,
+            screen != apprewrite_api::Screen::Timetable,
             |ui| {
                 overrides.dispatch(&screen, ui, &mut cx, |_screen, ui, cx| {
                     screens::default_ui(ui, cx.service, barcode)
@@ -1185,9 +1187,9 @@ impl eframe::App for NpgoApp {
         // Under the notifications sheet the tab bar keeps the page it came from selected and
         // slides away with the sheet's rise (and back with its fall), instead of fading late.
         let nav_selected = if sheet {
-            self.state.history().last().and_then(widgets::nav_selected_index)
+            self.state.history().iter().rev().find_map(widgets::nav_selected_index)
         } else {
-            widgets::nav_selected_index(self.state.screen())
+            widgets::nav_selected_for(self.state.screen(), self.state.history())
         };
         // The notifications sheet lies on top of the tab bar: the bar is cut off below the
         // sheet's top edge, so it is covered as the sheet rises and uncovered, bit by bit, as the

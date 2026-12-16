@@ -78,6 +78,7 @@ pub fn ui(
 
     // A tap on a class opens the same sheet as in the Timetable.
     if let Some(class) = open_class {
+        apprewrite_platform::haptic(apprewrite_platform::Haptic::Light);
         state.open_timetable_detail(class);
     }
     super::timetable::detail_modal(ui, state);

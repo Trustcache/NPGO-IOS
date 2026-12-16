@@ -40,28 +40,31 @@
     try { window.webkit.messageHandlers.np.postMessage(message); } catch (e) {}
   }
 
-  // The map never leaves the Ngee Ann campus: the box is the campus outline (from OpenStreetMap)
-  // plus a little margin; until it is known, a fixed box around the campus is used.
+  // The map itself is free: it can be moved and zoomed anywhere OneMap has tiles (all of
+  // Singapore). Only the SEARCH is limited to the Ngee Ann campus: the box below is the campus
+  // outline (from OpenStreetMap) plus a little margin; until it is known, a fixed box around the
+  // campus is used.
   var DEFAULT_BOUNDS = L.latLngBounds([1.3275, 103.7670], [1.3390, 103.7815]);
+  var SINGAPORE = L.latLngBounds([1.12, 103.55], [1.50, 104.15]);
   var CENTER = [1.33312541737433, 103.772690459158];
   var NP_RELATION = 2535118;            // "Ngee Ann Polytechnic" in OpenStreetMap
   var CACHE_MAX_AGE = 14 * 24 * 3600;   // seconds before the place list is fetched again
   var ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
   var TILES = 'https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png';
 
-  var maxBounds = DEFAULT_BOUNDS;
+  var campusBox = DEFAULT_BOUNDS;
   var map = L.map('map', {
     zoomControl: false,
-    minZoom: 16,
+    minZoom: 11,
     maxZoom: 19,
-    maxBounds: maxBounds,
-    maxBoundsViscosity: 1.0,
+    maxBounds: SINGAPORE.pad(0.25),
+    maxBoundsViscosity: 0.6,
     zoomSnap: 0.5,
     bounceAtZoomLimits: false
   });
   map.attributionControl.setPrefix(false);
   L.tileLayer(TILES, {
-    minZoom: 15,
+    minZoom: 11,
     maxZoom: 19,
     maxNativeZoom: 19,
     keepBuffer: 4,
@@ -88,8 +91,7 @@
     if (!box || box.length !== 4) { return; }
     var b = L.latLngBounds([box[0], box[1]], [box[2], box[3]]);
     if (!b.isValid()) { return; }
-    maxBounds = b.pad(0.12);
-    map.setMaxBounds(maxBounds);
+    campusBox = b.pad(0.12);
   }
 
   function pretty(text) {
@@ -128,7 +130,7 @@
       var lat = el.type === 'node' ? el.lat : (el.center && el.center.lat);
       var lng = el.type === 'node' ? el.lon : (el.center && el.center.lon);
       if (typeof lat !== 'number' || typeof lng !== 'number') { continue; }
-      if (!maxBounds.contains([lat, lng])) { continue; }
+      if (!campusBox.contains([lat, lng])) { continue; }
       var key = name.toLowerCase() + '|' + lat.toFixed(3) + '|' + lng.toFixed(3);
       if (seen[key]) { continue; }
       seen[key] = true;
@@ -149,7 +151,7 @@
     places = list;
     byId = {};
     for (var i = 0; i < list.length; i++) { byId[list[i].id] = list[i]; }
-    var b = maxBounds;
+    var b = campusBox;
     post({
       type: 'places',
       fresh: !!fresh,
@@ -204,7 +206,7 @@
       }
       var list = toPlaces(elements);
       if (list.length > 0) { return list; }
-      return overpass(boxQuery(maxBounds)).then(function (more) { return toPlaces(more.elements || []); });
+      return overpass(boxQuery(campusBox)).then(function (more) { return toPlaces(more.elements || []); });
     }).then(function (list) {
       loading = false;
       if (list.length > 0) { useList(list, true); } else { post({ type: 'error', message: 'No campus places found.' }); }
@@ -235,11 +237,7 @@
   var me = null, meRing = null, last = null;
   window.npSetUser = function (lat, lng, accuracy) {
     last = L.latLng(lat, lng);
-    if (!maxBounds.contains(last)) {
-      if (me) { map.removeLayer(me); me = null; }
-      if (meRing) { map.removeLayer(meRing); meRing = null; }
-      return;
-    }
+    if (!isFinite(lat) || !isFinite(lng)) { return; }
     var radius = Math.min(Math.max(accuracy || 0, 5), 80);
     if (!me) {
       meRing = L.circle(last, { radius: radius, stroke: false, fillColor: '#0a84ff', fillOpacity: 0.16, interactive: false }).addTo(map);
@@ -256,8 +254,7 @@
 
   window.npCenterUser = function () {
     if (!last) { toast('Finding your location…'); return; }
-    if (!maxBounds.contains(last)) { toast('You are not on the Ngee Ann campus'); return; }
-    map.flyTo(last, Math.max(map.getZoom(), 18), { duration: 0.6 });
+    map.flyTo(last, Math.max(map.getZoom(), 17), { duration: 0.6 });
   };
 
   window.npSetInsets = function (bottom) {

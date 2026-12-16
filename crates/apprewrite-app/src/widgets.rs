@@ -124,10 +124,29 @@ impl PullRefresh {
         clearance: f32,
         add: impl FnOnce(&mut egui::Ui) -> R,
     ) -> (R, bool) {
+        Self::body_with(ui, id_salt, pull, at_top, max_height, busy, clearance, true, add)
+    }
+
+    /// `body_clear_of`, where `lock_when_fits` says whether a page that fits above the bar is
+    /// kept from scrolling down (the timetable, say, always scrolls).
+    #[allow(clippy::too_many_arguments)]
+    pub fn body_with<R>(
+        ui: &mut egui::Ui,
+        id_salt: impl std::hash::Hash + std::fmt::Debug,
+        pull: &mut Self,
+        at_top: &mut bool,
+        max_height: Option<f32>,
+        busy: bool,
+        clearance: f32,
+        lock_when_fits: bool,
+        add: impl FnOnce(&mut egui::Ui) -> R,
+    ) -> (R, bool) {
         let was_at_top = *at_top;
         let viewport_height = max_height.unwrap_or_else(|| ui.available_height());
         let fits_key = egui::Id::unique(("scroll_fits", &id_salt));
-        let fits = clearance > 0.0 && ui.ctx().data(|d| d.get_temp::<bool>(fits_key)).unwrap_or(false);
+        let fits = lock_when_fits
+            && clearance > 0.0
+            && ui.ctx().data(|d| d.get_temp::<bool>(fits_key)).unwrap_or(false);
         // The page drawn behind the front one lives under a different parent id, so its
         // ScrollArea cannot share state with the real page; mirror the offset by hand.
         let mem = egui::Id::unique(("scroll_mem", &id_salt));
@@ -216,7 +235,10 @@ impl PullRefresh {
             )
         });
         self.update_work(now, busy);
-        let blocked = ctx.any_popup_open() || ctx.egui_wants_keyboard_input();
+        // A drag that starts on a sheet (swiping the class popup down to close it) is the sheet's,
+        // not a pull to refresh of the page behind it.
+        let blocked =
+            ctx.any_popup_open() || ctx.egui_wants_keyboard_input() || crate::sheet::is_open(ctx);
         if pressed && was_at_top && !busy && !blocked {
             self.origin = origin.filter(|pos| body.contains(*pos));
             if self.origin.is_some() {
@@ -2895,6 +2917,13 @@ pub fn nav_selected_index(active: &Screen) -> Option<usize> {
     }
 }
 
+/// The tab the bar highlights while `active` is showing. A page that is not a tab of its own
+/// (Settings, the campus map, Balance, eCard, …) keeps the tab it was opened from selected, as on
+/// any iPhone, instead of leaving the whole bar without its colour.
+pub fn nav_selected_for(active: &Screen, history: &[Screen]) -> Option<usize> {
+    nav_selected_index(active).or_else(|| history.iter().rev().find_map(nav_selected_index))
+}
+
 pub fn nav(ui: &mut egui::Ui, active: &Screen, unread: usize) -> Option<NavAction> {
     let items: [(Icon, &str, Screen); 5] = [
         (Icon::Home, "Home", Screen::Home),
@@ -3102,6 +3131,23 @@ mod tests {
         assert_eq!(nav_action_for_index(3), Some(NavAction::Screen(Screen::Library)));
         assert_eq!(nav_selected_index(&Screen::Library), Some(3));
         assert_eq!(nav_selected_index(&Screen::Attendance), None);
+    }
+
+    #[test]
+    fn a_page_opened_from_a_tab_keeps_that_tab_selected() {
+        let from_more = [Screen::Home, Screen::More];
+        assert_eq!(nav_selected_for(&Screen::Settings, &from_more), Some(4));
+        assert_eq!(nav_selected_for(&Screen::Map, &from_more), Some(4));
+        assert_eq!(nav_selected_for(&Screen::Balance, &from_more), Some(4));
+        // Two levels down (Settings, then Themes) still belongs to More.
+        let deeper = [Screen::Home, Screen::More, Screen::Settings];
+        assert_eq!(nav_selected_for(&Screen::Colors, &deeper), Some(4));
+        // A page opened from Home keeps Home.
+        assert_eq!(nav_selected_for(&Screen::Attendance, &[Screen::Home]), Some(0));
+        // A tab is always itself, whatever came before.
+        assert_eq!(nav_selected_for(&Screen::Timetable, &from_more), Some(1));
+        // Nothing to inherit from: no tab.
+        assert_eq!(nav_selected_for(&Screen::Balance, &[]), None);
     }
 
     #[test]
@@ -3920,6 +3966,111 @@ mod tests {
         assert!(!scrolled(150.0), "a short page must stay put");
         // A long page still scrolls.
         assert!(scrolled(2000.0), "a long page must scroll");
+    }
+
+    #[test]
+    fn a_page_that_may_always_scroll_is_not_held_still_when_it_fits() {
+        let scrolled = |lock: bool| -> bool {
+            let ctx = egui::Context::default();
+            let mut pull = PullRefresh::default();
+            let mut at_top = true;
+            for frame in 0..6 {
+                let delta = (frame >= 3).then_some(20.0);
+                glass_begin_frame(true);
+                let mut output = ctx.run_ui(glass_input(), |ui| {
+                    let _ = PullRefresh::body_with(
+                        ui,
+                        "always_scroll",
+                        &mut pull,
+                        &mut at_top,
+                        Some(400.0),
+                        false,
+                        100.0,
+                        lock,
+                        |ui| {
+                            // Ends above the bar's room, with a little to scroll once that room
+                            // is added: 330 + 100 against 400.
+                            ui.allocate_space(Vec2::new(10.0, 330.0));
+                            if let Some(y) = delta {
+                                ui.scroll_with_delta(Vec2::new(0.0, -y));
+                            }
+                        },
+                    );
+                });
+                output.textures_delta.clear();
+            }
+            !at_top
+        };
+        assert!(!scrolled(true), "a page that fits is held still");
+        assert!(scrolled(false), "the timetable scrolls all the same");
+    }
+
+    #[test]
+    fn a_drag_that_starts_on_a_sheet_is_not_a_pull_to_refresh() {
+        let pulled = |with_sheet: bool| -> bool {
+            let ctx = egui::Context::default();
+            let mut pull = PullRefresh::default();
+            let mut at_top = true;
+            let mut triggered = false;
+            let start = egui::pos2(200.0, 50.0);
+            let steps: [Vec<egui::Event>; 4] = [
+                vec![
+                    egui::Event::PointerMoved(start),
+                    egui::Event::PointerButton {
+                        pos: start,
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ],
+                vec![egui::Event::PointerMoved(egui::pos2(200.0, 150.0))],
+                vec![egui::Event::PointerMoved(egui::pos2(200.0, 220.0))],
+                vec![egui::Event::PointerButton {
+                    pos: egui::pos2(200.0, 220.0),
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+            ];
+            for (index, events) in steps.into_iter().enumerate() {
+                let mut input = glass_input();
+                input.time = Some(index as f64 * 0.016);
+                input.events = events;
+                glass_begin_frame(true);
+                let mut output = ctx.run_ui(input, |ui| {
+                    if with_sheet {
+                        let _ = crate::sheet::show(
+                            ui.ctx(),
+                            crate::sheet::Spec {
+                                id: "pull_test",
+                                title: "Class",
+                                left: None,
+                                right: Some("Done"),
+                                medium: 0.62,
+                                right_closes: true,
+                            },
+                            |_| {},
+                        );
+                    }
+                    let (_, done) = PullRefresh::body(
+                        ui,
+                        "pull_test_body",
+                        &mut pull,
+                        &mut at_top,
+                        Some(300.0),
+                        false,
+                        |ui| {
+                            ui.allocate_space(Vec2::new(10.0, 200.0));
+                        },
+                    );
+                    triggered |= done;
+                });
+                output.textures_delta.clear();
+            }
+            triggered
+        };
+        assert!(pulled(false), "a long pull on the bare page refreshes it");
+        assert!(!pulled(true), "the same drag on a sheet only moves the sheet");
     }
 
     #[test]

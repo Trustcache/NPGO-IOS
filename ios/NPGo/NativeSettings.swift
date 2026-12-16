@@ -135,8 +135,12 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     private var reportedScreen = "settings"
     private var openAttempts = 0
     private var bottomInset: CGFloat = -1
-    /// True once a real page has been on screen; the placeholder showing before that is not a close.
+    /// True once a page has started to come in (a push began); the placeholder showing before
+    /// that is not a close. Set when the push STARTS, not when it ends: a swipe back during the
+    /// push never reaches its end, and the screens must still be taken away.
     private var sawContent = false
+    /// The screens are on their way out (waiting for UIKit to finish its own transition).
+    private var closing = false
 
     // MARK: From Rust
 
@@ -153,8 +157,14 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     func open(json: String) {
         values = NativeSettingsValues(json: json)
         if nav != nil {
-            update(json: json)
-            return
+            if closing {
+                // Opened again before the last close finished (a quick out and in): finish that
+                // close now and start afresh, instead of updating screens that are about to go.
+                tearDown()
+            } else {
+                update(json: json)
+                return
+            }
         }
         guard let host = LiquidGlass.hostView(), let root = activeKeyWindow()?.rootViewController,
               root.view === host
@@ -187,6 +197,9 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         nav.delegate = self
         nav.navigationBar.prefersLargeTitles = true
         nav.view.backgroundColor = .clear
+        // Until a page is pushed there is nothing here to touch: the empty, transparent
+        // navigation view must never sit over the app and swallow every swipe and tap.
+        nav.view.isUserInteractionEnabled = false
         nav.overrideUserInterfaceStyle = theme.dark ? .dark : .light
         nav.view.tintColor = theme.primary
         root.addChild(nav)
@@ -198,6 +211,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         self.placeholder = placeholder
         bottomInset = -1
         sawContent = false
+        closing = false
         startTracking()
         if let top = GlassNavBar.shared.barTop(in: host) {
             clearBar(at: top, in: host)
@@ -249,7 +263,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
 
     /// Remove the screens at once (the app moved to another page, for example by a tab tap).
     func close() {
-        guard let nav else { return }
+        guard let nav, !closing else { return }
         // Taking the screens apart in the middle of UIKit's own transition leaves it half
         // finished (and the app deaf to touches): wait until it is over.
         if nav.transitionCoordinator != nil {
@@ -259,20 +273,33 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         }
     }
 
+    /// The navigation stack is back at its empty root: Settings (or the map) has been left, by
+    /// a swipe, the Back button or a swipe that was let go half way. Tell the app and clear away.
+    private func returnedToRoot() {
+        guard let nav, !closing else { return }
+        // At once, before anything else: the empty root must not catch another touch.
+        nav.view.isUserInteractionEnabled = false
+        nativeSettingsEmit("closed", "")
+        tearDownAfterTransition()
+    }
+
     private func tearDownAfterTransition() {
         guard let nav else { return }
-        let finish = { [weak self, weak nav] in
+        closing = true
+        let finish: () -> Void = { [weak self, weak nav] in
             guard let self, let nav, self.nav === nav else { return }
-            // The coordinator is gone by the next turn of the run loop.
             self.tearDown()
         }
+        var queued = false
         if let coordinator = nav.transitionCoordinator {
-            coordinator.animate(alongsideTransition: nil) { _ in
-                DispatchQueue.main.async(execute: finish)
+            // False when the transition is already finishing: it will not call back then.
+            queued = coordinator.animate(alongsideTransition: nil) { _ in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: finish)
             }
-        } else {
-            DispatchQueue.main.async(execute: finish)
         }
+        // Whatever UIKit does, the screens are gone shortly: a leftover navigation view over the
+        // app is what made it deaf to touches.
+        DispatchQueue.main.asyncAfter(deadline: .now() + (queued ? 0.7 : 0.08), execute: finish)
     }
 
     // MARK: Layout, called by the tab bar each frame
@@ -321,6 +348,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     private func tearDown() {
         guard let nav else { return }
         let host = nav.view.superview
+        closing = false
         stopTracking()
         nav.willMove(toParent: nil)
         nav.view.removeFromSuperview()
@@ -368,6 +396,14 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     }
 
     @objc private func trackSlide() {
+        // Safety net: back at the empty root with nothing moving, yet nobody said so (a push that
+        // was swiped back before it ended): close now.
+        if let nav, !closing, sawContent, nav.viewControllers.count == 1,
+           nav.transitionCoordinator == nil
+        {
+            returnedToRoot()
+            return
+        }
         let front: UIViewController? = (settingsController as UIViewController?) ?? mapController
         guard let nav, let page = front, page.isViewLoaded, page.view.window != nil else {
             publish(0)
@@ -399,6 +435,12 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     ) {
         // A transition is starting (a push, a tap on Back or a swipe): follow it.
         displayLink?.isPaused = false
+        if viewController !== placeholder {
+            // A page is coming in: from now on the stack takes touches, and a return to the
+            // empty root means Settings was left.
+            sawContent = true
+            navigationController.view.isUserInteractionEnabled = true
+        }
     }
 
     func navigationController(
@@ -409,8 +451,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         if viewController === placeholder {
             // Swiped or tapped back out of Settings: the page underneath is already showing.
             guard sawContent, navigationController.viewControllers.count == 1 else { return }
-            nativeSettingsEmit("closed", "")
-            tearDownAfterTransition()
+            returnedToRoot()
             return
         }
         sawContent = true

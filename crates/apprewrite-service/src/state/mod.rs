@@ -2456,6 +2456,13 @@ impl AppState {
         self.oal_loading = false;
     }
 
+    /// Read the CT & Exam list in the background (once) without opening its tab. The Timetable
+    /// needs it to tell the student's real common tests from classes that merely share a title
+    /// or a server tag with one.
+    pub fn ensure_ct_list(&mut self) {
+        self.ensure_timetable_tests();
+    }
+
     fn ensure_timetable_tests(&mut self) {
         if self.timetable_tests_requested
             || self.timetable_tests_loading

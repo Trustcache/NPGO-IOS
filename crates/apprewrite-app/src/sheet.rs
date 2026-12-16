@@ -152,8 +152,22 @@ pub fn no_drag(ui: &Ui, rect: Rect) {
     });
 }
 
+fn shown_key() -> Id {
+    Id::NULL.with("npgo_sheet_shown_at")
+}
+
+/// Is a sheet up (drawn this frame, or just now while it slides away)? A drag that starts on a
+/// sheet belongs to the sheet: the page behind must not read it as its own pull to refresh.
+pub fn is_open(ctx: &Context) -> bool {
+    let now = ctx.input(|input| input.time);
+    ctx.data(|data| data.get_temp::<f64>(shown_key()))
+        .is_some_and(|shown| now - shown <= 0.3)
+}
+
 /// Draw a sheet over everything and run `body` inside it.
 pub fn show<R>(ctx: &Context, spec: Spec, body: impl FnOnce(&mut Ui) -> R) -> Out<R> {
+    let now = ctx.input(|input| input.time);
+    ctx.data_mut(|data| data.insert_temp(shown_key(), now));
     let screen = ctx.content_rect();
     let (safe_top, _safe_bottom) = widgets::safe_area();
     let ppp = ctx.pixels_per_point().max(0.5);
@@ -537,11 +551,13 @@ mod tests {
     #[test]
     fn the_sheet_opens_from_the_bottom_and_marks_itself() {
         let ctx = Context::default();
+        assert!(!is_open(&ctx), "no sheet has been drawn yet");
         let first = run(&ctx, |ui| {
             ui.label("hello");
         });
         assert!(!first.closed && !first.left && !first.right);
         assert!(widgets::sheet_shown());
+        assert!(is_open(&ctx), "a sheet that was just drawn counts as up");
         let state: State = ctx.data(|data| data.get_temp(key("t"))).unwrap();
         assert!(state.height >= 0.0);
         reset(&ctx, "t");

@@ -72,17 +72,9 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
         }
     }
     ui.add_space(12.0);
-}
 
-/// The scrolling part of the Timetable page (below the pinned header).
-pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
-    let classes = state.home_classes();
-    let today = Local::now().date_naive();
-    let monday = week_anchor(&classes, today);
-
-    if state.timetable_tests_open() {
-        tests_panel(ui, state);
-    } else {
+    // The days stay put above the week as it scrolls under them.
+    if !state.timetable_tests_open() {
         let width = ui.available_width().max(1.0);
         let chip_width = ((width - WEEK_TIME_WIDTH - COLUMN_GAP * 4.0) / 5.0).max(1.0);
         ui.horizontal(|ui| {
@@ -98,10 +90,37 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
             }
         });
         ui.add_space(8.0);
+    }
+}
+
+/// The scrolling part of the Timetable page (below the pinned header).
+pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
+    let classes = state.home_classes();
+    let today = Local::now().date_naive();
+    let monday = week_anchor(&classes, today);
+
+    if state.timetable_tests_open() {
+        tests_panel(ui, state);
+    } else {
 
         let mut visible = week_classes(&classes, monday);
+        // With CT switched off, only the rows that are in the student's own CT list go. A class
+        // that shares a title, a module or even the server's CT tag with a test stays: it is
+        // never hidden unless the list says it is a test.
+        let mut ct_note: Option<String> = None;
         if !state.show_ct() {
-            visible.retain(|class| class.kind != apprewrite_api::model::ClassKind::CommonTest);
+            state.ensure_ct_list();
+            ct_note = Some(match state.timetable_tests() {
+                Some(list) => {
+                    let before = visible.len();
+                    visible.retain(|class| !listed_ct(class, list));
+                    ct_hidden_note(before - visible.len(), list)
+                }
+                None if state.timetable_tests_loading() => {
+                    "Looking up your CT list, so only real tests are hidden…".to_owned()
+                }
+                None => "Your CT list could not be loaded, so nothing was hidden.".to_owned(),
+            });
         }
         let mut picked = None;
         if classes.is_empty() {
@@ -111,6 +130,11 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
             widgets::empty(ui, "No classes Monday–Friday this week.");
         } else {
             week_board(ui, &visible, monday, &mut picked);
+        }
+        if let Some(note) = ct_note {
+            // Say what the switch did, so a hidden row is never mistaken for a lost class.
+            ui.add_space(10.0);
+            ui.label(egui::RichText::new(note).size(12.0).color(theme::muted()));
         }
         if let Some(class) = picked {
             state.open_timetable_detail(class);
@@ -197,6 +221,34 @@ fn week_classes(classes: &[UiClass], monday: NaiveDate) -> Vec<&UiClass> {
         .iter()
         .filter(|class| class.date >= monday && class.date < week_end)
         .collect()
+}
+
+/// Is this board row one of the student's common tests? Only the CT & Exam list decides: the
+/// row must be the same occurrence (same day and start) of the same test, by key or by title.
+/// A class with the same title at another time, or one the server merely tags as a CT, is not.
+fn listed_ct(class: &UiClass, list: &apprewrite_api::model::TimetableTests) -> bool {
+    use apprewrite_api::model::ClassKind;
+    list.tests.iter().any(|test| {
+        test.kind == ClassKind::CommonTest
+            && test.date == class.date
+            && test.start.trim() == class.start.trim()
+            && (test.key == class.key
+                || test.subject.trim().eq_ignore_ascii_case(class.subject.trim()))
+    })
+}
+
+/// The line under the board while CT rows are switched off.
+fn ct_hidden_note(hidden: usize, list: &apprewrite_api::model::TimetableTests) -> String {
+    use apprewrite_api::model::ClassKind;
+    if hidden == 1 {
+        "1 common test from your CT list is hidden. Classes stay.".to_owned()
+    } else if hidden > 1 {
+        format!("{hidden} common tests from your CT list are hidden. Classes stay.")
+    } else if list.tests.iter().any(|test| test.kind == ClassKind::CommonTest) {
+        "None of your listed common tests is on this week's board, so nothing was hidden.".to_owned()
+    } else {
+        "Your CT list has no common tests, so nothing was hidden.".to_owned()
+    }
 }
 
 fn week_range(monday: NaiveDate) -> String {
@@ -1377,6 +1429,58 @@ mod tests {
         // truthful empty state.
         let past = vec![class(date(2026, 11, 10), "Cyber Ops")];
         assert_eq!(week_anchor(&past, today), date(2026, 11, 23));
+    }
+
+    #[test]
+    fn only_rows_in_the_ct_list_count_as_common_tests() {
+        use apprewrite_api::model::TimetableTests;
+        let day = date(2026, 12, 14);
+        let at = |subject: &str, start: &str, kind: ClassKind| {
+            let mut row = class(day, subject);
+            row.start = start.to_owned();
+            row.end = "17:30".to_owned();
+            row.kind = kind;
+            row
+        };
+        let list = TimetableTests {
+            tests: vec![at("Analogue Electronics", "16:00", ClassKind::CommonTest)],
+            ..Default::default()
+        };
+        // The same test on the board, even though the server's tag on the row says what it says.
+        assert!(listed_ct(&at("Analogue Electronics", "16:00", ClassKind::CommonTest), &list));
+        assert!(listed_ct(&at("Analogue Electronics", "16:00", ClassKind::Ipl), &list));
+        // Same title, another time: a class.
+        assert!(!listed_ct(&at("Analogue Electronics", "09:00", ClassKind::Ipl), &list));
+        // Tagged CT by the server but not in the list: a class, so it stays.
+        assert!(!listed_ct(&at("Fundamentals", "09:00", ClassKind::CommonTest), &list));
+        // Another day: not the same occurrence.
+        let mut other_day = at("Analogue Electronics", "16:00", ClassKind::CommonTest);
+        other_day.date = day + Duration::days(3);
+        assert!(!listed_ct(&other_day, &list));
+        // An exam in the list is not a CT.
+        let exams = TimetableTests {
+            tests: vec![at("Analogue Electronics", "16:00", ClassKind::Exam)],
+            ..Default::default()
+        };
+        assert!(!listed_ct(&at("Analogue Electronics", "16:00", ClassKind::Ipl), &exams));
+    }
+
+    #[test]
+    fn the_hidden_ct_note_says_what_the_switch_did() {
+        use apprewrite_api::model::TimetableTests;
+        let empty = TimetableTests::default();
+        assert!(ct_hidden_note(0, &empty).contains("no common tests"));
+        let some = TimetableTests {
+            tests: vec![{
+                let mut row = class(date(2026, 12, 14), "AE");
+                row.kind = ClassKind::CommonTest;
+                row
+            }],
+            ..Default::default()
+        };
+        assert!(ct_hidden_note(0, &some).contains("None of your listed"));
+        assert!(ct_hidden_note(1, &some).starts_with("1 common test"));
+        assert!(ct_hidden_note(4, &some).starts_with("4 common tests"));
     }
 
     #[test]
