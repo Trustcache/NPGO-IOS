@@ -83,6 +83,8 @@ targets:
           - "CoreServices"
           - "-weak_framework"
           - "ActivityKit"
+          - "-weak_framework"
+          - "AppIntents"
           - "-lz"
           - "-liconv"
           - "-lresolv"

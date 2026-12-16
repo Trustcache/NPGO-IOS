@@ -33,7 +33,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
             fallback: Icon::Wallet,
             tint: green,
         },
-        "Outstanding balance",
+        "Outstanding Balance",
         "",
         if note.trim().is_empty() {
             "Fees and payment details from the school."

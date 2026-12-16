@@ -5,14 +5,14 @@ import ActivityKit
 
 // MARK: - The countdown before a class (Live Activity)
 //
-// Rust decides when there is a countdown: the last three minutes before a class that has not
-// been checked into. It sends the class as JSON (or an empty string for none) and this file
+// Rust decides when there is a countdown: the 4 minutes 59 seconds after a class starts, the
+// time there is to scan in, for a class that has not been checked into. It sends the class as JSON (or an empty string for none) and this file
 // starts, updates or ends the Live Activity to match. The widget extension draws it, counting
 // down to the second by itself (`Text(timerInterval:)`), so nothing needs to be sent every
 // second.
 //
 // iOS only lets an app START a Live Activity while it is on screen, so the countdown appears
-// when the app is open at that moment (or opened during the window). Once started it keeps
+// when the app is open as the class starts (or opened during the 4:59). Once started it keeps
 // counting on the Lock Screen and in the Dynamic Island with the app in the background.
 
 @_cdecl("npgo_ios_class_countdown")
@@ -40,13 +40,13 @@ final class ClassCountdown {
             guard let data = json.data(using: .utf8),
                   let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let key = object["key"] as? String,
-                  let start = (object["start"] as? NSNumber)?.doubleValue
+                  let deadline = (object["deadline"] as? NSNumber)?.doubleValue
             else { return nil }
             self.key = key
             state = NPGoClassAttributes.ContentState(
                 subject: object["subject"] as? String ?? "",
                 location: object["location"] as? String ?? "",
-                start: Date(timeIntervalSince1970: start)
+                deadline: Date(timeIntervalSince1970: deadline)
             )
         }
     }
@@ -62,7 +62,7 @@ final class ClassCountdown {
         for activity in running where activity.attributes.key != wanted.key {
             end(activity)
         }
-        let content = ActivityContent(state: wanted.state, staleDate: wanted.state.start)
+        let content = ActivityContent(state: wanted.state, staleDate: wanted.state.deadline)
         if let existing = running.first(where: { $0.attributes.key == wanted.key }) {
             if existing.content.state != wanted.state {
                 Task { await existing.update(content) }

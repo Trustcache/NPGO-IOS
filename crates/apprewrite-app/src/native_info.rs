@@ -95,7 +95,7 @@ fn exams(state: &AppState) -> Value {
     if loading {
         sections.push(section("", vec![spinner("Loading results")]));
         return json!({
-            "title": "Exam results",
+            "title": "Exam Results",
             "hero": Value::Null,
             "loading": true,
             "sections": sections,
@@ -114,7 +114,7 @@ fn exams(state: &AppState) -> Value {
     let hero = json!({
         "symbol": "graduationcap.fill",
         "tint": BLUE,
-        "title": if result.career.trim().is_empty() { "Exam results" } else { result.career.trim() },
+        "title": if result.career.trim().is_empty() { "Exam Results" } else { result.career.trim() },
         "subtitle": result.semester.trim(),
         "detail": details,
     });
@@ -182,7 +182,7 @@ fn exams(state: &AppState) -> Value {
             .collect();
         sections.push(section("Module results", modules));
     }
-    json!({ "title": "Exam results", "hero": hero, "loading": false, "sections": sections })
+    json!({ "title": "Exam Results", "hero": hero, "loading": false, "sections": sections })
 }
 
 fn balance(state: &AppState) -> Value {
@@ -212,7 +212,7 @@ fn balance(state: &AppState) -> Value {
     let hero = json!({
         "symbol": "creditcard.fill",
         "tint": GREEN,
-        "title": "Outstanding balance",
+        "title": "Outstanding Balance",
         "subtitle": "",
         "detail": if note.is_empty() { "Fees and payment details from the school." } else { note },
     });
@@ -305,7 +305,7 @@ mod tests {
             ..Default::default()
         });
         let page = page(&state, &Screen::Exams);
-        assert_eq!(page["title"], "Exam results");
+        assert_eq!(page["title"], "Exam Results");
         assert_eq!(page["hero"]["title"], "Diploma");
         assert_eq!(page["hero"]["subtitle"], "AY2026 Sem 1");
         let rows = rows(&page);

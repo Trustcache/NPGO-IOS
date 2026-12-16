@@ -12,7 +12,7 @@ use apprewrite_service::state::AppState;
 pub const ONEMAP_URL: &str = "https://www.onemap.gov.sg/?lat=1.33312541737433&lng=103.772690459158";
 
 pub fn ui(ui: &mut egui::Ui, state: &mut AppState) -> Option<Screen> {
-    if widgets::header(ui, "Campus map", "Ngee Ann Polytechnic", false, false) == HeaderAction::Back {
+    if widgets::header(ui, "Campus Map", "Ngee Ann Polytechnic", false, false) == HeaderAction::Back {
         state.back();
         return None;
     }

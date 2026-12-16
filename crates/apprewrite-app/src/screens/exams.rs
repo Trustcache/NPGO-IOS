@@ -9,7 +9,7 @@ use apprewrite_api::Screen;
 use apprewrite_service::state::AppState;
 
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
-    if widgets::header(ui, "Exam results", "GPA and module grades", true, false)
+    if widgets::header(ui, "Exam Results", "GPA and module grades", true, false)
         == HeaderAction::Back
     {
         state.back();
@@ -41,7 +41,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
             tint: blue,
         },
         if result.career.trim().is_empty() {
-            "Exam results"
+            "Exam Results"
         } else {
             result.career.trim()
         },

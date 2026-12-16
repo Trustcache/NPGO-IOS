@@ -4,24 +4,24 @@ import WidgetKit
 
 // MARK: - The countdown before a class
 //
-// Shown on the Lock Screen and in the Dynamic Island for the last three minutes before a class
-// that has not been checked into. The time counts down to the second by itself; the Scan
-// button opens the attendance scanner in the app.
+// Shown on the Lock Screen and in the Dynamic Island from the moment a class starts, for the
+// 4 minutes 59 seconds there are to scan in, while the class has not been checked into. The time
+// counts down to the second by itself; the Scan button opens the attendance scanner in the app.
 
 /// The countdown's colour: white, as bright as the background allows, everywhere it is shown
 /// (Lock Screen, Dynamic Island).
 private let countdownColor = Color.white
 
 private struct ClassCountdownText: View {
-    let start: Date
+    let deadline: Date
     let stale: Bool
 
     var body: some View {
-        if stale || start <= Date() {
-            Text("Started")
+        if stale || deadline <= Date() {
+            Text("Closed")
         } else {
             // The range must run forwards: `min` keeps it valid whatever the clock says.
-            Text(timerInterval: min(Date.now, start)...start, countsDown: true, showsHours: false)
+            Text(timerInterval: min(Date.now, deadline)...deadline, countsDown: true, showsHours: false)
                 .monospacedDigit()
         }
     }
@@ -34,10 +34,10 @@ private struct ClassLockScreenView: View {
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(stale ? "Class started" : "Class starts in")
+                Text(stale ? "Attendance closed" : "Scan attendance in")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white.opacity(0.8))
-                ClassCountdownText(start: state.start, stale: stale)
+                ClassCountdownText(deadline: state.deadline, stale: stale)
                     .font(.system(size: 56, weight: .heavy, design: .rounded))
                     .foregroundStyle(countdownColor)
                     .lineLimit(1)
@@ -92,7 +92,7 @@ struct NPGoClassLiveActivity: Widget {
                     }
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    ClassCountdownText(start: context.state.start, stale: context.isStale)
+                    ClassCountdownText(deadline: context.state.deadline, stale: context.isStale)
                         .font(.system(size: 38, weight: .heavy, design: .rounded))
                         .foregroundStyle(countdownColor)
                         .lineLimit(1)
@@ -111,7 +111,7 @@ struct NPGoClassLiveActivity: Widget {
             } compactLeading: {
                 Image(systemName: "graduationcap.fill")
             } compactTrailing: {
-                ClassCountdownText(start: context.state.start, stale: context.isStale)
+                ClassCountdownText(deadline: context.state.deadline, stale: context.isStale)
                     .font(.system(size: 15, weight: .bold, design: .rounded))
                     .foregroundStyle(countdownColor)
                     .lineLimit(1)

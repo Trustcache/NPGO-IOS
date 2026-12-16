@@ -210,9 +210,10 @@ impl NpgoApp {
         }
     }
 
-    /// The Lock Screen / Dynamic Island countdown for the last three minutes before a class. It
-    /// is looked at once a second while a class is close, and the app is woken for the moment the
-    /// window opens. It is dropped as soon as the class is marked (the QR was scanned) or starts.
+    /// The Lock Screen / Dynamic Island countdown for the 4:59 after a class starts, the time
+    /// there is to scan in. It is looked at once a second while it runs, and the app is woken for
+    /// the moment a class starts. It is dropped as soon as the class is marked (the QR was
+    /// scanned) or the window closes.
     fn class_countdown(&mut self, ctx: &egui::Context) {
         use std::time::Duration;
         // Only iOS draws it; the check costs a copy of the week's classes, so off iOS (and with
@@ -228,7 +229,8 @@ impl NpgoApp {
         let now = chrono::Local::now();
         let classes = if self.state.is_logged_in() { self.state.home_classes() } else { Vec::new() };
         let state = &self.state;
-        let due = crate::class_countdown::due(&classes, now, |class| state.home_mark(class).is_some());
+        let marked = |class: &apprewrite_api::model::UiClass| state.home_mark(class).is_some();
+        let due = crate::class_countdown::due(&classes, now, marked);
         let json = due.as_ref().map(crate::class_countdown::Countdown::to_json).unwrap_or_default();
         // The first look always tells Swift, so a countdown left over from a run that was
         // killed is ended rather than lingering.
@@ -239,7 +241,7 @@ impl NpgoApp {
         let wake = if due.is_some() {
             Some(Duration::from_secs(1))
         } else {
-            crate::class_countdown::seconds_until_window(&classes, now)
+            crate::class_countdown::seconds_until_window(&classes, now, marked)
                 // Look again a little early, never less than a second and never later than five
                 // minutes from now (a clock change or a long sleep must not strand the check).
                 .map(|wait| Duration::from_secs(wait.clamp(1, 300) as u64))
