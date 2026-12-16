@@ -77,6 +77,8 @@ private final class LibraryPageView: UIView, WKNavigationDelegate, WKUIDelegate 
     private let header = UIView()
     private let titleLabel = UILabel()
     private let segmented = UISegmentedControl(items: libraryCategories.map { $0.title })
+    /// A tick for every category the finger slides over, like the other segmented controls.
+    private var dragHaptics: DragHaptics?
     private let progress = UIProgressView(progressViewStyle: .bar)
     private let webView: WKWebView
     private let refresh = UIRefreshControl()
@@ -112,6 +114,7 @@ private final class LibraryPageView: UIView, WKNavigationDelegate, WKUIDelegate 
 
         segmented.selectedSegmentIndex = 0
         segmented.addTarget(self, action: #selector(categoryChanged), for: .valueChanged)
+        dragHaptics = DragHaptics(on: segmented) { [weak self] in self?.segmented.numberOfSegments ?? 0 }
         header.addSubview(segmented)
 
         progress.progress = 0
@@ -186,6 +189,9 @@ private final class LibraryPageView: UIView, WKNavigationDelegate, WKUIDelegate 
     }
 
     @objc private func categoryChanged() {
+        if dragHaptics?.justTicked(segmented.selectedSegmentIndex) != true {
+            Haptics.selection()
+        }
         loadCategory(segmented.selectedSegmentIndex)
     }
 

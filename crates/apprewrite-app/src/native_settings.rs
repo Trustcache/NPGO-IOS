@@ -15,10 +15,19 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
-/// The app version as people read it: `3.9.0` is shown as `3.9`.
+/// The app version as people read it: `3.9.0` is shown as `3.9` and `3.9.5` as `3.95`.
 pub fn display_version() -> &'static str {
-    let version = env!("CARGO_PKG_VERSION");
-    version.strip_suffix(".0").unwrap_or(version)
+    static SHOWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    SHOWN.get_or_init(|| readable_version(env!("CARGO_PKG_VERSION")))
+}
+
+fn readable_version(version: &str) -> String {
+    let mut parts = version.split('.');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(major), Some(minor), Some(patch)) if patch != "0" => format!("{major}.{minor}{patch}"),
+        (Some(major), Some(minor), _) => format!("{major}.{minor}"),
+        _ => version.to_owned(),
+    }
 }
 
 /// True for the pages Swift draws.
@@ -113,6 +122,7 @@ pub fn snapshot(state: &AppState) -> String {
         "haptics": state.haptics(),
         "haptic_strength": state.haptic_strength(),
         "nickname": state.nickname(),
+        "has_profile_picture": state.profile_picture().is_some(),
         "nickname_max": apprewrite_service::state::NICKNAME_MAX_CHARS,
         "haptic_strength_min": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.0,
         "haptic_strength_max": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.1,
@@ -337,7 +347,10 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "3.9");
+        assert_eq!(display_version(), "3.95");
+        assert_eq!(readable_version("3.9.0"), "3.9");
+        assert_eq!(readable_version("3.9.5"), "3.95");
+        assert_eq!(readable_version("4.12.0"), "4.12");
         assert_eq!(value["barcode_home"], false);
         assert!(value["themes"].as_array().is_some_and(|list| list.len() > 3));
         for key in [

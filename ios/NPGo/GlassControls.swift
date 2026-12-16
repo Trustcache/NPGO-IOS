@@ -10,20 +10,27 @@ enum Haptics {
     /// How strong the taps are, 0.1 to 1. Set from Settings; every tap in the app goes through
     /// here, so the slider changes all of them at once.
     static var strength: CGFloat = 0.6
-    private static let selectionGenerator = UIImpactFeedbackGenerator(style: .soft)
-    private static let lightGenerator = UIImpactFeedbackGenerator(style: .medium)
+    /// Rigid impacts: the crisp, tactile tap (the soft and medium styles feel mushy).
+    private static let selectionGenerator = UIImpactFeedbackGenerator(style: .rigid)
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .rigid)
 
-    /// The soft tick of a selection changing: tabs, segments, slider steps.
+    /// What the slider percentage means for the actual tap. The weakest setting is still a tap
+    /// you can feel; the strongest is a full rigid impact.
+    private static var intensity: CGFloat {
+        0.3 + 0.7 * min(max(strength, 0.1), 1)
+    }
+
+    /// The tick of a selection changing: tabs, segments, slider steps.
     static func selection() {
         guard enabled else { return }
-        selectionGenerator.impactOccurred(intensity: strength)
+        selectionGenerator.impactOccurred(intensity: intensity * 0.85)
         selectionGenerator.prepare()
     }
 
     /// A tap: buttons and the end of a swipe.
     static func light() {
         guard enabled else { return }
-        lightGenerator.impactOccurred(intensity: strength)
+        lightGenerator.impactOccurred(intensity: intensity)
         lightGenerator.prepare()
     }
 }

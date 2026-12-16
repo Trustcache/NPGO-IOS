@@ -34,25 +34,9 @@ final class ProfilePictureFlow: NSObject, PHPickerViewControllerDelegate {
         npgo_ios_on_profile_picture_changed()
     }
 
-    /// The first step: Choose photo / Remove photo.
+    /// Opens the photo library straight away (the picture is removed from Settings).
     func start() {
-        guard let presenter = topViewController() else { return }
-        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
-        sheet.addAction(UIAlertAction(title: "Choose Photo…", style: .default) { [weak self] _ in
-            self?.presentPicker()
-        })
-        if let url = ProfilePictureFlow.fileURL, FileManager.default.fileExists(atPath: url.path) {
-            sheet.addAction(UIAlertAction(title: "Remove Photo", style: .destructive) { _ in
-                ProfilePictureFlow.removeSaved()
-            })
-        }
-        sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel))
-        if let popover = sheet.popoverPresentationController {
-            popover.sourceView = presenter.view
-            popover.sourceRect = CGRect(x: presenter.view.bounds.midX, y: presenter.view.bounds.midY, width: 1, height: 1)
-            popover.permittedArrowDirections = []
-        }
-        presenter.present(sheet, animated: true)
+        presentPicker()
     }
 
     private func presentPicker() {

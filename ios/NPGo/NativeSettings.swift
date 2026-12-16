@@ -520,7 +520,7 @@ private enum SettingsRowKind {
     case segmented(key: String, title: String?, options: [String])
     case slider(key: String, title: String, minKey: String, maxKey: String)
     case themes
-    case picture(title: String)
+    case picture(title: String, remove: Bool)
     case text(key: String, title: String, placeholder: String)
     case preview
     case action(event: String, title: String)
@@ -545,9 +545,11 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
         SettingsSection(id: "appearance", header: "Appearance", footer: nil, rows: [
             SettingsRow(id: "theme_choice", kind: .segmented(key: "theme_choice", title: nil, options: ["System", "Light", "Dark"])),
             SettingsRow(id: "themes", kind: .themes),
-            SettingsRow(id: "profile_picture", kind: .picture(title: "Profile Picture")),
-            SettingsRow(id: "nickname", kind: .text(key: "nickname", title: "Nickname", placeholder: "Shown on Home")),
-        ]),
+            SettingsRow(id: "profile_picture", kind: .picture(title: "Profile Picture", remove: false)),
+            SettingsRow(id: "nickname", kind: .text(key: "nickname", title: "Nickname", placeholder: "—")),
+        ] + (values.bool("has_profile_picture")
+            ? [SettingsRow(id: "remove_profile_picture", kind: .picture(title: "Remove Profile Picture", remove: true))]
+            : [])),
         SettingsSection(id: "display", header: nil, footer: "Haptics are taps from the tab bar, controls and sliders.", rows: [
             SettingsRow(id: "barcode_home", kind: .toggle(key: "barcode_home", title: "Barcode on Home")),
             SettingsRow(id: "barcode_more", kind: .toggle(key: "barcode_more", title: "Barcode on More")),
@@ -556,7 +558,7 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
         SettingsSection(
             id: "haptic_strength", header: nil,
             footer: "How strong the taps feel. Drag the slider to feel each step.",
-            rows: [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max"))]
+            rows: [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic Strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max"))]
         ),
         SettingsSection(id: "security", header: "Security", footer: "Ask for Face ID (or your passcode) every time you open NP GO.", rows: [
             SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Face ID")),
@@ -806,6 +808,9 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         return cell
     }
 
+    /// Where the line between two rows starts (the same on every row, whatever it shows).
+    private static let rowSeparatorInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
+
     private func configure(_ cell: UITableViewCell, with row: SettingsRow) {
         let theme = NativeSettings.shared.theme
         cell.backgroundColor = theme.surface
@@ -868,17 +873,24 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .themes:
             guard let cell = cell as? SettingsValueCell else { return }
             cell.textLabel?.text = "Themes"
+            cell.textLabel?.textColor = .label
             cell.detailTextLabel?.text = values.string("color_theme_name")
             cell.accessoryType = .disclosureIndicator
             cell.selectionStyle = .default
             cell.applyDot(theme.primary, from: values)
-        case let .picture(title):
+            // The line under Themes runs the full width like the others, not from the text.
+            cell.separatorInset = Self.rowSeparatorInset
+            cell.useRoundedHighlight(dark: theme.dark)
+        case let .picture(title, remove):
             guard let cell = cell as? SettingsValueCell else { return }
             cell.textLabel?.text = title
+            cell.textLabel?.textColor = remove ? .systemRed : .label
             cell.detailTextLabel?.text = nil
-            cell.accessoryType = .disclosureIndicator
+            cell.accessoryType = remove ? .none : .disclosureIndicator
             cell.selectionStyle = .default
             cell.imageView?.image = nil
+            cell.separatorInset = Self.rowSeparatorInset
+            cell.useRoundedHighlight(dark: theme.dark)
         case let .text(key, title, placeholder):
             guard let cell = cell as? SettingsTextCell else { return }
             cell.configure(title: title, placeholder: placeholder, text: values.string(key), maxLength: values.int("nickname_max", 24))
@@ -888,14 +900,17 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case let .info(title, detail):
             guard let cell = cell as? SettingsValueCell else { return }
             cell.textLabel?.text = title
+            cell.textLabel?.textColor = .label
             cell.detailTextLabel?.text = detail
             cell.accessoryType = .none
             cell.selectionStyle = .none
             cell.imageView?.image = nil
+            cell.separatorInset = Self.rowSeparatorInset
         case let .action(_, title):
             guard let cell = cell as? SettingsActionCell else { return }
             cell.textLabel?.text = title
             cell.applyTint(theme.primary)
+            cell.useRoundedHighlight(dark: theme.dark)
         }
     }
 
@@ -906,10 +921,15 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .themes:
             Haptics.light()
             NativeSettings.shared.change("screen", "colors")
-        case .picture:
+        case let .picture(_, remove):
             Haptics.light()
             view.endEditing(true)
-            ProfilePictureFlow.shared.start()
+            if remove {
+                ProfilePictureFlow.removeSaved()
+            } else {
+                // Straight to the photo library.
+                ProfilePictureFlow.shared.start()
+            }
         case let .action(event, _):
             Haptics.light()
             NativeSettings.shared.change(event, "")
@@ -1142,6 +1162,7 @@ final class SettingsTextCell: UITableViewCell, UITextFieldDelegate {
         field.clearButtonMode = .never
         field.delegate = self
         field.addTarget(self, action: #selector(edited), for: .editingChanged)
+        field.addTarget(self, action: #selector(returned), for: .editingDidEndOnExit)
         let stack = UIStackView(arrangedSubviews: [titleLabel, field])
         stack.axis = .horizontal
         stack.spacing = 12
@@ -1180,8 +1201,19 @@ final class SettingsTextCell: UITableViewCell, UITextFieldDelegate {
         onChange?(text)
     }
 
+    /// Put the keyboard away, whichever view of the app it belongs to.
+    private func dismissKeyboard() {
+        field.resignFirstResponder()
+        window?.endEditing(true)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    @objc private func returned() {
+        dismissKeyboard()
+    }
+
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        textField.resignFirstResponder()
+        dismissKeyboard()
         return true
     }
 
@@ -1192,6 +1224,40 @@ final class SettingsTextCell: UITableViewCell, UITextFieldDelegate {
             textField.text = cleaned
         }
         onChange?(cleaned)
+    }
+}
+
+/// The pressed look of a tappable row: a rounded highlight inset from the edges of its group, so
+/// the group's rounded corners and sides stay visible while a row is held.
+final class RoundedHighlightView: UIView {
+    private let pill = UIView()
+    let dark: Bool
+
+    init(dark: Bool) {
+        self.dark = dark
+        super.init(frame: .zero)
+        backgroundColor = .clear
+        pill.backgroundColor = dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.08)
+        pill.layer.cornerCurve = .continuous
+        addSubview(pill)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        pill.frame = bounds.insetBy(dx: 8, dy: 3)
+        pill.layer.cornerRadius = min(pill.bounds.height / 2, 22)
+    }
+}
+
+extension UITableViewCell {
+    func useRoundedHighlight(dark: Bool) {
+        if (selectedBackgroundView as? RoundedHighlightView)?.dark != dark {
+            selectedBackgroundView = RoundedHighlightView(dark: dark)
+        }
     }
 }
 
