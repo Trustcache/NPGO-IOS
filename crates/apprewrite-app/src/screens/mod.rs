@@ -3,7 +3,7 @@
 mod attendance;
 mod library;
 mod map;
-mod balance;
+pub(crate) mod balance;
 mod diagnostics;
 mod ecard;
 mod exams;
@@ -46,6 +46,15 @@ pub(crate) fn default_ui(
     barcode: &mut widgets::BarcodeCache,
 ) -> Option<Screen> {
     match state.screen().clone() {
+        // On iOS these are drawn by UIKit above the app (Settings, Themes, the campus map, Exam
+        // results and Balance); the page they were opened from stays underneath so the swipe
+        // back out of them has something to reveal.
+        Screen::Settings | Screen::Colors | Screen::Map | Screen::Exams | Screen::Balance
+            if crate::native_settings::is_native_screen(state.screen()) =>
+        {
+            let _ = more::ui(ui, state, barcode);
+            None
+        }
         Screen::Login => login::ui(ui, state),
         Screen::Home => home::ui(ui, state, barcode),
         Screen::Timetable => timetable::ui(ui, state),
@@ -62,14 +71,6 @@ pub(crate) fn default_ui(
         Screen::McDetail => mc::detail(ui, state),
         Screen::McSubmit => mc::submit(ui, state),
         Screen::More => more::ui(ui, state, barcode),
-        // On iOS these two are drawn by UIKit above the app; the page they were opened from
-        // stays underneath so the swipe back out of them has something to reveal.
-        Screen::Settings | Screen::Colors | Screen::Map
-            if crate::native_settings::is_native_screen(state.screen()) =>
-        {
-            let _ = more::ui(ui, state, barcode);
-            None
-        }
         Screen::Settings => settings::ui(ui, state),
         Screen::Colors => settings::colors(ui, state),
         Screen::Map => map::ui(ui, state),

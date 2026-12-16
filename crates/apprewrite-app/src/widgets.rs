@@ -1171,14 +1171,20 @@ fn glass_button(
         if alpha <= 0.01 {
             return Some(false);
         }
+        let wide = id == GLASS_SCAN;
         let id = if behind { id + BEHIND_BUTTON_ID } else { id };
         // A page sliding in or out sideways does not carry its header buttons along: they stay
         // where they will rest and fade in or out, as the buttons of an iOS navigation bar do.
         // (A glass view dragged across the screen while it appears is what showed up as a
         // ghost bubble stuck over the title during a push.)
         let (rect, alpha) = if behind { (rect, alpha) } else { hold_header_button(ui, rect, alpha) };
-        // The control is a 44pt circle centred in the 48pt touch square.
-        let circle = Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(44.0)));
+        // The control is a 44pt circle centred in the 48pt touch square; the scan button is a
+        // pill that fills the whole rect it is given.
+        let circle = if wide {
+            rect
+        } else {
+            Rect::from_center_size(rect.center(), Vec2::splat(rect.width().min(44.0)))
+        };
         glass.buttons.retain(|existing| existing.id != id);
         glass.buttons.push(apprewrite_platform::GlassButton {
             id,
@@ -1955,9 +1961,29 @@ pub fn scan_button(ui: &mut egui::Ui, rect: Rect) -> bool {
     );
     ui.painter()
         .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
-    if let Some(texture) = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 45.0, SYMBOL_SEMIBOLD) {
-        paint_symbol(ui.painter(), &texture, rect.center(), theme::primary_text());
+    // The QR symbol with "Scan" beside it, together in the middle of the pill.
+    let label = ui.painter().layout_no_wrap(
+        "Scan".to_owned(),
+        theme::font_semi(18.0),
+        theme::primary_text(),
+    );
+    let symbol = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 24.0, SYMBOL_SEMIBOLD);
+    let icon = if symbol.is_some() { 24.0 } else { 0.0 };
+    let gap = if symbol.is_some() { 8.0 } else { 0.0 };
+    let left = rect.center().x - (icon + gap + label.size().x) / 2.0;
+    if let Some(texture) = symbol {
+        paint_symbol(
+            ui.painter(),
+            &texture,
+            egui::pos2(left + icon / 2.0, rect.center().y),
+            theme::primary_text(),
+        );
     }
+    ui.painter().galley(
+        egui::pos2(left + icon + gap, rect.center().y - label.size().y / 2.0),
+        label,
+        theme::primary_text(),
+    );
     response.on_hover_text("Scan attendance QR").clicked()
 }
 

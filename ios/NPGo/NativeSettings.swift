@@ -129,6 +129,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     private var settingsController: SettingsViewController?
     private var themesController: ThemesViewController?
     private var mapController: CampusMapViewController?
+    private var infoController: InfoPageViewController?
     private var values = NativeSettingsValues(json: "{}")
     private(set) var theme = NativeSettingsTheme.fallback
     /// The page Rust last said is showing ("settings" or "colors").
@@ -152,6 +153,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         settingsController?.applyStyle()
         themesController?.applyStyle()
         mapController?.applyStyle()
+        infoController?.applyStyle()
     }
 
     func open(json: String) {
@@ -218,20 +220,25 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         }
 
         let screen = values.string("screen")
+        let wantsInfo = screen == "exams" || screen == "balance"
         let wantsMap = screen == "map"
         let wantsThemes = screen == "colors"
-        let settings: SettingsViewController? = wantsMap ? nil : SettingsViewController(values: values)
+        let info: InfoPageViewController? = wantsInfo ? InfoPageViewController(screen: screen, values: values) : nil
+        let settings: SettingsViewController? = (wantsMap || wantsInfo) ? nil : SettingsViewController(values: values)
         let map: CampusMapViewController? = wantsMap ? CampusMapViewController() : nil
         settingsController = settings
         mapController = map
-        reportedScreen = wantsMap ? "map" : (wantsThemes ? "colors" : "settings")
+        infoController = info
+        reportedScreen = wantsInfo ? screen : (wantsMap ? "map" : (wantsThemes ? "colors" : "settings"))
         // UIKit only animates a push once the navigation controller is on screen, which takes a
         // moment after it is added: pushing at once would just appear. The page underneath shows
         // meanwhile.
         nav.view.layoutIfNeeded()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [weak self, weak nav] in
             guard let self, let nav, self.nav === nav, nav.viewControllers.count == 1 else { return }
-            if let map {
+            if let info {
+                nav.pushViewController(info, animated: true)
+            } else if let map {
                 nav.pushViewController(map, animated: true)
             } else if let settings {
                 if wantsThemes {
@@ -249,6 +256,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         values = NativeSettingsValues(json: json)
         settingsController?.apply(values: values)
         themesController?.apply(values: values)
+        infoController?.apply(values: values)
         let screen = values.string("screen")
         guard screen != reportedScreen else { return }
         reportedScreen = screen
@@ -361,6 +369,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         settingsController = nil
         themesController = nil
         mapController = nil
+        infoController = nil
         // Whatever UIKit switched off for its transition, the app must answer touches again.
         host?.isUserInteractionEnabled = true
         host?.window?.isUserInteractionEnabled = true
@@ -407,7 +416,14 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
             returnedToRoot()
             return
         }
-        let front: UIViewController? = (settingsController as UIViewController?) ?? mapController
+        let front: UIViewController?
+        if let page = settingsController {
+            front = page
+        } else if let page = mapController {
+            front = page
+        } else {
+            front = infoController
+        }
         guard let nav, let page = front, page.isViewLoaded, page.view.window != nil else {
             publish(0)
             return
@@ -462,8 +478,16 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
             // Back from Themes: it is gone for good.
             themesController = nil
         }
-        let screen = viewController === settingsController
-            ? "settings" : (viewController === mapController ? "map" : "colors")
+        let screen: String
+        if viewController === settingsController {
+            screen = "settings"
+        } else if viewController === mapController {
+            screen = "map"
+        } else if let info = viewController as? InfoPageViewController {
+            screen = info.screen
+        } else {
+            screen = "colors"
+        }
         if screen != reportedScreen {
             reportedScreen = screen
             nativeSettingsEmit("screen", screen)

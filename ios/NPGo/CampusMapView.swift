@@ -314,10 +314,12 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             locateButton.heightAnchor.constraint(equalToConstant: 54),
         ])
 
-        buildPlaceCard()
-        buildResults()
+        // In this order: a constraint can only be switched on once both of its views are in the
+        // view hierarchy, and the matches are laid out under the search field and the route card.
         buildSearch()
         buildRoute()
+        buildPlaceCard()
+        buildResults()
         applyStyle()
 
         locationManager.delegate = self

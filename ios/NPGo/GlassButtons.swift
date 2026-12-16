@@ -134,9 +134,14 @@ protocol GlassHeaderButton: UIView {
     func update(symbol: String, badge: Int, dark: Bool)
 }
 
-/// The big scan button on the Home class card carries a larger symbol than the 48pt header buttons.
+/// The scan button on the Home class card is a pill: the system QR symbol with the word "Scan"
+/// beside it. Every other header button is a plain circle with a symbol.
+private let scanSymbol = "qrcode.viewfinder"
+private let scanTitle = "Scan"
+private let scanFont = UIFont.systemFont(ofSize: 18, weight: .semibold)
+
 private func glassSymbolConfig(for symbol: String) -> UIImage.SymbolConfiguration {
-    UIImage.SymbolConfiguration(pointSize: symbol == "qrcode.viewfinder" ? 47 : 18, weight: .semibold)
+    UIImage.SymbolConfiguration(pointSize: symbol == scanSymbol ? 22 : 18, weight: .semibold)
 }
 
 private func glassButtonLabel(for symbol: String) -> String {
@@ -217,6 +222,19 @@ private final class SystemGlassCircleButton: UIView, GlassHeaderButton {
                 systemName: symbol,
                 withConfiguration: glassSymbolConfig(for: symbol)
             )
+            if symbol == scanSymbol {
+                // The symbol with the word beside it, centred in the pill.
+                configuration.imagePlacement = .leading
+                configuration.imagePadding = 8
+                configuration.title = scanTitle
+                configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+                    var outgoing = incoming
+                    outgoing.font = scanFont
+                    return outgoing
+                }
+            } else {
+                configuration.title = nil
+            }
             button.configuration = configuration
             button.accessibilityLabel = glassButtonLabel(for: symbol)
         }
@@ -264,6 +282,7 @@ private final class LegacyGlassCircleButton: UIControl, GlassHeaderButton {
     private let hasGlass: Bool
     private var nativeCorners = false
     private let iconView = UIImageView()
+    private let titleLabel = UILabel()
     private let badgeLabel = UILabel()
     private var symbol = ""
 
@@ -303,6 +322,12 @@ private final class LegacyGlassCircleButton: UIControl, GlassHeaderButton {
         iconView.isUserInteractionEnabled = false
         addSubview(iconView)
 
+        titleLabel.font = scanFont
+        titleLabel.textColor = .label
+        titleLabel.isHidden = true
+        titleLabel.isUserInteractionEnabled = false
+        addSubview(titleLabel)
+
         badgeLabel.font = UIFont.systemFont(ofSize: 9.5, weight: .bold)
         badgeLabel.textColor = .white
         badgeLabel.backgroundColor = .systemRed
@@ -334,6 +359,9 @@ private final class LegacyGlassCircleButton: UIControl, GlassHeaderButton {
                 withConfiguration: glassSymbolConfig(for: symbol)
             )
             accessibilityLabel = glassButtonLabel(for: symbol)
+            titleLabel.text = symbol == scanSymbol ? scanTitle : nil
+            titleLabel.isHidden = symbol != scanSymbol
+            setNeedsLayout()
         }
         iconView.tintColor = .label
         effectView.layer.borderColor = UIColor.separator.cgColor
@@ -377,7 +405,23 @@ private final class LegacyGlassCircleButton: UIControl, GlassHeaderButton {
         if !hasGlass {
             layer.shadowPath = UIBezierPath(ovalIn: bounds).cgPath
         }
-        iconView.frame = bounds
+        if titleLabel.isHidden {
+            iconView.frame = bounds
+        } else {
+            // Symbol and word side by side, together in the middle of the pill.
+            let icon: CGFloat = 26
+            let gap: CGFloat = 8
+            titleLabel.sizeToFit()
+            let total = icon + gap + titleLabel.bounds.width
+            let left = (bounds.width - total) / 2
+            iconView.frame = CGRect(x: left, y: (bounds.height - icon) / 2, width: icon, height: icon)
+            titleLabel.frame = CGRect(
+                x: left + icon + gap,
+                y: (bounds.height - titleLabel.bounds.height) / 2,
+                width: titleLabel.bounds.width,
+                height: titleLabel.bounds.height
+            )
+        }
         if !badgeLabel.isHidden {
             let text = badgeLabel.text ?? ""
             let width = max(15, CGFloat(text.count) * 6.5 + 8)

@@ -65,7 +65,10 @@ pub fn section_title(ui: &mut Ui, text: &str) {
 /// A rounded container for rows, with the same fill and outline as every other card.
 pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     let (fill, stroke, radius) = widgets::card_look();
-    egui::Frame::new()
+    let slot_id = egui::Id::NULL.with("kit_group_highlight_slot");
+    let rows_id = egui::Id::NULL.with("kit_group_highlight_rows");
+    let mut slot = None;
+    let response = egui::Frame::new()
         .fill(fill)
         .stroke(stroke)
         .corner_radius(CornerRadius::same(radius))
@@ -78,9 +81,59 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.spacing_mut().item_spacing.y = 0.0;
-            add(ui)
-        })
-        .inner
+            // A pressed row's highlight is painted after the group's size is known, into a place
+            // reserved here (under the rows' text), so it can follow the group's rounded corners
+            // and stay inside its outline.
+            slot = Some(ui.painter().add(egui::Shape::Noop));
+            ui.data_mut(|data| {
+                data.insert_temp(slot_id, true);
+                data.remove_temp::<(f32, f32)>(rows_id);
+            });
+            let inner = add(ui);
+            ui.data_mut(|data| data.remove_temp::<bool>(slot_id));
+            inner
+        });
+    let pressed = ui.data_mut(|data| data.remove_temp::<(f32, f32)>(rows_id));
+    if let (Some(slot), Some((top, bottom))) = (slot, pressed) {
+        let group = response.response.rect;
+        let line = stroke.width;
+        let corner = radius.saturating_sub(1);
+        let first = top <= group.top() + 1.0;
+        let last = bottom >= group.bottom() - 1.0;
+        let rect = Rect::from_min_max(
+            egui::pos2(group.left() + line, top.max(group.top() + line)),
+            egui::pos2(group.right() - line, bottom.min(group.bottom() - line)),
+        );
+        let (above, below) = (if first { corner } else { 0 }, if last { corner } else { 0 });
+        ui.painter().set(
+            slot,
+            egui::Shape::rect_filled(
+                rect,
+                CornerRadius {
+                    nw: above,
+                    ne: above,
+                    sw: below,
+                    se: below,
+                },
+                theme::primary_tint(),
+            ),
+        );
+    }
+    response.inner
+}
+
+/// Paint the highlight of a held row: inside a [`group`] it is left to the group (which knows
+/// where its corners and outline are); anywhere else the row paints it itself.
+fn press_highlight(ui: &mut Ui, rect: Rect) {
+    let slot_id = egui::Id::NULL.with("kit_group_highlight_slot");
+    let rows_id = egui::Id::NULL.with("kit_group_highlight_rows");
+    let in_group = ui.data(|data| data.get_temp::<bool>(slot_id)).unwrap_or(false);
+    if in_group {
+        ui.data_mut(|data| data.insert_temp(rows_id, (rect.top(), rect.bottom())));
+    } else {
+        ui.painter()
+            .rect_filled(rect.expand2(Vec2::new(16.0, 0.0)), 0.0, theme::primary_tint());
+    }
 }
 
 /// A hairline between two rows of a group, inset past the glyph column.
@@ -267,8 +320,7 @@ pub fn row_with(ui: &mut Ui, spec: &Row, leading: Option<Leading>) -> egui::Resp
     let height = (text_height + ROW_PAD_Y * 2.0).max(ROW_MIN_HEIGHT);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), Sense::click());
     if response.is_pointer_button_down_on() {
-        ui.painter()
-            .rect_filled(rect.expand2(Vec2::new(16.0, 0.0)), 0.0, theme::primary_tint());
+        press_highlight(ui, rect);
     }
 
     if let Some(leading) = &leading {
@@ -398,8 +450,7 @@ pub fn action_row(ui: &mut Ui, title: &str, color: Color32) -> egui::Response {
     let width = ui.available_width();
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, ROW_MIN_HEIGHT), Sense::click());
     if response.is_pointer_button_down_on() {
-        ui.painter()
-            .rect_filled(rect.expand2(Vec2::new(16.0, 0.0)), 0.0, theme::primary_tint());
+        press_highlight(ui, rect);
     }
     let galley = ui
         .painter()

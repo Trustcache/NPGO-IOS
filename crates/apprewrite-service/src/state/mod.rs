@@ -2258,6 +2258,15 @@ impl AppState {
         )
     }
 
+    /// The balance is on its way and nothing is shown yet.
+    pub fn balance_loading(&self) -> bool {
+        self.first_load_pending(
+            BALANCE_LABEL,
+            self.balance_auto_loaded,
+            self.view.balance_total.is_empty(),
+        )
+    }
+
     /// Per-frame idle health poll. Runs only while a live session exists and is
     /// logged in; the roles call is dispatched directly (not through
     /// `typed_request`) so a ping never changes the user-visible status line.
@@ -4660,6 +4669,18 @@ impl AppState {
     /// layout test without dispatching a live request.
     pub fn set_timetable_auto_loaded_fixture(&mut self, loaded: bool) {
         self.timetable_auto_loaded = loaded;
+    }
+
+    /// Seed the exam results for a layout test.
+    pub fn seed_exam_result(&mut self, exam: apprewrite_api::model::UiExamResult) {
+        self.view.exam = exam;
+    }
+
+    /// Seed the balance for a layout test.
+    pub fn seed_balance(&mut self, total: &str, note: &str, payment_url: &str) {
+        self.view.balance_total = total.to_owned();
+        self.view.balance_note = note.to_owned();
+        self.view.payment_url = payment_url.to_owned();
     }
 
     /// Seed custom timetable rows for a layout test.

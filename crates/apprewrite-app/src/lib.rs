@@ -7,6 +7,7 @@ pub mod app;
 pub mod color_themes;
 pub mod kit;
 pub mod loaders;
+pub mod native_info;
 pub mod native_settings;
 pub mod screens;
 pub mod sheet;

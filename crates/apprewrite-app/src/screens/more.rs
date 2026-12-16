@@ -309,8 +309,6 @@ fn grouped_list(ui: &mut Ui, rows: &[FeatureRow]) -> Option<usize> {
     let (fill, outline, radius) = widgets::card_look();
     ui.painter()
         .rect_filled(group, CornerRadius::same(radius), fill);
-    ui.painter()
-        .rect_stroke(group, CornerRadius::same(radius), outline, StrokeKind::Inside);
 
     let text_x = 16.0 + TILE + 14.0;
     let mut picked = None;
@@ -401,6 +399,10 @@ fn grouped_list(ui: &mut Ui, rows: &[FeatureRow]) -> Option<usize> {
             picked = Some(index);
         }
     }
+    // The outline goes on last: a pressed row's highlight reaches the container's edge and must
+    // never cover the border (it used to vanish while a row was held).
+    ui.painter()
+        .rect_stroke(group, CornerRadius::same(radius), outline, StrokeKind::Inside);
     picked
 }
 

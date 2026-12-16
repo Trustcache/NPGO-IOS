@@ -1,6 +1,6 @@
-//! The native iPhone Settings, Themes and Campus Map screens.
+//! The native iPhone Settings, Themes, Campus Map, Exam results and Balance screens.
 //!
-//! On iOS these two pages are real UIKit screens (a navigation controller with a large title,
+//! On iOS these pages are real UIKit screens (a navigation controller with a large title,
 //! grouped table rows, system switches, segmented controls and sliders) so every control is the
 //! system's own Liquid Glass, not an egui look-alike. Rust stays the owner of all state: this
 //! module sends Swift a JSON snapshot whenever something changes and applies the changes Swift
@@ -15,7 +15,7 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
-/// The app version as people read it: `3.5.0` is shown as `3.5`.
+/// The app version as people read it: `3.6.0` is shown as `3.6`.
 pub fn display_version() -> &'static str {
     let version = env!("CARGO_PKG_VERSION");
     version.strip_suffix(".0").unwrap_or(version)
@@ -23,7 +23,13 @@ pub fn display_version() -> &'static str {
 
 /// True for the pages Swift draws.
 pub fn is_native_screen(screen: &Screen) -> bool {
-    apprewrite_platform::HAS_NATIVE_NAV && matches!(screen, Screen::Settings | Screen::Colors | Screen::Map)
+    apprewrite_platform::HAS_NATIVE_NAV && is_native_kind(screen)
+}
+
+/// The screens UIKit draws when the native stack is there.
+fn is_native_kind(screen: &Screen) -> bool {
+    matches!(screen, Screen::Settings | Screen::Colors | Screen::Map)
+        || crate::native_info::is_info_screen(screen)
 }
 
 fn rgb(color: egui::Color32) -> u32 {
@@ -66,7 +72,7 @@ pub fn page_under(state: &AppState) -> Screen {
         .history()
         .iter()
         .rev()
-        .find(|earlier| !matches!(earlier, Screen::Settings | Screen::Colors | Screen::Map))
+        .find(|earlier| !is_native_kind(earlier))
         .cloned()
         .unwrap_or(Screen::More)
 }
@@ -94,8 +100,9 @@ pub fn snapshot(state: &AppState) -> String {
         "screen": match state.screen() {
             Screen::Colors => "colors",
             Screen::Map => "map",
-            _ => "settings",
+            other => crate::native_info::screen_name(other).unwrap_or("settings"),
         },
+        "page": crate::native_info::page(state, state.screen()),
         "version": display_version(),
         "theme_choice": state.theme_choice().index(),
         "color_theme": current,
@@ -165,11 +172,14 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
                     state.back();
                 }
             }
+            // Exam results and Balance are single pages: Rust opened them, nothing to follow.
             _ => {}
         },
+        // Pulled down to refresh on Exam results or Balance.
+        "refresh" => state.refresh_current_screen(),
         // The user swiped or tapped back out of Settings: the egui page under it shows again.
         "closed" => {
-            while matches!(state.screen(), Screen::Settings | Screen::Colors | Screen::Map) {
+            while is_native_kind(state.screen()) {
                 let depth = state.history().len();
                 state.back();
                 if state.history().len() == depth {
@@ -237,6 +247,16 @@ impl NativeSettings {
             apprewrite_platform::set_native_settings_style(style);
             self.last_style = Some(style);
         }
+        // These pages load their data themselves (as the egui pages did while they were drawn).
+        match state.screen() {
+            Screen::Exams => {
+                state.auto_load_exams();
+            }
+            Screen::Balance => {
+                state.auto_load_balance();
+            }
+            _ => {}
+        }
         let json = snapshot(state);
         if !self.open {
             apprewrite_platform::open_native_settings(&json);
@@ -264,7 +284,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "3.5");
+        assert_eq!(display_version(), "3.6");
         assert_eq!(value["barcode_home"], false);
         assert!(value["themes"].as_array().is_some_and(|list| list.len() > 3));
         for key in [
@@ -329,6 +349,32 @@ mod tests {
         assert_eq!(is_native_screen(state.screen()), apprewrite_platform::HAS_NATIVE_NAV);
         apply_event(&mut state, "closed", "");
         assert_eq!(state.screen(), &Screen::More, "leaving the map goes back to More");
+    }
+
+    #[test]
+    fn exam_results_and_balance_are_native_pages_like_settings() {
+        let mut state = state();
+        for (screen, name) in [(Screen::Exams, "exams"), (Screen::Balance, "balance")] {
+            state.set_screen_fixture(Screen::More);
+            state.navigate(screen.clone());
+            assert_eq!(is_native_screen(&screen), apprewrite_platform::HAS_NATIVE_NAV);
+            let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+            assert_eq!(value["screen"], name);
+            assert!(value["page"]["sections"].is_array(), "{name} sends a page to draw");
+            // Settings do not carry a page.
+            if apprewrite_platform::HAS_NATIVE_NAV {
+                assert_eq!(page_under(&state), Screen::More);
+            }
+            // Swiping or tapping back out of it shows More again.
+            apply_event(&mut state, "screen", name);
+            assert_eq!(state.screen(), &screen);
+            apply_event(&mut state, "closed", "");
+            assert_eq!(state.screen(), &Screen::More);
+        }
+        state.set_screen_fixture(Screen::More);
+        state.navigate(Screen::Settings);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert!(value["page"].is_null());
     }
 
     #[test]

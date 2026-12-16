@@ -113,8 +113,9 @@ fn next_up(
             (fill, prefix, strong, strong.gamma_multiply(0.78))
         }
     };
-    // Where the countdown ends, so the scan button can sit level with it.
-    let mut timer_bottom: Option<f32> = None;
+    // Where the countdown's numbers are, so the scan button can sit level with them.
+    let mut timer_middle: Option<f32> = None;
+    let has_timer = mark.is_none() && countdown_text(class, Local::now()).is_some();
     let card = theme::hero_frame()
         .inner_margin(egui::Margin::symmetric(CARD_MARGIN as i8, CARD_MARGIN as i8))
         .fill(fill)
@@ -132,11 +133,12 @@ fn next_up(
                     .color(soft),
             );
             ui.add_space(3.0);
-            // The title and place stop short of the round scan button, bottom right.
-            let reserve = if mark == Some(AttendanceRowKind::Attended) {
+            // With a countdown the scan button sits beside the countdown, well below the title.
+            // Without one (a marked class) it is bottom right, so the title stops short of it.
+            let reserve = if mark == Some(AttendanceRowKind::Attended) || has_timer {
                 0.0
             } else {
-                SCAN_BUTTON + SCAN_GAP
+                SCAN_WIDTH + SCAN_GAP
             };
             ui.scope(|ui| {
                 ui.set_max_width((ui.available_width() - reserve).max(40.0));
@@ -161,7 +163,9 @@ fn next_up(
                             .font(theme::font_bold(18.0))
                             .color(strong),
                     );
-                    timer_bottom = Some(timer.rect.bottom());
+                    timer_middle = Some(timer.rect.center().y);
+                    // Room under the countdown for the part of the button that hangs below it.
+                    ui.add_space(SCAN_ROOM);
                     // Keep the seconds live while the screen is idle.
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs(1));
@@ -181,33 +185,34 @@ fn next_up(
     if mark == Some(AttendanceRowKind::Attended) {
         return (false, tap.clicked());
     }
-    let rect = scan_button_rect(card.response.rect, timer_bottom);
+    let rect = scan_button_rect(card.response.rect, timer_middle);
     let scan = widgets::scan_button(ui, rect);
     (scan, tap.clicked() && !scan)
 }
 
-/// Where the round scan button goes: the card's bottom right corner, inside the same margin as
-/// the text, with its bottom level with the countdown's numbers (or with the card's text
-/// margin when there is no countdown).
-fn scan_button_rect(card: egui::Rect, timer_bottom: Option<f32>) -> egui::Rect {
-    let size = Vec2::splat(SCAN_BUTTON);
-    let level = timer_bottom.map_or(card.bottom() - CARD_MARGIN, |bottom| bottom - TIMER_DESCENT);
-    // Never above the card's own top margin, whatever the text above it takes.
-    let bottom = level.max(card.top() + CARD_MARGIN * 0.75 + size.y);
+/// Where the scan button (a glass pill reading "Scan") goes: at the right of the card, inside
+/// the same margin as the text, its middle level with the countdown's numbers; with no
+/// countdown it sits in the bottom right corner.
+fn scan_button_rect(card: egui::Rect, timer_middle: Option<f32>) -> egui::Rect {
+    let size = egui::vec2(SCAN_WIDTH, SCAN_HEIGHT);
+    let middle = timer_middle.unwrap_or(card.bottom() - CARD_MARGIN - size.y / 2.0);
+    // Always inside the card, whatever the text above it takes.
+    let top = (middle - size.y / 2.0).clamp(card.top() + 8.0, (card.bottom() - 8.0 - size.y).max(card.top() + 8.0));
     let right = card.right() - CARD_MARGIN;
-    egui::Rect::from_min_size(egui::pos2(right - size.x, bottom - size.y), size)
+    egui::Rect::from_min_size(egui::pos2(right - size.x, top), size)
 }
 
-/// Diameter of the round scan button on the class card.
-const SCAN_BUTTON: f32 = 104.0;
+/// Size of the scan button: the system's QR symbol with the word "Scan" beside it.
+const SCAN_WIDTH: f32 = 132.0;
+const SCAN_HEIGHT: f32 = 48.0;
 /// Space kept between the title and the scan button.
 const SCAN_GAP: f32 = 10.0;
 /// Margin inside the class card.
 const CARD_MARGIN: f32 = 18.0;
-/// The card is at least tall enough for the scan button beside the title.
+/// The card is never shorter than this.
 const CARD_MIN_HEIGHT: f32 = 118.0;
-/// The part of the countdown's line below its numbers, so the button's bottom meets the digits.
-const TIMER_DESCENT: f32 = 3.0;
+/// Space under the countdown, for the part of the scan button that hangs below its numbers.
+const SCAN_ROOM: f32 = 12.0;
 
 /// Compact countdown to the next class; days and hours only appear when non-zero.
 fn countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<String> {
@@ -398,17 +403,18 @@ mod tests {
     }
 
     #[test]
-    fn the_scan_button_sits_bottom_right_level_with_the_countdown() {
-        let card = egui::Rect::from_min_size(egui::pos2(16.0, 100.0), egui::vec2(361.0, 140.0));
-        let rect = scan_button_rect(card, Some(231.0));
-        assert_eq!(rect.size(), egui::Vec2::splat(SCAN_BUTTON));
+    fn the_scan_button_sits_at_the_right_level_with_the_countdown() {
+        let card = egui::Rect::from_min_size(egui::pos2(16.0, 100.0), egui::vec2(361.0, 150.0));
+        let rect = scan_button_rect(card, Some(212.0));
+        assert_eq!(rect.size(), egui::vec2(SCAN_WIDTH, SCAN_HEIGHT));
         assert_eq!(rect.right(), card.right() - CARD_MARGIN, "inside the text margin");
-        assert_eq!(rect.bottom(), 231.0 - TIMER_DESCENT, "level with the numbers");
-        // No countdown: level with the card's bottom text margin.
-        assert_eq!(scan_button_rect(card, None).bottom(), card.bottom() - CARD_MARGIN);
-        // A short card never pushes the button above its own top margin.
-        let short = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(361.0, 90.0));
-        assert!(scan_button_rect(short, Some(80.0)).top() >= short.top());
+        assert_eq!(rect.center().y, 212.0, "level with the countdown's numbers");
+        // No countdown: the bottom right corner, inside the text margin.
+        let corner = scan_button_rect(card, None);
+        assert_eq!(corner.bottom(), card.bottom() - CARD_MARGIN);
+        // A countdown near the top or bottom edge never pushes the button out of the card.
+        assert!(scan_button_rect(card, Some(card.top())).top() >= card.top());
+        assert!(scan_button_rect(card, Some(card.bottom() + 40.0)).bottom() <= card.bottom());
     }
 
     #[test]

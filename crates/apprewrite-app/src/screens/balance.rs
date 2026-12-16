@@ -99,7 +99,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
 }
 
 /// The amount with a dollar sign ("1550.00" becomes "$1550.00"); a dash when there is none.
-fn money(total: &str) -> String {
+pub(crate) fn money(total: &str) -> String {
     let total = total.trim();
     if total.is_empty() {
         "—".to_owned()

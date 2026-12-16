@@ -46,7 +46,7 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
         widgets::MenuItem::action("Import timetable"),
         widgets::MenuItem::action("Saved timetables"),
         widgets::MenuItem::toggle("Show OAL classes", show_oal),
-        widgets::MenuItem::toggle("Show only CT", ct_only),
+        widgets::MenuItem::toggle("Show CT Only", ct_only),
     ];
     let (action, pick) =
         widgets::header_menu(ui, "Timetable", &week_range(monday), false, &items);
@@ -122,7 +122,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
                 None if state.timetable_tests_loading() => {
                     "Looking up your CT list…".to_owned()
                 }
-                None => "Your CT list could not be loaded. Turn off “Show only CT” in the menu to see your classes.".to_owned(),
+                None => "Your CT list could not be loaded. Turn off “Show CT Only” in the menu to see your classes.".to_owned(),
             };
             if visible.is_empty() {
                 widgets::empty(ui, &note);
@@ -277,7 +277,7 @@ fn ct_rows_in_week(list: &apprewrite_api::model::TimetableTests, monday: NaiveDa
 fn ct_only_note(list: &apprewrite_api::model::TimetableTests, shown: usize) -> String {
     use apprewrite_api::model::ClassKind;
     if shown > 0 {
-        "Showing only your common tests. Turn off “Show only CT” in the menu to see your classes."
+        "Showing only your common tests. Turn off “Show CT Only” in the menu to see your classes."
             .to_owned()
     } else if list.tests.iter().any(|test| test.kind == ClassKind::CommonTest) {
         "None of your common tests is this week or later.".to_owned()
