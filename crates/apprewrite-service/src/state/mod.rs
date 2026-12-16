@@ -1132,6 +1132,23 @@ impl AppState {
         self.persist_settings();
     }
 
+    /// The student's own colour for the Home CT / exam card (0xRRGGBB), or `None` for the
+    /// theme's red.
+    pub fn ct_color(&self) -> Option<u32> {
+        self.settings.ct_color
+    }
+
+    /// Choose the CT / exam card colour; `None` goes back to the theme's red. The colour theme
+    /// itself is left alone, so any preset can be used with any CT colour.
+    pub fn set_ct_color(&mut self, color: Option<u32>) {
+        let color = color.map(|value| value & 0x00FF_FFFF);
+        if self.settings.ct_color == color {
+            return;
+        }
+        self.settings.ct_color = color;
+        self.persist_settings();
+    }
+
     /// Persisted sign-in WebView rendering mode.
     pub fn webview_rendering(&self) -> WebViewRendering {
         self.settings.webview_rendering

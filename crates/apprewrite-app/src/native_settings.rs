@@ -16,7 +16,7 @@ use apprewrite_theme as theme;
 use serde_json::json;
 
 /// The app version as people read it: `3.9.0` is shown as `3.9` and `3.9.5` as `3.95`. A patch on
-/// a `.0` minor keeps its dots (`4.0.2`), since `4.01` would read as a different release.
+/// a `.0` minor keeps its dots (`4.0.3`), since `4.01` would read as a different release.
 pub fn display_version() -> &'static str {
     static SHOWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SHOWN.get_or_init(|| readable_version(env!("CARGO_PKG_VERSION")))
@@ -132,6 +132,9 @@ pub fn snapshot(state: &AppState) -> String {
         "themes": themes,
         "custom_theme_primary": custom_main,
         "custom_theme_secondary": custom_second,
+        // The CT card colour: the student's own, or (not set) the theme's red as it is now.
+        "ct_color": state.ct_color().unwrap_or_else(|| rgb(theme::danger())),
+        "ct_color_custom": state.ct_color().is_some(),
         "barcode_home": state.show_barcode_home(),
         "barcode_more": state.show_barcode_more(),
         "haptics": state.haptics(),
@@ -195,6 +198,19 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
                 .find(|candidate| candidate.id == value)
             {
                 state.set_color_theme(candidate.id, candidate.name);
+            }
+        }
+        "ct_color" => {
+            if let Some(rgb) = parse_hex_rgb(value) {
+                state.set_ct_color(Some(rgb));
+            }
+        }
+        "ct_color_reset" => state.set_ct_color(None),
+        // Settings → Developer → Diagnostics & RE facts: an app page, so the native screens
+        // make way for it (and Back comes home to Settings).
+        "open_diagnostics" => {
+            if *state.screen() == Screen::Settings {
+                state.navigate(Screen::Diagnostics);
             }
         }
         "barcode_home" => state.set_show_barcode_home(flag(value)),
@@ -384,7 +400,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.0.2");
+        assert_eq!(display_version(), "4.0.3");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -441,6 +457,40 @@ mod tests {
         assert_eq!(page_under(&state), expected);
         apply_event(&mut state, "closed", "");
         assert_eq!(state.screen(), &Screen::Home, "closing the map returns to Home");
+    }
+
+    #[test]
+    fn the_ct_colour_is_its_own_setting_beside_any_colour_theme() {
+        let mut state = state();
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["ct_color_custom"], false);
+        assert_eq!(value["ct_color"], rgb(theme::danger()));
+        let theme_before = state.color_theme().to_owned();
+        apply_event(&mut state, "ct_color", "#336699");
+        assert_eq!(state.ct_color(), Some(0x336699));
+        assert_eq!(state.color_theme(), theme_before, "a preset stays selected");
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["ct_color"], 0x336699);
+        assert_eq!(value["ct_color_custom"], true);
+        apply_event(&mut state, "ct_color", "nonsense");
+        assert_eq!(state.ct_color(), Some(0x336699));
+        apply_event(&mut state, "ct_color_reset", "");
+        assert_eq!(state.ct_color(), None);
+    }
+
+    #[test]
+    fn developer_diagnostics_open_the_diagnostics_page_from_settings() {
+        let mut state = state();
+        state.set_screen_fixture(Screen::More);
+        state.navigate(Screen::Settings);
+        apply_event(&mut state, "open_diagnostics", "");
+        assert_eq!(state.screen(), &Screen::Diagnostics);
+        state.back();
+        assert_eq!(state.screen(), &Screen::Settings, "Back comes home to Settings");
+        // Anywhere else the event does nothing.
+        state.set_screen_fixture(Screen::Home);
+        apply_event(&mut state, "open_diagnostics", "");
+        assert_eq!(state.screen(), &Screen::Home);
     }
 
     #[test]

@@ -141,6 +141,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     private var placeholder: UIViewController?
     private var settingsController: SettingsViewController?
     private var themesController: ThemesViewController?
+    private var developerController: SettingsViewController?
     private var mapController: CampusMapViewController?
     private var infoController: InfoPageViewController?
     private var values = NativeSettingsValues(json: "{}")
@@ -166,6 +167,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         nav.overrideUserInterfaceStyle = style.dark ? .dark : .light
         nav.view.tintColor = style.primary
         settingsController?.applyStyle()
+        developerController?.applyStyle()
         themesController?.applyStyle()
         mapController?.applyStyle()
         infoController?.applyStyle()
@@ -284,6 +286,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         guard let nav else { return }
         values = NativeSettingsValues(json: json)
         settingsController?.apply(values: values)
+        developerController?.apply(values: values)
         themesController?.apply(values: values)
         infoController?.apply(values: values)
         let screen = values.string("screen")
@@ -389,6 +392,16 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         nativeSettingsEmit(key, value)
     }
 
+    /// Settings → Developer: a page of this stack. Rust still sees "settings" (nothing to follow).
+    func pushDeveloper() {
+        guard let nav, !closing, nav.transitionCoordinator == nil,
+              nav.topViewController === settingsController
+        else { return }
+        let page = SettingsViewController(values: values, page: .developer)
+        developerController = page
+        nav.pushViewController(page, animated: true)
+    }
+
     private func pushThemes(animated: Bool) {
         guard let nav else { return }
         let themes = themesController ?? ThemesViewController(values: values)
@@ -408,6 +421,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         self.nav = nil
         placeholder = nil
         settingsController = nil
+        developerController = nil
         themesController = nil
         mapController = nil
         infoController = nil
@@ -519,8 +533,12 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
             // Back from Themes: it is gone for good.
             themesController = nil
         }
+        if viewController !== developerController {
+            // Back from Developer: it is gone for good.
+            developerController = nil
+        }
         let screen: String
-        if viewController === settingsController {
+        if viewController === settingsController || viewController === developerController {
             screen = "settings"
         } else if viewController === mapController {
             screen = "map"
@@ -550,6 +568,9 @@ private enum SettingsRowKind {
     case preview
     case action(event: String, title: String)
     case info(title: String, detail: String)
+    /// A row that opens another page: `action` is "developer" (a page of this stack) or
+    /// "diagnostics" (the app's Diagnostics page, which Rust opens).
+    case page(title: String, action: String)
 }
 
 private struct SettingsRow {
@@ -564,8 +585,25 @@ private struct SettingsSection {
     let rows: [SettingsRow]
 }
 
-private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsSection] {
+private enum SettingsPage {
+    case main
+    case developer
+}
+
+private func buildSettingsSections(_ values: NativeSettingsValues, page: SettingsPage = .main) -> [SettingsSection] {
     let storage = values.string("storage_dir")
+    if page == .developer {
+        return [
+            SettingsSection(
+                id: "diagnostics", header: nil,
+                footer: values.bool("diagnostics") ? "Saved in \(storage)" : "Shows technical status lines on the app's screens.",
+                rows: [SettingsRow(id: "diagnostics", kind: .toggle(key: "diagnostics", title: "Diagnostic messages"))]
+            ),
+            SettingsSection(id: "diagnostics_page", header: nil, footer: nil, rows: [
+                SettingsRow(id: "diagnostics_page", kind: .page(title: "Diagnostics & RE facts", action: "diagnostics")),
+            ]),
+        ]
+    }
     return [
         SettingsSection(id: "appearance", header: "Appearance", footer: nil, rows: [
             SettingsRow(id: "theme_choice", kind: .segmented(key: "theme_choice", title: nil, options: ["System", "Light", "Dark"])),
@@ -615,31 +653,31 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
             footer: "Off by default. On: tries a faster full-frame GlobalHistogramBinarizer pass before HybridBinarizer fallback.",
             rows: [SettingsRow(id: "decode_speedup", kind: .toggle(key: "decode_speedup", title: "Experimental camera-decode speedup"))]
         ),
+        SettingsSection(id: "developer", header: nil, footer: nil, rows: [
+            SettingsRow(id: "developer", kind: .page(title: "Developer", action: "developer")),
+        ]),
         SettingsSection(id: "about", header: "About", footer: nil, rows: [
             SettingsRow(id: "about", kind: .info(title: "NP GO", detail: "Version \(values.string("version"))")),
         ]),
-        SettingsSection(
-            id: "diagnostics", header: nil,
-            footer: values.bool("diagnostics") ? "Saved in \(storage)" : "Shows technical status lines on the app's screens.",
-            rows: [SettingsRow(id: "diagnostics", kind: .toggle(key: "diagnostics", title: "Diagnostic messages"))]
-        ),
     ]
 }
 
 final class SettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
     private var values: NativeSettingsValues
     private var sections: [SettingsSection]
+    private let page: SettingsPage
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     /// Values being dragged right now (a slider or the preview), which win over Rust's copy
     /// until the finger lets go.
     private var live: [String: Int] = [:]
     private weak var previewView: SplashPreviewView?
 
-    init(values: NativeSettingsValues) {
+    fileprivate init(values: NativeSettingsValues, page: SettingsPage = .main) {
         self.values = values
-        self.sections = buildSettingsSections(values)
+        self.page = page
+        self.sections = buildSettingsSections(values, page: page)
         super.init(nibName: nil, bundle: nil)
-        title = "Settings"
+        title = page == .developer ? "Developer" : "Settings"
         navigationItem.largeTitleDisplayMode = .always
     }
 
@@ -685,7 +723,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
     /// refreshed in place, so a switch that was just flipped is never rebuilt under the finger.
     func apply(values newValues: NativeSettingsValues) {
         values = newValues
-        let fresh = buildSettingsSections(newValues)
+        let fresh = buildSettingsSections(newValues, page: page)
         guard isViewLoaded, tableView.window != nil, fresh.count == sections.count else {
             sections = fresh
             if isViewLoaded {
@@ -827,7 +865,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .segmented: identifier = "segmented"
         case .slider: identifier = "slider"
         case .preview: identifier = "preview"
-        case .themes, .info, .picture: identifier = "value"
+        case .themes, .info, .picture, .page: identifier = "value"
         case .text: identifier = "text"
         case .action: identifier = "action"
         }
@@ -934,6 +972,16 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             cell.selectionStyle = .none
             cell.imageView?.image = nil
             cell.separatorInset = Self.rowSeparatorInset
+        case let .page(title, _):
+            guard let cell = cell as? SettingsValueCell else { return }
+            cell.textLabel?.text = title
+            cell.textLabel?.textColor = .label
+            cell.detailTextLabel?.text = nil
+            cell.accessoryType = .disclosureIndicator
+            cell.selectionStyle = .default
+            cell.imageView?.image = nil
+            cell.separatorInset = Self.rowSeparatorInset
+            cell.useRoundedHighlight(dark: theme.dark)
         case let .action(_, title):
             guard let cell = cell as? SettingsActionCell else { return }
             cell.textLabel?.text = title
@@ -961,6 +1009,13 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case let .action(event, _):
             Haptics.light()
             NativeSettings.shared.change(event, "")
+        case let .page(_, action):
+            Haptics.light()
+            if action == "developer" {
+                NativeSettings.shared.pushDeveloper()
+            } else if action == "diagnostics" {
+                NativeSettings.shared.change("open_diagnostics", "")
+            }
         default:
             break
         }
@@ -968,7 +1023,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
 
     func tableView(_ tableView: UITableView, shouldHighlightRowAt indexPath: IndexPath) -> Bool {
         switch sections[indexPath.section].rows[indexPath.row].kind {
-        case .themes, .action, .picture: return true
+        case .themes, .action, .picture, .page: return true
         default: return false
         }
     }
@@ -1463,7 +1518,7 @@ extension UIColor {
 
 /// The top of the Themes page: the two colours of the student's own theme.
 final class ThemeCustomHeader: UICollectionReusableView {
-    static let height: CGFloat = 176
+    static let height: CGFloat = 176 + 168
 
     private let card = UIView()
     private let titleLabel = UILabel()
@@ -1472,6 +1527,13 @@ final class ThemeCustomHeader: UICollectionReusableView {
     private let secondLabel = UILabel()
     private let mainWell = UIColorWell()
     private let secondWell = UIColorWell()
+    // The CT colour card: one colour, whichever theme is chosen.
+    private let ctCard = UIView()
+    private let ctTitleLabel = UILabel()
+    private let ctNoteLabel = UILabel()
+    private let ctLabel = UILabel()
+    private let ctWell = UIColorWell()
+    private let ctReset = UIButton(type: .system)
     private var pending: [String: DispatchWorkItem] = [:]
     var onChange: ((String, UIColor) -> Void)?
 
@@ -1500,6 +1562,28 @@ final class ThemeCustomHeader: UICollectionReusableView {
         for view in [titleLabel, noteLabel, mainLabel, secondLabel, mainWell, secondWell] {
             card.addSubview(view)
         }
+
+        ctCard.layer.cornerRadius = 16
+        ctCard.layer.cornerCurve = .continuous
+        ctTitleLabel.text = "CT Colour"
+        ctTitleLabel.font = UIFont.systemFont(ofSize: 17, weight: .semibold)
+        ctNoteLabel.text = "The next CT and exam card on Home. Works with any theme."
+        ctNoteLabel.font = UIFont.systemFont(ofSize: 13)
+        ctNoteLabel.textColor = .secondaryLabel
+        ctNoteLabel.numberOfLines = 2
+        ctLabel.text = "Colour"
+        ctLabel.font = UIFont.systemFont(ofSize: 16)
+        ctWell.title = "CT colour"
+        ctWell.supportsAlpha = false
+        ctWell.addTarget(self, action: #selector(ctChanged), for: .valueChanged)
+        ctReset.setTitle("Use the theme's red", for: .normal)
+        ctReset.titleLabel?.font = UIFont.systemFont(ofSize: 15)
+        ctReset.contentHorizontalAlignment = .leading
+        ctReset.addTarget(self, action: #selector(ctResetTapped), for: .touchUpInside)
+        addSubview(ctCard)
+        for view in [ctTitleLabel, ctNoteLabel, ctLabel, ctWell, ctReset] {
+            ctCard.addSubview(view)
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -1508,8 +1592,14 @@ final class ThemeCustomHeader: UICollectionReusableView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        card.frame = CGRect(x: 16, y: 8, width: bounds.width - 32, height: bounds.height - 12)
+        card.frame = CGRect(x: 16, y: 8, width: bounds.width - 32, height: 164)
         let width = card.bounds.width
+        ctCard.frame = CGRect(x: 16, y: 184, width: bounds.width - 32, height: bounds.height - 184 - 4)
+        ctTitleLabel.frame = CGRect(x: 16, y: 14, width: width - 32, height: 22)
+        ctNoteLabel.frame = CGRect(x: 16, y: 38, width: width - 32, height: 36)
+        ctLabel.frame = CGRect(x: 16, y: 80, width: width - 80, height: 36)
+        ctWell.frame = CGRect(x: width - 16 - 36, y: 80, width: 36, height: 36)
+        ctReset.frame = CGRect(x: 16, y: 120, width: width - 32, height: 30)
         titleLabel.frame = CGRect(x: 16, y: 14, width: width - 32, height: 22)
         noteLabel.frame = CGRect(x: 16, y: 38, width: width - 32, height: 18)
         mainLabel.frame = CGRect(x: 16, y: 72, width: width - 80, height: 36)
@@ -1525,6 +1615,12 @@ final class ThemeCustomHeader: UICollectionReusableView {
         titleLabel.textColor = .label
         mainLabel.textColor = .label
         secondLabel.textColor = .label
+        ctCard.backgroundColor = theme.surface
+        ctCard.layer.borderWidth = 1
+        ctCard.layer.borderColor = theme.divider.cgColor
+        ctTitleLabel.textColor = .label
+        ctLabel.textColor = .label
+        ctReset.tintColor = theme.primary
     }
 
     /// Show the stored colours, without fighting a picker the student is dragging.
@@ -1537,6 +1633,21 @@ final class ThemeCustomHeader: UICollectionReusableView {
         if secondWell.selectedColor?.npgoHex != second.npgoHex {
             secondWell.selectedColor = second
         }
+        let ct = nativeSettingsColor(UInt32((values.raw["ct_color"] as? NSNumber)?.uint32Value ?? 0xFF3B30))
+        if ctWell.selectedColor?.npgoHex != ct.npgoHex {
+            ctWell.selectedColor = ct
+        }
+        ctReset.isHidden = !values.bool("ct_color_custom")
+    }
+
+    @objc private func ctChanged() {
+        send("ct_color", ctWell.selectedColor)
+    }
+
+    @objc private func ctResetTapped() {
+        Haptics.light()
+        pending["ct_color"]?.cancel()
+        onChange?("ct_color_reset", .clear)
     }
 
     @objc private func mainChanged() {

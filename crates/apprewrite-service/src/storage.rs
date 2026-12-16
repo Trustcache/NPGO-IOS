@@ -407,6 +407,9 @@ pub struct SettingsFile {
     pub custom_theme_secondary: u32,
     /// iOS: ask for Face ID (or the passcode) before the app shows anything.
     pub face_id_lock: bool,
+    /// The colour of the Home card for the next common test or exam, as 0xRRGGBB. `None` keeps
+    /// the theme's own red, so it follows whichever colour theme is chosen until set.
+    pub ct_color: Option<u32>,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -460,6 +463,7 @@ impl Default for SettingsFile {
             custom_theme_secondary: DEFAULT_CUSTOM_THEME.1,
             timetable_month: false,
             face_id_lock: false,
+            ct_color: None,
         }
     }
 }
@@ -1036,6 +1040,7 @@ mod tests {
             custom_theme_secondary: DEFAULT_CUSTOM_THEME.1,
             timetable_month: false,
             face_id_lock: false,
+            ct_color: None,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1261,6 +1266,7 @@ mod tests {
             custom_theme_secondary: DEFAULT_CUSTOM_THEME.1,
             timetable_month: false,
             face_id_lock: false,
+            ct_color: None,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1379,6 +1385,7 @@ mod tests {
             custom_theme_secondary: DEFAULT_CUSTOM_THEME.1,
             timetable_month: false,
                 face_id_lock: false,
+                ct_color: None,
             },
         )
         .unwrap();

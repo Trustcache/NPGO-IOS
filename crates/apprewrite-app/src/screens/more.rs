@@ -27,7 +27,7 @@ pub fn ui(
 
     section_label(ui, "SCHOOL");
     let mut next = None;
-    let features = [
+    let mut features = vec![
         FeatureRow {
             symbol: "graduationcap.fill",
             fallback: Icon::Document,
@@ -60,15 +60,19 @@ pub fn ui(
             badge: 0,
             target: Screen::Settings,
         },
-        FeatureRow {
+    ];
+    // On iPhone, Diagnostics & RE facts lives in Settings → Developer. Elsewhere there is no
+    // native Settings page to hold it, so it keeps its row here.
+    if !apprewrite_platform::HAS_NATIVE_NAV {
+        features.push(FeatureRow {
             symbol: "stethoscope",
             fallback: Icon::Info,
             tint: Color32::from_rgb(88, 86, 214),
             title: "Diagnostics & RE facts",
             badge: 0,
             target: Screen::Diagnostics,
-        },
-    ];
+        });
+    }
     if let Some(index) = grouped_list(ui, &features) {
         next = Some(features[index].target.clone());
     }

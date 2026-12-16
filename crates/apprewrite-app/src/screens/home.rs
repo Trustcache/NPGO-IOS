@@ -76,7 +76,7 @@ pub fn ui(
             .cloned()
     });
     if let Some(test) = next_test {
-        if next_test_card(ui, &test, today) {
+        if next_test_card(ui, &test, today, ct_card_color(state)) {
             open_class = Some(test);
         }
         ui.add_space(10.0);
@@ -157,14 +157,13 @@ fn next_test_this_week(tests: &[UiClass], today: NaiveDate, now_minutes: u32) ->
 }
 
 /// A card for the next test, red like its day in the month view. True when it was tapped.
-fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate) -> bool {
+fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate, red: egui::Color32) -> bool {
     let when = match (test.date - today).num_days() {
         0 => "Today".to_owned(),
         1 => "Tomorrow".to_owned(),
         days => format!("In {days} days"),
     };
     let kind = if test.kind == ClassKind::Exam { "NEXT EXAM" } else { "NEXT CT" };
-    let red = theme::danger();
     let response = egui::Frame::new()
         .fill(theme::surface().lerp_to_gamma(red, 0.12))
         .corner_radius(egui::CornerRadius::same(theme::RADIUS_CARD))
@@ -185,31 +184,33 @@ fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate) -> bool {
                 .color(red),
             );
             ui.add_space(2.0);
-            ui.add(
-                egui::Label::new(
-                    egui::RichText::new(test.subject.trim())
-                        .font(theme::font_bold(17.0))
-                        .color(theme::text_strong()),
-                )
-                .truncate(),
+            // The title with its place beside it: "AC CIRCUITS (BLK 68 # 01-01)".
+            let mut title = egui::text::LayoutJob::default();
+            title.append(
+                test.subject.trim(),
+                0.0,
+                egui::TextFormat::simple(theme::font_bold(17.0), theme::text_strong()),
             );
             if !test.location.trim().is_empty() {
-                ui.label(
-                    egui::RichText::new(test.location.trim())
-                        .font(theme::font_body(12.5))
-                        .color(theme::muted()),
+                title.append(
+                    &format!(" ({})", test.location.trim()),
+                    0.0,
+                    egui::TextFormat::simple(theme::font_body(13.5), theme::muted()),
                 );
             }
-            // The time left until it starts, to the second: "1 day 02 hours 26 mins 26 sec".
-            if let Some(countdown) = long_countdown_text(test, Local::now()) {
-                ui.add_space(3.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(countdown)
-                            .font(theme::font_semi(13.0))
-                            .color(red),
-                    )
-                    .truncate(),
+            ui.add(egui::Label::new(title).truncate());
+            // The time left to the start, to the second, set like the class card's own timer.
+            if let Some(countdown) = countdown_text(test, Local::now()) {
+                ui.add_space(5.0);
+                ui.label(
+                    egui::RichText::new("STARTS IN")
+                        .font(theme::font_semi(11.0))
+                        .color(red.gamma_multiply(0.85)),
+                );
+                ui.label(
+                    egui::RichText::new(countdown)
+                        .font(theme::font_bold(18.0))
+                        .color(theme::text_strong()),
                 );
                 // Keep the seconds live while the screen is idle.
                 ui.ctx()
@@ -228,6 +229,13 @@ fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate) -> bool {
         })
         .response;
     response.interact(Sense::click()).clicked()
+}
+
+/// The colour of the CT / exam card: the student's own choice, else the theme's red.
+fn ct_card_color(state: &AppState) -> egui::Color32 {
+    state.ct_color().map_or_else(theme::danger, |rgb| {
+        egui::Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    })
 }
 
 /// The class card. Returns (scan button tapped, card tapped).
@@ -362,36 +370,6 @@ fn countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<Strin
             .signed_duration_since(now.naive_local())
             .num_seconds(),
     )
-}
-
-/// The exam / CT countdown in words: "1 day 02 hours 26 mins 26 sec" (days only when there is
-/// at least one).
-fn long_countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<String> {
-    let start = clock_minutes(&class.start)?;
-    let target = class.date.and_hms_opt(start / 60, start % 60, 0)?;
-    format_long_countdown(
-        target
-            .signed_duration_since(now.naive_local())
-            .num_seconds(),
-    )
-}
-
-fn format_long_countdown(total_seconds: i64) -> Option<String> {
-    if total_seconds <= 0 {
-        return None;
-    }
-    let days = total_seconds / 86_400;
-    let hours = (total_seconds % 86_400) / 3_600;
-    let minutes = (total_seconds % 3_600) / 60;
-    let seconds = total_seconds % 60;
-    Some(if days > 0 {
-        let unit = if days == 1 { "day" } else { "days" };
-        format!("{days} {unit} {hours:02} hours {minutes:02} mins {seconds:02} sec")
-    } else if hours > 0 {
-        format!("{hours:02} hours {minutes:02} mins {seconds:02} sec")
-    } else {
-        format!("{minutes:02} mins {seconds:02} sec")
-    })
 }
 
 fn format_countdown(total_seconds: i64) -> Option<String> {
@@ -626,6 +604,12 @@ mod tests {
         let sunday = vec![test_on(day(20), "09:00", "10:00", ClassKind::Exam)];
         assert_eq!(next_test_this_week(&sunday, day(14), 0).map(|test| test.date), Some(day(20)));
         assert_eq!(next_test_this_week(&sunday, day(21), 0), None);
+        // An exam weeks away never gets a card (and so never a countdown of days): the card
+        // belongs to the week of the test, and goes when that week is over.
+        let far = vec![test_on(day(16) + chrono::Duration::days(24), "09:00", "10:00", ClassKind::Exam)];
+        assert_eq!(next_test_this_week(&far, day(16), 0), None);
+        let past = vec![test_on(day(10), "09:00", "10:00", ClassKind::CommonTest)];
+        assert_eq!(next_test_this_week(&past, day(16), 0), None);
     }
 
     #[test]
@@ -685,21 +669,6 @@ mod tests {
             next_up_class(&classes, today, 9 * 60 + 30).map(|class| class.date),
             Some(today + chrono::Duration::days(1))
         );
-    }
-
-    #[test]
-    fn the_exam_countdown_reads_in_words() {
-        assert_eq!(
-            format_long_countdown(86_400 + 2 * 3_600 + 26 * 60 + 26).as_deref(),
-            Some("1 day 02 hours 26 mins 26 sec")
-        );
-        assert_eq!(
-            format_long_countdown(3 * 86_400 + 5).as_deref(),
-            Some("3 days 00 hours 00 mins 05 sec")
-        );
-        assert_eq!(format_long_countdown(3_600 + 61).as_deref(), Some("01 hours 01 mins 01 sec"));
-        assert_eq!(format_long_countdown(59 * 60 + 9).as_deref(), Some("59 mins 09 sec"));
-        assert_eq!(format_long_countdown(0), None);
     }
 
     #[test]
