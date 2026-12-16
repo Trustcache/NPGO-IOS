@@ -999,13 +999,13 @@ pub fn palette(id: &str) -> CustomPalette {
             light: overrides(&light, false),
             dark: overrides(&dark, true),
         };
-        if index >= BASE_THEMES.len() {
-            let accent = index
-                .checked_sub(PROVIDED_COUNT)
-                .map(|i| systems::THEMES[i].1);
-            refine_imported(&mut result.light, &light, false, accent.map(|pair| pair[0]));
-            refine_imported(&mut result.dark, &dark, true, accent.map(|pair| pair[1]));
-        }
+        // Every theme, the first ones included, has its text and status colours nudged only as far
+        // as needed to stay readable on the surfaces they sit on; colours that already are are kept.
+        let accent = index
+            .checked_sub(PROVIDED_COUNT)
+            .map(|i| systems::THEMES[i].1);
+        refine_imported(&mut result.light, &light, false, accent.map(|pair| pair[0]));
+        refine_imported(&mut result.dark, &dark, true, accent.map(|pair| pair[1]));
         result
     })
 }
@@ -1239,11 +1239,7 @@ mod tests {
                     assert_eq!(roles.secondary, source.secondary, "{}", theme.name);
                     assert_eq!(
                         roles.on_secondary,
-                        if BASE_THEMES.iter().any(|entry| entry.id == theme.id) {
-                            source.on_secondary
-                        } else {
-                            on_fill(source.secondary, source.on_secondary)
-                        },
+                        on_fill(source.secondary, source.on_secondary),
                         "{}",
                         theme.name
                     );
@@ -1251,7 +1247,6 @@ mod tests {
                 for (fill, label) in [
                     (roles.primary, roles.primary_action_text(false)),
                     (roles.primary_pressed, roles.primary_action_text(true)),
-                    (roles.secondary, roles.secondary_action_text()),
                 ] {
                     assert!(
                         contrast(fill, label) >= 4.5,
@@ -1455,5 +1450,61 @@ mod tests {
                 theme.name
             );
         }
+    }
+
+    /// Every theme, in light and dark, keeps its text, buttons and status colours readable on the
+    /// surfaces they are drawn on, including the glass buttons (Sign out, Diagnostics...).
+    #[test]
+    fn every_theme_keeps_text_and_buttons_readable_in_light_and_dark() {
+        use egui::Theme;
+        let mut ids: Vec<String> = vec!["classic".to_owned()];
+        ids.extend(THEMES.iter().map(|theme| theme.id.to_owned()));
+        let mut failures = Vec::new();
+        let mut palettes = Vec::new();
+        for id in &ids {
+            let custom = palette(id);
+            palettes.push((id.clone(), custom));
+        }
+        for (main, second) in [(0xB9A0FB, 0xF5C451), (0x1F8A70, 0xFFD166), (0xFF5C8A, 0x2EC4B6), (0x101010, 0xEEEEEE)] {
+            palettes.push((format!("custom {main:06x}/{second:06x}"), custom_palette(main, second)));
+        }
+        for (id, custom) in palettes {
+            for (theme, overrides) in [(Theme::Light, custom.light), (Theme::Dark, custom.dark)] {
+                let p = overrides.resolve(theme);
+                let dark = theme == Theme::Dark;
+                let mut check = |foreground: Color32, background: Color32, role: &str, floor: f32| {
+                    let ratio = contrast(foreground, background);
+                    if ratio < floor {
+                        failures.push(format!("{id} dark={dark}: {role} {ratio:.2}:1 (< {floor})"));
+                    }
+                };
+                for (name, surface) in [("background", p.background), ("surface", p.surface), ("raised", p.surface_alt)] {
+                    for (foreground, role) in [
+                        (p.text_strong, "heading"),
+                        (p.text, "body"),
+                        (p.muted, "muted"),
+                        (p.primary_text, "primary text"),
+                        (p.success, "success"),
+                        (p.danger, "danger"),
+                        (p.warning, "warning"),
+                        (p.info, "info"),
+                    ] {
+                        check(foreground, surface, &format!("{role} on {name}"), 4.5);
+                    }
+                    // Glass buttons: white tint over the surface.
+                    let alpha: u32 = if dark { 18 } else { 176 };
+                    let mix = |c: u8| ((u32::from(c) * (255 - alpha) + 255 * alpha + 127) / 255) as u8;
+                    let glass = Color32::from_rgb(mix(surface.r()), mix(surface.g()), mix(surface.b()));
+                    check(p.secondary_action_text(), glass, &format!("glass button label on {name}"), 4.5);
+                }
+                check(p.primary_action_text(false), p.primary, "primary button", 4.5);
+                check(p.primary_action_text(true), p.primary_pressed, "pressed primary button", 4.5);
+                check(p.primary_text, p.primary_tint, "selected label", 4.5);
+                check(p.primary_text, p.primary_tint_deep, "strong selected label", 4.5);
+                check(p.accent_text, p.accent, "accent label", 4.5);
+                check(p.text, p.primary_tint, "text on tint", 4.5);
+            }
+        }
+        assert!(failures.is_empty(), "{} failures:\n{}", failures.len(), failures.join("\n"));
     }
 }

@@ -26,6 +26,64 @@ style.textContent = '#s-lc-public-header, #s-lc-public-footer, .s-lc-public-head
 (document.head || document.documentElement).appendChild(style);
 """
 
+/// The booking confirmation ("Booking Details") is laid out wider than the phone, so the page
+/// slid sideways under the finger and zoomed. On that page only, fit everything to the screen's
+/// width, and stop horizontal panning and zooming. The time grid and other pages are left alone:
+/// they scroll sideways on purpose.
+private let libraryFitScript = #"""
+(function () {
+  var STYLE_ID = 'npgo-fit-style';
+  var FIT_CSS = 'html, body { overflow-x: hidden !important; max-width: 100vw !important; touch-action: pan-y !important; } ' +
+    'body * { max-width: 100% !important; box-sizing: border-box !important; } ' +
+    'table { width: 100% !important; table-layout: auto !important; } img { height: auto !important; }';
+  var savedViewport = null;
+  var timer = null;
+
+  function viewportMeta() { return document.querySelector('meta[name=viewport]'); }
+
+  function isBookingDetails() {
+    var heads = document.querySelectorAll('h1, h2, h3');
+    for (var i = 0; i < heads.length; i++) {
+      if (/^\s*booking details\s*$/i.test(heads[i].textContent || '')) { return true; }
+    }
+    return false;
+  }
+
+  function update() {
+    var on = isBookingDetails();
+    var style = document.getElementById(STYLE_ID);
+    if (on && !style) {
+      style = document.createElement('style');
+      style.id = STYLE_ID;
+      style.textContent = FIT_CSS;
+      (document.head || document.documentElement).appendChild(style);
+      var meta = viewportMeta();
+      if (!meta) {
+        meta = document.createElement('meta');
+        meta.setAttribute('name', 'viewport');
+        (document.head || document.documentElement).appendChild(meta);
+        savedViewport = '';
+      } else if (savedViewport === null) {
+        savedViewport = meta.getAttribute('content') || '';
+      }
+      meta.setAttribute('content', 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+      window.scrollTo(0, window.pageYOffset);
+    } else if (!on && style) {
+      style.parentNode.removeChild(style);
+      var current = viewportMeta();
+      if (current && savedViewport !== null) { current.setAttribute('content', savedViewport); }
+      savedViewport = null;
+    }
+  }
+
+  update();
+  new MutationObserver(function () {
+    if (timer) { clearTimeout(timer); }
+    timer = setTimeout(update, 150);
+  }).observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+})();
+"""#
+
 final class NativeLibrary: NSObject {
     static let shared = NativeLibrary()
 
@@ -94,6 +152,9 @@ private final class LibraryPageView: UIView, WKNavigationDelegate, WKUIDelegate 
         configuration.allowsInlineMediaPlayback = true
         let script = WKUserScript(source: libraryStyleScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
         configuration.userContentController.addUserScript(script)
+        configuration.userContentController.addUserScript(
+            WKUserScript(source: libraryFitScript, injectionTime: .atDocumentEnd, forMainFrameOnly: true)
+        )
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(frame: frame)
 
@@ -101,6 +162,9 @@ private final class LibraryPageView: UIView, WKNavigationDelegate, WKUIDelegate 
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
         webView.scrollView.contentInsetAdjustmentBehavior = .never
+        // Pages scroll up and down; the sideways drift is for the pages that really are wide.
+        webView.scrollView.isDirectionalLockEnabled = true
+        webView.scrollView.alwaysBounceHorizontal = false
         webView.scrollView.refreshControl = refresh
         refresh.addTarget(self, action: #selector(reload), for: .valueChanged)
         progressObservation = webView.observe(\.estimatedProgress, options: [.new]) { [weak self] view, _ in

@@ -990,6 +990,17 @@ impl AppState {
     /// Switch to a top-level tab (the tab bar): the tabs are peers, so no history is kept
     /// behind them and back-swipe stays off until a page is opened inside one.
     pub fn switch_tab(&mut self, screen: Screen) {
+        // Signed out, every tab is the sign-in page: there is nothing else to show, and a tab must
+        // not open on the last student's cached name with no way to sign in.
+        let screen = if !self.session.logged_in
+            && matches!(
+                screen,
+                Screen::Home | Screen::Timetable | Screen::Modules | Screen::Library | Screen::More
+            ) {
+            Screen::Login
+        } else {
+            screen
+        };
         if self.screen != screen && !self.mc.writing() {
             self.leave_screen(&screen);
             self.history.clear();
@@ -4862,6 +4873,24 @@ mod tests {
         assert_eq!(state.view.source, DataView::Empty);
         assert_eq!(state.screen, Screen::Login);
         assert_eq!(state.status, "No live session active.");
+    }
+
+    #[test]
+    fn every_tab_is_the_sign_in_page_while_signed_out() {
+        let mut state = fresh_state("signed-out-tabs");
+        assert!(!state.session.logged_in);
+        for tab in [Screen::Home, Screen::Timetable, Screen::Modules, Screen::Library, Screen::More] {
+            state.switch_tab(tab);
+            assert_eq!(state.screen, Screen::Login, "signed out, a tab opens the sign-in page");
+        }
+        // The Diagnostics page opened from the sign-in page still opens.
+        state.screen = Screen::Diagnostics;
+        state.switch_tab(Screen::Login);
+        assert_eq!(state.screen, Screen::Login);
+        // Signed in, tabs are tabs.
+        state.session.logged_in = true;
+        state.switch_tab(Screen::Timetable);
+        assert_eq!(state.screen, Screen::Timetable);
     }
 
     #[test]

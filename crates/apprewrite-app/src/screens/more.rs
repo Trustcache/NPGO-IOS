@@ -60,14 +60,6 @@ pub fn ui(
             badge: 0,
             target: Screen::Settings,
         },
-        FeatureRow {
-            symbol: "stethoscope",
-            fallback: Icon::Info,
-            tint: Color32::from_rgb(88, 86, 214),
-            title: "Diagnostics & RE facts",
-            badge: 0,
-            target: Screen::Diagnostics,
-        },
     ];
     if let Some(index) = grouped_list(ui, &features) {
         next = Some(features[index].target.clone());
@@ -103,6 +95,20 @@ pub fn ui(
             .color(theme::muted()),
         );
     });
+
+    // Diagnostics last: a technical page, kept out of the way below everything else.
+    ui.add_space(14.0);
+    let diagnostics = [FeatureRow {
+        symbol: "stethoscope",
+        fallback: Icon::Info,
+        tint: Color32::from_rgb(88, 86, 214),
+        title: "Diagnostics & RE facts",
+        badge: 0,
+        target: Screen::Diagnostics,
+    }];
+    if let Some(index) = grouped_list(ui, &diagnostics) {
+        next = Some(diagnostics[index].target.clone());
+    }
     super::status(ui, state);
     next
 }

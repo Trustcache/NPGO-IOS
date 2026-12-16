@@ -22,15 +22,17 @@ pub fn ui(
         seconds_to_next_day(now).clamp(1, 3600),
     ));
     let unread = super::unread_count(state);
-    let (_, bell) = widgets::header_bell(
+    let (bell, maps) = widgets::header_bell_with_maps(
         ui,
         &greeting_text(state.nickname(), state.display_name()),
         &long_date(today),
-        false,
         unread,
     );
     if bell {
         return Some(Screen::Notifications);
+    }
+    if maps {
+        return Some(Screen::Map);
     }
 
     state.auto_load_home();
@@ -197,6 +199,23 @@ fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate) -> bool {
                         .font(theme::font_body(12.5))
                         .color(theme::muted()),
                 );
+            }
+            // The countdown to the start, like the next class's, to the second.
+            if let Some(countdown) = countdown_text(test, Local::now()) {
+                ui.add_space(5.0);
+                ui.label(
+                    egui::RichText::new("STARTS IN")
+                        .font(theme::font_semi(11.0))
+                        .color(red.gamma_multiply(0.85)),
+                );
+                ui.label(
+                    egui::RichText::new(countdown)
+                        .font(theme::font_bold(18.0))
+                        .color(theme::text_strong()),
+                );
+                // Keep the seconds live while the screen is idle.
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs(1));
             }
             // The day, at the right of the first line.
             let galley = ui

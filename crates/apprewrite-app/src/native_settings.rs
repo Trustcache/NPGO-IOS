@@ -15,7 +15,8 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
-/// The app version as people read it: `3.9.0` is shown as `3.9` and `3.9.5` as `3.95`.
+/// The app version as people read it: `3.9.0` is shown as `3.9` and `3.9.5` as `3.95`. A patch on
+/// a `.0` minor keeps its dots (`4.0.1`), since `4.01` would read as a different release.
 pub fn display_version() -> &'static str {
     static SHOWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SHOWN.get_or_init(|| readable_version(env!("CARGO_PKG_VERSION")))
@@ -24,6 +25,7 @@ pub fn display_version() -> &'static str {
 fn readable_version(version: &str) -> String {
     let mut parts = version.split('.');
     match (parts.next(), parts.next(), parts.next()) {
+        (Some(major), Some("0"), Some(patch)) if patch != "0" => format!("{major}.0.{patch}"),
         (Some(major), Some(minor), Some(patch)) if patch != "0" => format!("{major}.{minor}{patch}"),
         (Some(major), Some(minor), _) => format!("{major}.{minor}"),
         _ => version.to_owned(),
@@ -382,7 +384,8 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.0");
+        assert_eq!(display_version(), "4.0.1");
+        assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
         assert_eq!(readable_version("4.12.0"), "4.12");

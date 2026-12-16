@@ -1936,9 +1936,39 @@ pub fn header_bell(
     can_back: bool,
     unread: usize,
 ) -> (HeaderAction, bool) {
+    let (bell, _) = header_bell_row(ui, title, subtitle, can_back, unread, false);
+    (HeaderAction::None, bell)
+}
+
+/// Home greeting with the Maps pill and the notification bell. Returns (bell tapped, Maps tapped).
+pub fn header_bell_with_maps(
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: &str,
+    unread: usize,
+) -> (bool, bool) {
+    header_bell_row(ui, title, subtitle, false, unread, true)
+}
+
+/// Width of the Maps pill: the map symbol, "Maps" and the pill's own padding.
+const MAPS_PILL_WIDTH: f32 = 96.0;
+/// Height of the Maps pill, level with the bell's 44pt circle.
+const MAPS_PILL_HEIGHT: f32 = 44.0;
+
+/// The header row: greeting on the left, then (optionally) a Maps pill, then the bell.
+/// Returns (bell tapped, Maps tapped).
+fn header_bell_row(
+    ui: &mut egui::Ui,
+    title: &str,
+    subtitle: &str,
+    can_back: bool,
+    unread: usize,
+    maps: bool,
+) -> (bool, bool) {
     let total = ui.available_width().max(theme::TOUCH);
     let left = if can_back { theme::TOUCH + 8.0 } else { 0.0 };
-    let text_width = (total - left - theme::TOUCH - 8.0).max(64.0);
+    let maps_room = if maps { MAPS_PILL_WIDTH + 8.0 } else { 0.0 };
+    let text_width = (total - left - theme::TOUCH - 8.0 - maps_room).max(64.0);
     let title_galley = single_line(
         ui.painter(),
         title,
@@ -1983,6 +2013,14 @@ pub fn header_bell(
         ui.scope_id().with(("header_bell", title)),
         Sense::click(),
     );
+    // The Maps pill sits just left of the bell, level with it.
+    let maps_tapped = maps && {
+        let pill = Rect::from_center_size(
+            egui::pos2(rect.left() - 8.0 - MAPS_PILL_WIDTH / 2.0, row.center().y),
+            Vec2::new(MAPS_PILL_WIDTH, MAPS_PILL_HEIGHT),
+        );
+        maps_pill(ui, pill)
+    };
     if let Some(tapped) = glass_button(
         ui,
         GLASS_BELL,
@@ -1991,7 +2029,7 @@ pub fn header_bell(
         unread,
     ) {
         ui.add_space(14.0);
-        return (HeaderAction::None, tapped);
+        return (tapped, maps_tapped);
     }
     let bell_corner = CornerRadius::same(theme::RADIUS_PILL);
     ui.painter().rect_filled(
@@ -2016,10 +2054,52 @@ pub fn header_bell(
         ui.painter().circle_filled(center, 4.5, theme::danger());
     }
     ui.add_space(14.0);
-    (
-        HeaderAction::None,
-        response.on_hover_text("Notifications").clicked(),
-    )
+    (response.on_hover_text("Notifications").clicked(), maps_tapped)
+}
+
+/// The glass pill with the map symbol and "Maps": Apple's glass button on iPhone with Liquid
+/// Glass, an egui capsule elsewhere. Drawn at `rect`; returns true when tapped.
+fn maps_pill(ui: &mut egui::Ui, rect: Rect) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with("maps_pill"), Sense::click());
+    if let Some(event) = glass_pill(ui, glass_id_for(response.id), rect, "Maps", "map.fill", "", false) {
+        return event.tapped;
+    }
+    let corner = CornerRadius::same(theme::RADIUS_PILL);
+    ui.painter().rect_filled(
+        rect,
+        corner,
+        if response.hovered() || response.is_pointer_button_down_on() {
+            theme::primary_tint()
+        } else {
+            theme::glass_fill()
+        },
+    );
+    ui.painter()
+        .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
+    // The map symbol with "Maps" beside it, together in the middle of the pill.
+    let label = ui.painter().layout_no_wrap(
+        "Maps".to_owned(),
+        theme::font_semi(16.0),
+        theme::primary_text(),
+    );
+    let symbol = sf_symbol(ui.ctx(), "map.fill", 18.0, SYMBOL_SEMIBOLD);
+    let icon = if symbol.is_some() { 18.0 } else { 0.0 };
+    let gap = if symbol.is_some() { 6.0 } else { 0.0 };
+    let left = rect.center().x - (icon + gap + label.size().x) / 2.0;
+    if let Some(texture) = symbol {
+        paint_symbol(
+            ui.painter(),
+            &texture,
+            egui::pos2(left + icon / 2.0, rect.center().y),
+            theme::primary_text(),
+        );
+    }
+    ui.painter().galley(
+        egui::pos2(left + icon + gap, rect.center().y - label.size().y / 2.0),
+        label,
+        theme::primary_text(),
+    );
+    response.on_hover_text("Campus map").clicked()
 }
 
 /// The big round glass button that opens the QR scanner, drawn at `rect` (Apple's glass button
@@ -3663,6 +3743,48 @@ mod tests {
             clicked,
             "a click at the bell centre must open notifications"
         );
+    }
+
+    #[test]
+    fn the_maps_pill_sits_left_of_the_bell_and_taps_separately() {
+        let screen = Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(360.0, 180.0));
+        let pill_centre = egui::pos2(
+            screen.right() - theme::TOUCH - 8.0 - MAPS_PILL_WIDTH / 2.0,
+            theme::TOUCH / 2.0,
+        );
+        let bell_centre = egui::pos2(screen.right() - theme::TOUCH / 2.0, theme::TOUCH / 2.0);
+        for (tap, expect_bell, expect_maps) in [(pill_centre, false, true), (bell_centre, true, false)] {
+            let ctx = egui::Context::default();
+            apprewrite_theme::apply(&ctx, apprewrite_theme::ThemePreference::Light, None);
+            let mut clock = 0.0;
+            let (mut bell, mut maps) = (false, false);
+            let mut frame = |events: Vec<egui::Event>| {
+                clock += 0.1;
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    time: Some(clock),
+                    events,
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| {
+                    ui.set_width(screen.width());
+                    let (b, m) = header_bell_with_maps(ui, "Hello, Fluffy", "Wednesday, 16th December", 0);
+                    bell |= b;
+                    maps |= m;
+                });
+                output.textures_delta.clear();
+            };
+            let button = |pressed| egui::Event::PointerButton {
+                pos: tap,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::default(),
+            };
+            frame(vec![egui::Event::PointerMoved(egui::pos2(1.0, 1.0))]);
+            frame(vec![egui::Event::PointerMoved(tap), button(true)]);
+            frame(vec![button(false)]);
+            assert_eq!((bell, maps), (expect_bell, expect_maps), "tap at {tap:?}");
+        }
     }
 
     #[test]

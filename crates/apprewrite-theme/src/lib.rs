@@ -147,9 +147,36 @@ impl Palette {
         )
     }
 
+    /// Label colour for a glass (secondary) button. The button is drawn as a translucent white tint
+    /// over the page or a card, never as the theme's `secondary` colour, so the label is chosen for
+    /// that tint: the body text colour when it stays readable on all of them, otherwise whichever of
+    /// white or black does.
     pub fn secondary_action_text(&self) -> Color32 {
-        readable_on(self.secondary, self.on_secondary)
+        let alpha: u8 = if self.dark { 18 } else { 176 };
+        let fills = [self.background, self.surface, self.surface_alt].map(|base| over_white(base, alpha));
+        let worst = |ink: Color32| {
+            fills
+                .iter()
+                .map(|fill| contrast_ratio(*fill, ink))
+                .fold(f32::INFINITY, f32::min)
+        };
+        if worst(self.text) >= 4.5 {
+            self.text
+        } else if worst(Color32::WHITE) >= worst(Color32::BLACK) {
+            Color32::WHITE
+        } else {
+            Color32::BLACK
+        }
     }
+}
+
+/// `base` with white of the given opacity laid over it.
+fn over_white(base: Color32, alpha: u8) -> Color32 {
+    let mix = |channel: u8| {
+        let a = u16::from(alpha);
+        ((u16::from(channel) * (255 - a) + 255 * a + 127) / 255) as u8
+    };
+    Color32::from_rgb(mix(base.r()), mix(base.g()), mix(base.b()))
 }
 
 /// Per-theme overrides for a custom palette. Every role is optional; omitted

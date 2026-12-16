@@ -615,14 +615,14 @@ private func buildSettingsSections(_ values: NativeSettingsValues) -> [SettingsS
             footer: "Off by default. On: tries a faster full-frame GlobalHistogramBinarizer pass before HybridBinarizer fallback.",
             rows: [SettingsRow(id: "decode_speedup", kind: .toggle(key: "decode_speedup", title: "Experimental camera-decode speedup"))]
         ),
+        SettingsSection(id: "about", header: "About", footer: nil, rows: [
+            SettingsRow(id: "about", kind: .info(title: "NP GO", detail: "Version \(values.string("version"))")),
+        ]),
         SettingsSection(
             id: "diagnostics", header: nil,
             footer: values.bool("diagnostics") ? "Saved in \(storage)" : "Shows technical status lines on the app's screens.",
             rows: [SettingsRow(id: "diagnostics", kind: .toggle(key: "diagnostics", title: "Diagnostic messages"))]
         ),
-        SettingsSection(id: "about", header: "About", footer: nil, rows: [
-            SettingsRow(id: "about", kind: .info(title: "NP GO", detail: "Version \(values.string("version"))")),
-        ]),
     ]
 }
 
