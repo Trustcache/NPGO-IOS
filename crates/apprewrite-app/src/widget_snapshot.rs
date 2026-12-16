@@ -46,7 +46,7 @@ fn class_row(class: &UiClass, expected: bool, test: bool) -> Value {
 
 /// The snapshot for `today`, as JSON text.
 pub fn build(state: &AppState, today: NaiveDate) -> String {
-    let classes = state.home_classes();
+    let classes = crate::screens::held_classes(state);
     let tests: Vec<UiClass> = state
         .timetable_tests()
         .map(|list| {

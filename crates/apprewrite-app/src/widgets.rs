@@ -1793,6 +1793,54 @@ pub fn glass_button_labelled(
     response.clicked()
 }
 
+/// A small glass button drawn at `rect` (for a row of controls that is not laid out by egui):
+/// native glass with a label and/or an SF Symbol on iPhone, otherwise an egui capsule showing
+/// the label, or `fallback` (an icon) when there is none. Returns true when tapped.
+pub fn glass_chip_at(
+    ui: &mut egui::Ui,
+    salt: &str,
+    rect: Rect,
+    label: &str,
+    symbol: &str,
+    fallback: Option<Icon>,
+) -> bool {
+    let response = ui.interact(rect, ui.scope_id().with(salt), Sense::click());
+    // While the page scrolls the button is drawn by egui (see `note_scroll`).
+    let scrolling = scroll_standin(ui);
+    if let Some(event) = (!scrolling)
+        .then(|| glass_pill(ui, glass_id_for(response.id), rect, label, symbol, "", false))
+        .flatten()
+    {
+        return event.tapped;
+    }
+    let corner = CornerRadius::same(theme::RADIUS_PILL);
+    ui.painter().rect_filled(
+        rect,
+        corner,
+        if response.hovered() || response.is_pointer_button_down_on() {
+            theme::primary_tint()
+        } else {
+            theme::glass_fill()
+        },
+    );
+    ui.painter()
+        .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
+    if label.is_empty() {
+        if let Some(icon) = fallback {
+            paint_icon(ui.painter(), rect.shrink(9.0), icon, theme::primary_text(), 2.0);
+        }
+    } else {
+        let galley = ui.painter().layout_no_wrap(
+            label.to_owned(),
+            theme::font_semi(14.0),
+            theme::primary_text(),
+        );
+        ui.painter()
+            .galley(rect.center() - galley.size() / 2.0, galley, theme::primary_text());
+    }
+    response.clicked()
+}
+
 /// The round back button of a custom header, drawn at `rect`: Apple's glass button where
 /// available, an egui capsule otherwise. Returns true when tapped.
 pub fn back_button_at(ui: &mut egui::Ui, rect: Rect) -> bool {

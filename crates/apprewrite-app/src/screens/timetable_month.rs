@@ -189,7 +189,8 @@ const WEEKDAYS: [&str; 7] = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
 pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today: NaiveDate) -> Option<UiClass> {
     let mut view = load(ui.ctx(), today);
     let ct_only = state.ct_only();
-    // Tests and exams: a red dot, and rows under the day.
+    let ct = super::ct_color(state);
+    // Tests and exams: a dot in the CT colour, and rows under the day.
     let tests: Vec<UiClass> = state
         .timetable_tests()
         .map(|list| {
@@ -226,30 +227,27 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
         theme::font_bold(18.0),
         theme::text_strong(),
     );
-    let next_rect = Rect::from_center_size(Pos2::new(header.right() - 20.0, mid), Vec2::splat(40.0));
-    let previous_rect = Rect::from_center_size(Pos2::new(header.right() - 60.0, mid), Vec2::splat(40.0));
-    let today_rect = Rect::from_center_size(Pos2::new(header.right() - 128.0, mid), Vec2::new(64.0, 32.0));
-    let today_text = ui.painter().layout_no_wrap("Today".to_owned(), theme::font_semi(13.5), theme::primary());
+    // Today and the two month arrows: small native glass buttons (36pt tall), not text and bare
+    // chevrons.
+    const CHIP: f32 = 36.0;
+    let next_rect = Rect::from_center_size(Pos2::new(header.right() - CHIP / 2.0, mid), Vec2::splat(CHIP));
+    let previous_rect =
+        Rect::from_center_size(Pos2::new(header.right() - CHIP * 1.5 - 6.0, mid), Vec2::splat(CHIP));
+    let today_rect = Rect::from_center_size(
+        Pos2::new(previous_rect.left() - 8.0 - 39.0, mid),
+        Vec2::new(78.0, CHIP),
+    );
     let mut moved = false;
-    for (rect, id, icon) in [
-        (previous_rect, "month_previous", Icon::Back),
-        (next_rect, "month_next", Icon::ChevronRight),
+    for (rect, id, symbol, icon) in [
+        (previous_rect, "month_previous", "chevron.left", Icon::Back),
+        (next_rect, "month_next", "chevron.right", Icon::ChevronRight),
     ] {
-        let response = ui.interact(rect, ui.scope_id().with(id), Sense::click());
-        let color = if response.is_pointer_button_down_on() {
-            theme::muted()
-        } else {
-            theme::primary()
-        };
-        widgets::paint_icon(ui.painter(), rect.shrink(8.0), icon, color, 2.0);
-        if response.clicked() {
+        if widgets::glass_chip_at(ui, id, rect, "", symbol, Some(icon)) {
             view.month = shift_month(view.month, if id == "month_next" { 1 } else { -1 });
             moved = true;
         }
     }
-    let today_response = ui.interact(today_rect, ui.scope_id().with("month_today"), Sense::click());
-    ui.painter().galley(today_rect.center() - today_text.size() / 2.0, today_text, theme::primary());
-    if today_response.clicked() {
+    if widgets::glass_chip_at(ui, "month_today", today_rect, "Today", "", None) {
         view = ViewState {
             selected: today,
             month: first_of_month(today),
@@ -309,7 +307,7 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
         // A day with a CT or exam has its number in red (a red disc when it is today).
         if is_today {
             ui.painter()
-                .circle_filled(center, 13.0, if has_test { theme::danger() } else { theme::primary() });
+                .circle_filled(center, 13.0, if has_test { ct } else { theme::primary() });
         } else if is_selected {
             ui.painter().circle_stroke(center, 12.5, Stroke::new(1.8, theme::primary()));
         }
@@ -317,7 +315,7 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
         let number_color = if is_today {
             theme::on_primary()
         } else if has_test {
-            theme::danger()
+            ct
         } else if weekend || calendar::public_holiday(date).is_some() {
             theme::muted()
         } else {
@@ -354,6 +352,7 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
     legend(
         ui,
         width,
+        ct,
         &[
             (Mark::Swatch(tone_fill(Tone::Holiday).unwrap_or(theme::divider())), "Holiday/Break"),
             (Mark::Dot, "Class(es)"),
@@ -395,13 +394,13 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
         widgets::empty(ui, &message);
     } else {
         for entry in &entries {
-            if class_row(ui, width, &entry.class, entry.expected, None) && !entry.expected {
+            if class_row(ui, width, ct, &entry.class, entry.expected, None) && !entry.expected {
                 picked = Some(entry.class.clone());
             }
             ui.add_space(6.0);
         }
         for test in day_tests {
-            class_row(ui, width, test, false, test.kind.tag());
+            class_row(ui, width, ct, test, false, test.kind.tag());
             ui.add_space(8.0);
         }
         if entries.iter().any(|entry| entry.expected) {
@@ -424,7 +423,7 @@ enum Mark {
 }
 
 /// The legend: laid out by hand so it wraps inside `width` and never makes the page wider.
-fn legend(ui: &mut Ui, width: f32, items: &[(Mark, &str)]) {
+fn legend(ui: &mut Ui, width: f32, ct: Color32, items: &[(Mark, &str)]) {
     let font = theme::font_body(12.0);
     let galleys: Vec<_> = items
         .iter()
@@ -459,7 +458,7 @@ fn legend(ui: &mut Ui, width: f32, items: &[(Mark, &str)]) {
                 painter.circle_stroke(mark_center, 3.0, Stroke::new(1.3, theme::primary()));
             }
             Mark::Red => {
-                painter.text(mark_center, Align2::CENTER_CENTER, "12", theme::font_bold(11.5), theme::danger());
+                painter.text(mark_center, Align2::CENTER_CENTER, "12", theme::font_bold(11.5), ct);
             }
         }
         painter.galley(
@@ -471,7 +470,7 @@ fn legend(ui: &mut Ui, width: f32, items: &[(Mark, &str)]) {
 }
 
 /// One class under the grid. Returns whether it was tapped.
-fn class_row(ui: &mut Ui, width: f32, class: &UiClass, expected: bool, tag: Option<&'static str>) -> bool {
+fn class_row(ui: &mut Ui, width: f32, ct: Color32, class: &UiClass, expected: bool, tag: Option<&'static str>) -> bool {
     let (rect, response) = ui.allocate_exact_size(
         Vec2::new(width, 62.0),
         if expected { Sense::hover() } else { Sense::click() },
@@ -484,10 +483,10 @@ fn class_row(ui: &mut Ui, width: f32, class: &UiClass, expected: bool, tag: Opti
         ui.painter().rect_filled(
             rect,
             CornerRadius::same(theme::RADIUS_CARD),
-            theme::danger().gamma_multiply(0.10),
+            ct.gamma_multiply(0.10),
         );
     }
-    let outline = if test { theme::danger().gamma_multiply(0.55) } else { theme::divider() };
+    let outline = if test { ct.gamma_multiply(0.55) } else { theme::divider() };
     ui.painter().rect_stroke(
         rect,
         CornerRadius::same(theme::RADIUS_CARD),
@@ -496,7 +495,7 @@ fn class_row(ui: &mut Ui, width: f32, class: &UiClass, expected: bool, tag: Opti
     );
     // A CT or exam (the rows that come with a badge) is red, like its day number in the grid.
     let bar = if test {
-        theme::danger()
+        ct
     } else if matches!(class.kind, ClassKind::CommonTest | ClassKind::Exam) {
         widgets::class_color(class.kind)
     } else {
@@ -538,7 +537,7 @@ fn class_row(ui: &mut Ui, width: f32, class: &UiClass, expected: bool, tag: Opti
     let badge = if expected { Some("Expected") } else { tag };
     if let Some(text) = badge {
         let (ink, back) = if test {
-            (theme::danger(), theme::danger().gamma_multiply(0.18))
+            (ct, ct.gamma_multiply(0.18))
         } else {
             (theme::muted(), theme::primary_tint())
         };
@@ -733,7 +732,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    class_row(ui, 340.0, &class, expected, tag);
+                    class_row(ui, 340.0, red, &class, expected, tag);
                 },
             );
             output.textures_delta.clear();

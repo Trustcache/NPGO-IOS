@@ -594,6 +594,30 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
     let storage = values.string("storage_dir")
     if page == .developer {
         return [
+            SettingsSection(id: "signin", header: nil, footer: "Try Software if the sign-in page stays black or freezes.", rows: [
+                SettingsRow(id: "rendering", kind: .segmented(key: "rendering", title: "Sign-in rendering", options: ["Auto", "Hardware", "Software"])),
+                SettingsRow(id: "direct_saml", kind: .toggle(key: "direct_saml", title: "Direct SAML refresh")),
+            ]),
+            SettingsSection(
+                id: "scan_zoom", header: nil,
+                footer: "How far the round zoom button in the QR scanner zooms. Tap it again to come back to 1×.",
+                rows: [SettingsRow(id: "scan_zoom", kind: .segmented(key: "scan_zoom", title: "Scanner zoom button", options: ["2×", "3×", "4×"]))]
+            ),
+            SettingsSection(
+                id: "scan_qr", header: nil,
+                footer: "Finds small or distant class codes with an on-device neural detector. Each frame costs more, so leave it off unless scanning struggles.",
+                rows: [SettingsRow(id: "enhanced_qr", kind: .toggle(key: "enhanced_qr", title: "Enhanced QR detection"))]
+            ),
+            SettingsSection(
+                id: "scan_cam", header: nil,
+                footer: "Off by default. On: scans every frame, uses direct QRCodeReader with zero-copy buffer, sets a center AF/AE region, triggers AF on tap, and keeps analysis resolution at 1080p or higher.",
+                rows: [SettingsRow(id: "speedup_cam", kind: .toggle(key: "speedup_cam", title: "Experimental speedup-cam"))]
+            ),
+            SettingsSection(
+                id: "scan_decode", header: nil,
+                footer: "Off by default. On: tries a faster full-frame GlobalHistogramBinarizer pass before HybridBinarizer fallback.",
+                rows: [SettingsRow(id: "decode_speedup", kind: .toggle(key: "decode_speedup", title: "Experimental camera-decode speedup"))]
+            ),
             SettingsSection(
                 id: "diagnostics", header: nil,
                 footer: values.bool("diagnostics") ? "Saved in \(storage)" : "Shows technical status lines on the app's screens.",
@@ -629,30 +653,6 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
         SettingsSection(id: "security", header: "Security", footer: "Ask for Face ID (or your passcode) every time you open NP GO.", rows: [
             SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Face ID")),
         ]),
-        SettingsSection(id: "signin", header: "Advanced", footer: "Try Software if the sign-in page stays black or freezes.", rows: [
-            SettingsRow(id: "rendering", kind: .segmented(key: "rendering", title: "Sign-in rendering", options: ["Auto", "Hardware", "Software"])),
-            SettingsRow(id: "direct_saml", kind: .toggle(key: "direct_saml", title: "Direct SAML refresh")),
-        ]),
-        SettingsSection(
-            id: "scan_zoom", header: nil,
-            footer: "How far the round zoom button in the QR scanner zooms. Tap it again to come back to 1×.",
-            rows: [SettingsRow(id: "scan_zoom", kind: .segmented(key: "scan_zoom", title: "Scanner zoom button", options: ["2×", "3×", "4×"]))]
-        ),
-        SettingsSection(
-            id: "scan_qr", header: nil,
-            footer: "Finds small or distant class codes with an on-device neural detector. Each frame costs more, so leave it off unless scanning struggles.",
-            rows: [SettingsRow(id: "enhanced_qr", kind: .toggle(key: "enhanced_qr", title: "Enhanced QR detection"))]
-        ),
-        SettingsSection(
-            id: "scan_cam", header: nil,
-            footer: "Off by default. On: scans every frame, uses direct QRCodeReader with zero-copy buffer, sets a center AF/AE region, triggers AF on tap, and keeps analysis resolution at 1080p or higher.",
-            rows: [SettingsRow(id: "speedup_cam", kind: .toggle(key: "speedup_cam", title: "Experimental speedup-cam"))]
-        ),
-        SettingsSection(
-            id: "scan_decode", header: nil,
-            footer: "Off by default. On: tries a faster full-frame GlobalHistogramBinarizer pass before HybridBinarizer fallback.",
-            rows: [SettingsRow(id: "decode_speedup", kind: .toggle(key: "decode_speedup", title: "Experimental camera-decode speedup"))]
-        ),
         SettingsSection(id: "developer", header: nil, footer: nil, rows: [
             SettingsRow(id: "developer", kind: .page(title: "Developer", action: "developer")),
         ]),

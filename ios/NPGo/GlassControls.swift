@@ -297,6 +297,7 @@ final class GlassPillView: UIView {
         let prominent: Bool
         let dark: Bool
         let accent: UIColor
+        let compact: Bool
     }
     private var content: Content?
 
@@ -305,6 +306,8 @@ final class GlassPillView: UIView {
         if overrideUserInterfaceStyle != style {
             overrideUserInterfaceStyle = style
         }
+        // The month view's Today and arrow buttons are a size down from the 44pt ones.
+        let compact = spec.frame.height < 40 && (spec.label == "Today" || spec.symbol.hasPrefix("chevron."))
         if button.frame != bounds {
             button.frame = bounds
         }
@@ -314,7 +317,8 @@ final class GlassPillView: UIView {
             menu: spec.menu,
             prominent: spec.prominent,
             dark: dark,
-            accent: accent
+            accent: accent,
+            compact: compact
         )
         if content == wanted {
             return
@@ -328,18 +332,18 @@ final class GlassPillView: UIView {
             config.titleLineBreakMode = .byClipping
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var outgoing = incoming
-                outgoing.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+                outgoing.font = UIFont.systemFont(ofSize: compact ? 14 : 16, weight: .semibold)
                 return outgoing
             }
         }
         if !spec.symbol.isEmpty {
-            let symbolConfig = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+            let symbolConfig = UIImage.SymbolConfiguration(pointSize: compact ? 14 : 17, weight: .semibold)
             config.image = UIImage(systemName: spec.symbol, withConfiguration: symbolConfig)
             config.imagePadding = spec.label.isEmpty ? 0 : 6
         }
         config.contentInsets = spec.label.isEmpty
             ? .zero
-            : NSDirectionalEdgeInsets(top: 8, leading: 18, bottom: 8, trailing: 18)
+            : NSDirectionalEdgeInsets(top: compact ? 6 : 8, leading: compact ? 12 : 18, bottom: compact ? 6 : 8, trailing: compact ? 12 : 18)
         button.configuration = config
         button.accessibilityLabel = spec.label.isEmpty ? Self.spokenName(for: spec.symbol) : spec.label
 

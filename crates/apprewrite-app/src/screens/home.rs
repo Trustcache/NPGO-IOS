@@ -40,7 +40,9 @@ pub fn ui(
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());
 
-    let classes = state.home_classes();
+    // The CT list decides which week has no lessons, so it is asked for before the day is drawn.
+    state.ensure_ct_list();
+    let classes = super::held_classes(state);
     let now_minutes = now.hour() * 60 + now.minute();
     let hero = checked_in_now(&classes, today, now_minutes, state)
         .or_else(|| next_up_class(&classes, today, now_minutes));
@@ -76,7 +78,7 @@ pub fn ui(
             .cloned()
     });
     if let Some(test) = next_test {
-        if next_test_card(ui, &test, today, ct_card_color(state)) {
+        if next_test_card(ui, &test, today, super::ct_color(state)) {
             open_class = Some(test);
         }
         ui.add_space(10.0);
@@ -229,13 +231,6 @@ fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate, red: egui
         })
         .response;
     response.interact(Sense::click()).clicked()
-}
-
-/// The colour of the CT / exam card: the student's own choice, else the theme's red.
-fn ct_card_color(state: &AppState) -> egui::Color32 {
-    state.ct_color().map_or_else(theme::danger, |rgb| {
-        egui::Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
-    })
 }
 
 /// The class card. Returns (scan button tapped, card tapped).
@@ -581,6 +576,36 @@ mod tests {
         assert_eq!(long_date(day(22)), "Tuesday, 22nd December");
         assert_eq!(long_date(day(23)), "Wednesday, 23rd December");
         assert_eq!(long_date(day(31)), "Thursday, 31st December");
+    }
+
+    #[test]
+    fn a_ct_week_shows_no_ordinary_lessons() {
+        use apprewrite_api::model::TimetableTests;
+        // Week of Mon 14 Dec has a CT on Thursday; the school still lists lessons all week.
+        let lesson = |date: NaiveDate, start: &str| UiClass { kind: ClassKind::Ipl, ..class(date, start) };
+        let ct = UiClass {
+            subject: "AC CIRCUITS".to_owned(),
+            ..test_on(day(17), "16:00", "17:30", ClassKind::CommonTest)
+        };
+        let list = TimetableTests { tests: vec![ct.clone()], ..Default::default() };
+        let mut custom = class(day(15), "10:00");
+        custom.kind = ClassKind::Custom;
+        let classes = vec![
+            lesson(day(14), "09:00"),
+            lesson(day(17), "14:00"),
+            // The server's own row of the test: the CT list names it, so it stays.
+            UiClass { kind: ClassKind::Ipl, ..ct.clone() },
+            custom,
+            // The week after is an ordinary week.
+            lesson(day(21), "09:00"),
+        ];
+        let held = crate::screens::without_ct_week_lessons(classes, &list);
+        let starts: Vec<(u32, &str)> = held.iter().map(|c| (c.date.day(), c.start.as_str())).collect();
+        assert_eq!(starts, vec![(17, "16:00"), (15, "10:00"), (21, "09:00")]);
+        // No tests in the list at all: nothing is hidden.
+        let none = TimetableTests::default();
+        let kept = crate::screens::without_ct_week_lessons(vec![lesson(day(14), "09:00")], &none);
+        assert_eq!(kept.len(), 1);
     }
 
     #[test]

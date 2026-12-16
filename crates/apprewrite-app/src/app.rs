@@ -6,6 +6,9 @@ use std::time::Duration;
 use egui::{Align, Layout, Vec2};
 
 use crate::{color_themes, screens, updater, widgets};
+
+/// Seconds between a frame and the settle frame that follows it.
+const SETTLE_AFTER: f64 = 0.25;
 use apprewrite_api::Barcode;
 use apprewrite_api::model::ThemeChoice;
 use apprewrite_platform::{Insets, window_insets};
@@ -93,6 +96,8 @@ pub struct NpgoApp {
     haptic_strength_sent: Option<u8>,
     /// Last Face ID lock preference sent to the platform.
     face_id_sent: Option<bool>,
+    /// When the extra "settle" frame after the last real one is due (see `settle_frame`).
+    settle_at: Option<f64>,
     /// The native iPhone Settings and Themes screens (iOS only).
     native_settings: crate::native_settings::NativeSettings,
     /// The widgets' data last handed to the platform, and when it was last compared.
@@ -206,6 +211,7 @@ impl NpgoApp {
             haptics_sent: None,
             haptic_strength_sent: None,
             face_id_sent: None,
+            settle_at: None,
             native_settings: crate::native_settings::NativeSettings::default(),
             widget_sent: String::new(),
             widget_checked: None,
@@ -234,7 +240,7 @@ impl NpgoApp {
         }
         self.countdown_checked = Some(std::time::Instant::now());
         let now = chrono::Local::now();
-        let classes = if self.state.is_logged_in() { self.state.home_classes() } else { Vec::new() };
+        let classes = if self.state.is_logged_in() { screens::held_classes(&self.state) } else { Vec::new() };
         let state = &self.state;
         let marked = |class: &apprewrite_api::model::UiClass| state.home_mark(class).is_some();
         let due = crate::class_countdown::due(&classes, now, marked);
@@ -835,6 +841,21 @@ impl NpgoApp {
         }
         if self.state.take_update_check_request() {
             self.start_update_check(true);
+        }
+    }
+
+    /// One more frame shortly after the last real one. Native glass controls are registered by
+    /// the frame that draws them; a frame drawn while something was still on its way (a page
+    /// sliding off, a layer closing, a list that has just arrived) can leave them missing or
+    /// clipped, and an idle app draws nothing more until the next touch, which is how the
+    /// Timetable's header could vanish until it was tapped. The extra frame sees the settled
+    /// state. It never asks for another, so an idle app still goes quiet.
+    fn settle_frame(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|input| input.time);
+        let (due, ask) = next_settle(self.settle_at, now);
+        self.settle_at = due;
+        if ask {
+            ctx.request_repaint_after(Duration::from_secs_f64(SETTLE_AFTER + 0.03));
         }
     }
 
@@ -1503,6 +1524,7 @@ impl eframe::App for NpgoApp {
             }
         }
         self.update_prompt(ui.ctx());
+        self.settle_frame(ui.ctx());
         widgets::keep_ime_while_clipped(ui.ctx());
         // A screen can start a request while it draws (autoloads, a tap), after `logic`
         // already decided whether to keep painting. Re-check so that result lands without
@@ -1514,10 +1536,37 @@ impl eframe::App for NpgoApp {
     }
 }
 
+/// What the settle frame does at time `now`: (when the next one is due, whether to ask for it).
+/// A real frame arms it; the settle frame itself (at or after the due time) ends the chain.
+fn next_settle(settle_at: Option<f64>, now: f64) -> (Option<f64>, bool) {
+    match settle_at {
+        Some(due) if now >= due => (None, false),
+        _ => (Some(now + SETTLE_AFTER), true),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use apprewrite_api::Screen;
+
+    #[test]
+    fn a_real_frame_is_followed_by_one_settle_frame_and_then_quiet() {
+        // A touch at t=10 draws a frame: a settle frame is asked for.
+        let (due, ask) = next_settle(None, 10.0);
+        assert!(ask);
+        assert_eq!(due, Some(10.0 + SETTLE_AFTER));
+        // Frames before it is due (an animation) keep pushing it back.
+        let (due, ask) = next_settle(due, 10.1);
+        assert!(ask);
+        assert_eq!(due, Some(10.1 + SETTLE_AFTER));
+        // The settle frame itself ends the chain: nothing more is asked, so an idle app is quiet.
+        let (due, ask) = next_settle(due, 10.1 + SETTLE_AFTER + 0.03);
+        assert!(!ask);
+        assert_eq!(due, None);
+        // The next touch starts it again.
+        assert!(next_settle(due, 30.0).1);
+    }
 
     #[test]
     fn pull_refresh() {

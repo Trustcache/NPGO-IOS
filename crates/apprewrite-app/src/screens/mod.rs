@@ -85,6 +85,54 @@ pub(crate) fn default_ui(
     }
 }
 
+/// The colour of everything that marks a common test or exam: the student's own pick from
+/// Settings → Themes, else the theme's red.
+pub(crate) fn ct_color(state: &AppState) -> egui::Color32 {
+    state.ct_color().map_or_else(apprewrite_theme::danger, |rgb| {
+        egui::Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+    })
+}
+
+/// The classes that are really held. In a CT week there are no lessons (the school's timetable
+/// still lists them), so while "Show CT Timetable" is on the ordinary classes of such a week are
+/// left out, exactly as the Timetable's CT view leaves them out. Tests and classes the student
+/// added by hand stay.
+pub(crate) fn held_classes(state: &AppState) -> Vec<apprewrite_api::model::UiClass> {
+    let classes = state.home_classes();
+    match state.timetable_tests() {
+        Some(list) if state.ct_only() => without_ct_week_lessons(classes, list),
+        _ => classes,
+    }
+}
+
+pub(crate) fn without_ct_week_lessons(
+    classes: Vec<apprewrite_api::model::UiClass>,
+    list: &apprewrite_api::model::TimetableTests,
+) -> Vec<apprewrite_api::model::UiClass> {
+    use apprewrite_api::model::ClassKind;
+    use chrono::Datelike;
+    let monday_of = |date: chrono::NaiveDate| {
+        date - chrono::Duration::days(i64::from(date.weekday().num_days_from_monday()))
+    };
+    let ct_weeks: std::collections::HashSet<chrono::NaiveDate> = list
+        .tests
+        .iter()
+        .filter(|test| test.kind == ClassKind::CommonTest)
+        .map(|test| monday_of(test.date))
+        .collect();
+    if ct_weeks.is_empty() {
+        return classes;
+    }
+    classes
+        .into_iter()
+        .filter(|class| {
+            !matches!(class.kind, ClassKind::Ipl | ClassKind::Oal)
+                || !ct_weeks.contains(&monday_of(class.date))
+                || timetable_month::is_listed_ct(class, list)
+        })
+        .collect()
+}
+
 /// Controls a page keeps fixed above its scrolling body (drawn before the scroll area, so
 /// native glass controls in it never have to follow scrolling content).
 pub(crate) fn pinned_ui(ui: &mut Ui, state: &mut AppState) {

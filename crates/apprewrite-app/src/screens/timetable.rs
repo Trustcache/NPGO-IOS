@@ -2,7 +2,7 @@
 //! student's custom classes and for exporting/importing a timetable.
 //! Real data only; the board is always the week view.
 
-use chrono::{Datelike, Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate, Timelike};
 use egui::{
     Align, Color32, CornerRadius, Layout, Rect, RichText, Sense, Stroke, StrokeKind, Ui, Vec2,
 };
@@ -444,6 +444,7 @@ fn tests_panel(ui: &mut Ui, state: &mut AppState) {
         return;
     }
     let mut retry = false;
+    let ct = super::ct_color(state);
     widgets::card(ui, |ui| {
         ui.set_min_width(ui.available_width());
         if state.timetable_tests_loading() {
@@ -476,7 +477,7 @@ fn tests_panel(ui: &mut Ui, state: &mut AppState) {
         if tests.is_empty() {
             widgets::body(ui, "No CT or exam classes yet.");
         } else {
-            tests_rows(ui, &tests.tests);
+            tests_rows(ui, &tests.tests, ct);
         }
         // Release notes stay inline and never split the unified list.
         for note in tests.unreleased() {
@@ -489,16 +490,52 @@ fn tests_panel(ui: &mut Ui, state: &mut AppState) {
     }
 }
 
-fn tests_rows(ui: &mut Ui, rows: &[UiClass]) {
+fn tests_rows(ui: &mut Ui, rows: &[UiClass], ct: Color32) {
+    let now = Local::now();
+    let next = next_upcoming(rows, now.date_naive(), now.hour() * 60 + now.minute());
+    if next.is_some() {
+        // The highlight moves on when the test ends.
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
+    }
     for (index, class) in rows.iter().enumerate() {
         if index > 0 {
             ui.add_space(14.0);
         }
-        test_row(ui, class);
+        if next == Some(index) {
+            // The test coming up next: in the student's CT colour, like the card on Home.
+            egui::Frame::new()
+                .fill(theme::surface().lerp_to_gamma(ct, 0.12))
+                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CARD))
+                .stroke(egui::Stroke::new(1.0, ct.gamma_multiply(0.55)))
+                .inner_margin(egui::Margin::symmetric(12, 10))
+                .show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
+                    test_row(ui, class, Some(ct));
+                });
+        } else {
+            test_row(ui, class, None);
+        }
     }
 }
 
-fn test_row(ui: &mut Ui, class: &UiClass) {
+/// The index of the test that comes next: the first one (by date and start) that has not
+/// finished yet. One still in progress counts.
+fn next_upcoming(rows: &[UiClass], today: NaiveDate, now_minutes: u32) -> Option<usize> {
+    rows.iter()
+        .enumerate()
+        .filter(|(_, row)| {
+            row.date > today
+                || (row.date == today
+                    && clock_minutes(&row.end)
+                        .or_else(|| clock_minutes(&row.start))
+                        .is_none_or(|end| end > now_minutes))
+        })
+        .min_by(|(_, a), (_, b)| a.date.cmp(&b.date).then_with(|| a.start.cmp(&b.start)))
+        .map(|(index, _)| index)
+}
+
+/// One test. `highlight` is the CT colour when this is the one coming next.
+fn test_row(ui: &mut Ui, class: &UiClass, highlight: Option<Color32>) {
     ui.horizontal_wrapped(|ui| {
         ui.add(
             egui::Label::new(
@@ -508,10 +545,24 @@ fn test_row(ui: &mut Ui, class: &UiClass) {
             )
             .wrap(),
         );
+        // The place on the same line as the title: "AC CIRCUITS (BLK 68 # 01-01)".
+        if !class.location.trim().is_empty() {
+            ui.add(
+                egui::Label::new(
+                    RichText::new(format!("({})", class.location.trim()))
+                        .font(theme::font_body(14.0))
+                        .color(theme::muted()),
+                )
+                .wrap(),
+            );
+        }
         // CT and Exam keep their tag; IPL and OAL have none (ClassKind::tag returns None).
         if let Some(tag) = class.kind.tag() {
-            let accent = widgets::class_color(class.kind);
+            let accent = highlight.unwrap_or_else(|| widgets::class_color(class.kind));
             widgets::pill(ui, tag, accent.gamma_multiply(0.16), accent);
+        }
+        if let Some(color) = highlight {
+            widgets::pill(ui, "NEXT", color.gamma_multiply(0.16), color);
         }
     });
     let time = if class.end.trim().is_empty() {
@@ -524,19 +575,17 @@ fn test_row(ui: &mut Ui, class: &UiClass) {
     test_detail(
         ui,
         &format!("{} · {time}", class.date.format("%a %d %b %Y")),
-        theme::text_strong(),
+        highlight.unwrap_or_else(theme::text_strong),
         theme::font_semi(16.0),
     );
-    let mut meta = Vec::new();
-    if !class.location.trim().is_empty() {
-        meta.push(class.location.trim().to_owned());
-    }
     if !class.seat.trim().is_empty() {
-        meta.push(format!("Seat {}", class.seat.trim()));
-    }
-    if !meta.is_empty() {
         ui.add_space(1.0);
-        test_detail(ui, &meta.join(" · "), theme::text(), theme::font_body(15.5));
+        test_detail(
+            ui,
+            &format!("Seat {}", class.seat.trim()),
+            theme::text(),
+            theme::font_body(15.5),
+        );
     }
 }
 
@@ -1636,6 +1685,26 @@ mod tests {
         let mut other_day = at("Analogue Electronics", "16:00", ClassKind::CommonTest);
         other_day.date = day + Duration::days(3);
         assert!(!listed_ct(&other_day, &list));
+    }
+
+    #[test]
+    fn the_next_test_is_the_first_one_not_yet_over() {
+        let monday = date(2026, 12, 14);
+        let rows = vec![
+            ct_row(monday, "AE", "16:00", ClassKind::CommonTest),
+            ct_row(monday + Duration::days(3), "AC", "16:00", ClassKind::CommonTest),
+            ct_row(monday + Duration::days(4), "DF", "16:00", ClassKind::CommonTest),
+        ];
+        let thursday = monday + Duration::days(3);
+        // Before Thursday's test: it is next. Still in progress: still next. Over: Friday's.
+        assert_eq!(next_upcoming(&rows, thursday, 9 * 60), Some(1));
+        assert_eq!(next_upcoming(&rows, thursday, 17 * 60), Some(1));
+        assert_eq!(next_upcoming(&rows, thursday, 17 * 60 + 31), Some(2));
+        // After the last one there is none.
+        assert_eq!(next_upcoming(&rows, monday + Duration::days(5), 0), None);
+        // Unsorted rows still find the earliest upcoming one.
+        let shuffled = vec![rows[2].clone(), rows[1].clone(), rows[0].clone()];
+        assert_eq!(next_upcoming(&shuffled, monday, 0), Some(2));
     }
 
     #[test]
