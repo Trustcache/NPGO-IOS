@@ -1951,7 +1951,7 @@ pub fn header_bell_with_maps(
 }
 
 /// Width of the Maps pill: the map symbol, "Maps" and the pill's own padding.
-const MAPS_PILL_WIDTH: f32 = 96.0;
+const MAPS_PILL_WIDTH: f32 = 120.0;
 /// Height of the Maps pill, level with the bell's 44pt circle.
 const MAPS_PILL_HEIGHT: f32 = 44.0;
 

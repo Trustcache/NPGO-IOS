@@ -33,9 +33,13 @@ style.textContent = '#s-lc-public-header, #s-lc-public-footer, .s-lc-public-head
 private let libraryFitScript = #"""
 (function () {
   var STYLE_ID = 'npgo-fit-style';
-  var FIT_CSS = 'html, body { overflow-x: hidden !important; max-width: 100vw !important; touch-action: pan-y !important; } ' +
+  var FIT_CSS = 'html { overflow-x: hidden !important; width: 100% !important; max-width: 100% !important; -webkit-text-size-adjust: 100% !important; } ' +
+    'body { overflow-x: hidden !important; width: 100% !important; max-width: 100% !important; margin: 0 !important; ' +
+    'padding: 0 6px 28px 6px !important; box-sizing: border-box !important; touch-action: pan-y !important; } ' +
     'body * { max-width: 100% !important; box-sizing: border-box !important; } ' +
-    'table { width: 100% !important; table-layout: auto !important; } img { height: auto !important; }';
+    'table { width: 100% !important; table-layout: auto !important; } ' +
+    'th, td { white-space: normal !important; overflow-wrap: anywhere !important; word-break: normal !important; min-width: 0 !important; } ' +
+    'img { height: auto !important; }';
   var savedViewport = null;
   var timer = null;
 

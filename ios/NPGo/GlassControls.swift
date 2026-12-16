@@ -324,6 +324,8 @@ final class GlassPillView: UIView {
         config.cornerStyle = .capsule
         if !spec.label.isEmpty {
             config.title = spec.label
+            // A label is one line: never split a word ("Ma" / "ps") when the pill is snug.
+            config.titleLineBreakMode = .byClipping
             config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
                 var outgoing = incoming
                 outgoing.font = UIFont.systemFont(ofSize: 16, weight: .semibold)

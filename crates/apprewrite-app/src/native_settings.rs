@@ -16,7 +16,7 @@ use apprewrite_theme as theme;
 use serde_json::json;
 
 /// The app version as people read it: `3.9.0` is shown as `3.9` and `3.9.5` as `3.95`. A patch on
-/// a `.0` minor keeps its dots (`4.0.1`), since `4.01` would read as a different release.
+/// a `.0` minor keeps its dots (`4.0.2`), since `4.01` would read as a different release.
 pub fn display_version() -> &'static str {
     static SHOWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SHOWN.get_or_init(|| readable_version(env!("CARGO_PKG_VERSION")))
@@ -384,7 +384,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.0.1");
+        assert_eq!(display_version(), "4.0.2");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -430,6 +430,17 @@ mod tests {
         // Off iOS the egui pages are used and own their scroll positions.
         let expected = if apprewrite_platform::HAS_NATIVE_NAV { Screen::More } else { Screen::Colors };
         assert_eq!(page_under(&state), expected);
+    }
+
+    #[test]
+    fn the_map_opened_from_home_keeps_home_underneath_not_more() {
+        let mut state = state();
+        state.set_screen_fixture(Screen::Home);
+        state.navigate(Screen::Map);
+        let expected = if apprewrite_platform::HAS_NATIVE_NAV { Screen::Home } else { Screen::Map };
+        assert_eq!(page_under(&state), expected);
+        apply_event(&mut state, "closed", "");
+        assert_eq!(state.screen(), &Screen::Home, "closing the map returns to Home");
     }
 
     #[test]

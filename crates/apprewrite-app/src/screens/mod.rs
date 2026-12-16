@@ -53,7 +53,13 @@ pub(crate) fn default_ui(
         Screen::Settings | Screen::Colors | Screen::Map | Screen::Exams | Screen::Balance
             if crate::native_settings::is_native_screen(state.screen()) =>
         {
-            let _ = more::ui(ui, state, barcode);
+            // The page underneath is the one the native screen was opened from: Home when the
+            // Maps pill opened the map, More for everything else.
+            if crate::native_settings::page_under(state) == Screen::Home {
+                let _ = home::ui(ui, state, barcode);
+            } else {
+                let _ = more::ui(ui, state, barcode);
+            }
             None
         }
         Screen::Login => login::ui(ui, state),

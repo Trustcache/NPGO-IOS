@@ -200,18 +200,16 @@ fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate) -> bool {
                         .color(theme::muted()),
                 );
             }
-            // The countdown to the start, like the next class's, to the second.
-            if let Some(countdown) = countdown_text(test, Local::now()) {
-                ui.add_space(5.0);
-                ui.label(
-                    egui::RichText::new("STARTS IN")
-                        .font(theme::font_semi(11.0))
-                        .color(red.gamma_multiply(0.85)),
-                );
-                ui.label(
-                    egui::RichText::new(countdown)
-                        .font(theme::font_bold(18.0))
-                        .color(theme::text_strong()),
+            // The time left until it starts, to the second: "1 day 02 hours 26 mins 26 sec".
+            if let Some(countdown) = long_countdown_text(test, Local::now()) {
+                ui.add_space(3.0);
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(countdown)
+                            .font(theme::font_semi(13.0))
+                            .color(red),
+                    )
+                    .truncate(),
                 );
                 // Keep the seconds live while the screen is idle.
                 ui.ctx()
@@ -364,6 +362,36 @@ fn countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<Strin
             .signed_duration_since(now.naive_local())
             .num_seconds(),
     )
+}
+
+/// The exam / CT countdown in words: "1 day 02 hours 26 mins 26 sec" (days only when there is
+/// at least one).
+fn long_countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<String> {
+    let start = clock_minutes(&class.start)?;
+    let target = class.date.and_hms_opt(start / 60, start % 60, 0)?;
+    format_long_countdown(
+        target
+            .signed_duration_since(now.naive_local())
+            .num_seconds(),
+    )
+}
+
+fn format_long_countdown(total_seconds: i64) -> Option<String> {
+    if total_seconds <= 0 {
+        return None;
+    }
+    let days = total_seconds / 86_400;
+    let hours = (total_seconds % 86_400) / 3_600;
+    let minutes = (total_seconds % 3_600) / 60;
+    let seconds = total_seconds % 60;
+    Some(if days > 0 {
+        let unit = if days == 1 { "day" } else { "days" };
+        format!("{days} {unit} {hours:02} hours {minutes:02} mins {seconds:02} sec")
+    } else if hours > 0 {
+        format!("{hours:02} hours {minutes:02} mins {seconds:02} sec")
+    } else {
+        format!("{minutes:02} mins {seconds:02} sec")
+    })
 }
 
 fn format_countdown(total_seconds: i64) -> Option<String> {
@@ -657,6 +685,21 @@ mod tests {
             next_up_class(&classes, today, 9 * 60 + 30).map(|class| class.date),
             Some(today + chrono::Duration::days(1))
         );
+    }
+
+    #[test]
+    fn the_exam_countdown_reads_in_words() {
+        assert_eq!(
+            format_long_countdown(86_400 + 2 * 3_600 + 26 * 60 + 26).as_deref(),
+            Some("1 day 02 hours 26 mins 26 sec")
+        );
+        assert_eq!(
+            format_long_countdown(3 * 86_400 + 5).as_deref(),
+            Some("3 days 00 hours 00 mins 05 sec")
+        );
+        assert_eq!(format_long_countdown(3_600 + 61).as_deref(), Some("01 hours 01 mins 01 sec"));
+        assert_eq!(format_long_countdown(59 * 60 + 9).as_deref(), Some("59 mins 09 sec"));
+        assert_eq!(format_long_countdown(0), None);
     }
 
     #[test]
