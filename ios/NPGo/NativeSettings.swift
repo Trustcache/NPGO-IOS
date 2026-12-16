@@ -175,12 +175,12 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         // invisible and empty. It is never hidden or shown again: toggling the bar in the middle
         // of a swipe-back is what made the screen flicker and the page vanish. The back button on
         // Settings reads "More", as in any iOS push.
-        let clearBar = UINavigationBarAppearance()
-        clearBar.configureWithTransparentBackground()
-        clearBar.shadowColor = .clear
-        placeholder.navigationItem.standardAppearance = clearBar
-        placeholder.navigationItem.scrollEdgeAppearance = clearBar
-        placeholder.navigationItem.compactAppearance = clearBar
+        let invisibleBar = UINavigationBarAppearance()
+        invisibleBar.configureWithTransparentBackground()
+        invisibleBar.shadowColor = .clear
+        placeholder.navigationItem.standardAppearance = invisibleBar
+        placeholder.navigationItem.scrollEdgeAppearance = invisibleBar
+        placeholder.navigationItem.compactAppearance = invisibleBar
         placeholder.navigationItem.largeTitleDisplayMode = .never
         placeholder.navigationItem.backButtonTitle = "More"
         let nav = UINavigationController(rootViewController: placeholder)
