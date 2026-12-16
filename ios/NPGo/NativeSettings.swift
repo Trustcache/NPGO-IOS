@@ -279,6 +279,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         guard let nav, !closing else { return }
         // At once, before anything else: the empty root must not catch another touch.
         nav.view.isUserInteractionEnabled = false
+        // A keyboard that belonged to the page just left goes with it.
+        nav.view.window?.endEditing(true)
         nativeSettingsEmit("closed", "")
         tearDownAfterTransition()
     }
@@ -350,6 +352,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         let host = nav.view.superview
         closing = false
         stopTracking()
+        nav.view.window?.endEditing(true)
         nav.willMove(toParent: nil)
         nav.view.removeFromSuperview()
         nav.removeFromParent()

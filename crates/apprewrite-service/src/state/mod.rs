@@ -1097,9 +1097,15 @@ impl AppState {
         self.settings.show_oal
     }
 
-    /// Whether common tests (CT) are drawn on the Timetable week.
+    /// Whether common tests (CT) are drawn on the Timetable week. Older switch, no longer read
+    /// by the Timetable (see `ct_only`).
     pub fn show_ct(&self) -> bool {
         self.settings.show_ct
+    }
+
+    /// Whether the Timetable week shows only the common tests, hiding ordinary classes.
+    pub fn ct_only(&self) -> bool {
+        self.settings.ct_only
     }
 
     /// Experimental direct-SAML automatic refresh.
@@ -1265,6 +1271,19 @@ impl AppState {
             "CT shown on the timetable.".to_owned()
         } else {
             "CT hidden from the timetable.".to_owned()
+        };
+        self.persist_settings();
+    }
+
+    pub fn set_ct_only(&mut self, only: bool) {
+        if self.settings.ct_only == only {
+            return;
+        }
+        self.settings.ct_only = only;
+        self.status = if only {
+            "Timetable shows only your CT.".to_owned()
+        } else {
+            "Timetable shows your classes again.".to_owned()
         };
         self.persist_settings();
     }
@@ -7392,6 +7411,16 @@ mod tests {
         // An overlapping reply cannot duplicate an existing key.
         state.apply_typed("OAL classes", TypedValue::OalClasses(vec![oal]));
         assert_eq!(state.view.classes.len(), 2);
+    }
+
+    #[test]
+    fn the_ct_only_view_is_off_by_default_and_kept() {
+        let mut state = live_state();
+        assert!(!state.ct_only(), "ordinary classes show until the switch is turned on");
+        state.set_ct_only(true);
+        assert!(state.ct_only());
+        state.set_ct_only(false);
+        assert!(!state.ct_only());
     }
 
     #[test]

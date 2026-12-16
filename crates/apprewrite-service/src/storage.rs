@@ -326,8 +326,12 @@ pub struct SettingsFile {
     /// Show OAL rows on the main timetable. Hidden by default; OAL is still
     /// fetched when hidden so turning it back on needs no extra round trip.
     pub show_oal: bool,
-    /// Show common tests (CT) on the Timetable week. On by default.
+    /// Older switch that hid CT rows from the week. No longer read: the Timetable now has a
+    /// CT-only view instead (`ct_only`). Kept so saved settings still load.
     pub show_ct: bool,
+    /// Show only the common tests on the Timetable week (a CT week has no ordinary classes, but
+    /// the school's timetable still lists them). Off by default.
+    pub ct_only: bool,
     /// Sign-in WebView renderer. Auto probes the hardware path and falls back
     /// to software on devices whose WebView paints the login window black or
     /// blocks the main thread (some Android 16 builds).
@@ -412,6 +416,7 @@ impl Default for SettingsFile {
             show_diagnostics: false,
             show_oal: false,
             show_ct: true,
+            ct_only: false,
             webview_rendering: WebViewRendering::Auto,
             direct_saml_refresh: true,
             direct_saml_migrated: false,
@@ -982,6 +987,7 @@ mod tests {
             show_diagnostics: true,
             show_oal: true,
             show_ct: true,
+            ct_only: false,
             webview_rendering: WebViewRendering::Hardware,
             direct_saml_refresh: false,
             direct_saml_migrated: true,
@@ -1201,6 +1207,7 @@ mod tests {
             show_diagnostics: true,
             show_oal: false,
             show_ct: true,
+            ct_only: false,
             webview_rendering: WebViewRendering::Software,
             direct_saml_refresh: true,
             direct_saml_migrated: true,
@@ -1313,6 +1320,7 @@ mod tests {
                 show_diagnostics: false,
                 show_oal: true,
                 show_ct: true,
+                ct_only: false,
                 webview_rendering: WebViewRendering::Auto,
                 direct_saml_refresh: false,
                 direct_saml_migrated: true,

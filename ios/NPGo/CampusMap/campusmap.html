@@ -16,6 +16,8 @@
   .pin-body { box-sizing: border-box; width: 26px; height: 26px; margin: 4px 0 0 2px; border-radius: 50% 50% 50% 0;
               background: #ff3b30; transform: rotate(-45deg); box-shadow: 0 2px 6px rgba(0,0,0,.4); position: relative; }
   .pin-body::after { content: ""; position: absolute; width: 10px; height: 10px; border-radius: 50%; background: #fff; top: 8px; left: 8px; }
+  .start-dot { box-sizing: border-box; width: 18px; height: 18px; margin: 0; border-radius: 50%; background: #34c759;
+               border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.4); }
   .me { background: none; border: none; }
   .me-dot { box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; background: #0a84ff; border: 3px solid #fff;
             box-shadow: 0 0 0 1px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.4); }
@@ -220,18 +222,72 @@
 
   // ---- Controls driven by the app ----------------------------------------------------------
 
-  window.npFocus = function (id) {
+  function pinIcon() {
+    return L.divIcon({ className: 'pin', html: '<div class="pin-body"></div>', iconSize: [30, 38], iconAnchor: [15, 35] });
+  }
+
+  // quiet: put the pin back without moving the map.
+  window.npFocus = function (id, quiet) {
     var place = byId[id];
     if (!place) { return; }
     var at = L.latLng(place.lat, place.lng);
     if (pin) { map.removeLayer(pin); }
-    pin = L.marker(at, {
-      keyboard: false,
-      icon: L.divIcon({ className: 'pin', html: '<div class="pin-body"></div>', iconSize: [30, 38], iconAnchor: [15, 35] })
-    }).addTo(map);
-    pin.bindTooltip(place.name + (place.detail ? ' · ' + place.detail : ''),
+    pin = L.marker(at, { keyboard: false, icon: pinIcon() }).addTo(map);
+    pin.bindTooltip(place.name + (place.detail ? ' \u00b7 ' + place.detail : ''),
       { permanent: true, direction: 'top', offset: [0, -34], className: 'np-label' }).openTooltip();
-    map.flyTo(at, 19, { duration: 0.6 });
+    if (!quiet) { map.flyTo(at, 19, { duration: 0.6 }); }
+  };
+
+  window.npClearPin = function () {
+    if (pin) { map.removeLayer(pin); pin = null; }
+  };
+
+  // ---- Walking route -------------------------------------------------------------------------
+
+  var routeLayer = null;
+
+  window.npClearRoute = function () {
+    if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
+  };
+
+  // line: [[lng, lat], ...] as GeoJSON gives them. o: { dashed, top, bottom, start, end, startName, endName };
+  // top and bottom are the pixels the cards cover, so the whole route is framed in what is left.
+  window.npRoute = function (line, o) {
+    window.npClearRoute();
+    o = o || {};
+    if (!Array.isArray(line) || line.length < 2) { return; }
+    var points = [];
+    for (var i = 0; i < line.length; i++) {
+      var c = line[i];
+      if (Array.isArray(c) && isFinite(c[0]) && isFinite(c[1])) { points.push([c[1], c[0]]); }
+    }
+    if (points.length < 2) { return; }
+    // The chosen place is now the end of the route, which has its own marker.
+    if (pin) { map.removeLayer(pin); pin = null; }
+    var group = L.layerGroup();
+    L.polyline(points, { color: '#ffffff', weight: 10, opacity: 0.92, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(group);
+    var style = { color: '#0a84ff', weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false };
+    if (o.dashed) { style.dashArray = '1 12'; }
+    L.polyline(points, style).addTo(group);
+    if (o.start && isFinite(o.start[0]) && isFinite(o.start[1])) {
+      L.marker(o.start, {
+        interactive: false, keyboard: false, zIndexOffset: 500,
+        icon: L.divIcon({ className: 'me', html: '<div class="start-dot"></div>', iconSize: [18, 18], iconAnchor: [9, 9] })
+      }).addTo(group);
+    }
+    if (o.end && isFinite(o.end[0]) && isFinite(o.end[1])) {
+      var endMarker = L.marker(o.end, { interactive: false, keyboard: false, zIndexOffset: 600, icon: pinIcon() }).addTo(group);
+      if (o.endName) {
+        endMarker.bindTooltip(String(o.endName), { permanent: true, direction: 'top', offset: [0, -34], className: 'np-label' }).openTooltip();
+      }
+    }
+    group.addTo(map);
+    routeLayer = group;
+    var top = Math.max(0, +o.top || 0);
+    var bottom = Math.max(0, +o.bottom || 0);
+    map.fitBounds(L.latLngBounds(points), {
+      paddingTopLeft: [36, top + 24], paddingBottomRight: [36, bottom + 24], maxZoom: 19, animate: true, duration: 0.6
+    });
   };
 
   var me = null, meRing = null, last = null;

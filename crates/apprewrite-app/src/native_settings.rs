@@ -15,7 +15,7 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
-/// The app version as people read it: `3.4.0` is shown as `3.4`.
+/// The app version as people read it: `3.5.0` is shown as `3.5`.
 pub fn display_version() -> &'static str {
     let version = env!("CARGO_PKG_VERSION");
     version.strip_suffix(".0").unwrap_or(version)
@@ -264,7 +264,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "3.4");
+        assert_eq!(display_version(), "3.5");
         assert_eq!(value["barcode_home"], false);
         assert!(value["themes"].as_array().is_some_and(|list| list.len() > 3));
         for key in [

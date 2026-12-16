@@ -1955,7 +1955,7 @@ pub fn scan_button(ui: &mut egui::Ui, rect: Rect) -> bool {
     );
     ui.painter()
         .rect_stroke(rect, corner, Stroke::new(1.0, theme::glass_rim()), StrokeKind::Inside);
-    if let Some(texture) = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 38.0, SYMBOL_SEMIBOLD) {
+    if let Some(texture) = sf_symbol(ui.ctx(), Icon::Scan.symbol(), 45.0, SYMBOL_SEMIBOLD) {
         paint_symbol(ui.painter(), &texture, rect.center(), theme::primary_text());
     }
     response.on_hover_text("Scan attendance QR").clicked()

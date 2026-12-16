@@ -136,7 +136,7 @@ protocol GlassHeaderButton: UIView {
 
 /// The big scan button on the Home class card carries a larger symbol than the 48pt header buttons.
 private func glassSymbolConfig(for symbol: String) -> UIImage.SymbolConfiguration {
-    UIImage.SymbolConfiguration(pointSize: symbol == "qrcode.viewfinder" ? 40 : 18, weight: .semibold)
+    UIImage.SymbolConfiguration(pointSize: symbol == "qrcode.viewfinder" ? 47 : 18, weight: .semibold)
 }
 
 private func glassButtonLabel(for symbol: String) -> String {

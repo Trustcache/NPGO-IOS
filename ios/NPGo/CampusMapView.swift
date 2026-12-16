@@ -3,14 +3,32 @@ import UIKit
 import WebKit
 
 // The campus map: OneMap's own map tiles (Singapore Land Authority) shown with Leaflet in a web
-// view that cannot leave the Ngee Ann campus, a search over the named places inside the campus
-// outline, and the student's own position. It is a page of the same navigation stack as the
-// native Settings (see NativeSettings), so it pushes, swipes back and animates like any iPhone
-// screen.
+// view, a search over the named places inside the Ngee Ann campus outline, walking directions
+// between any two of those places (or from the student's own position), and the student's own
+// position. It is a page of the same navigation stack as the native Settings (see
+// NativeSettings), so it pushes, swipes back and animates like any iPhone screen.
 //
 // The page (`campusmap.html`, with Leaflet next to it) reads the places inside the campus from
 // OpenStreetMap once and hands them to this controller; they are kept on disk, so searching
-// works offline afterwards.
+// works offline afterwards. The walking route comes from the FOSSGIS OSRM server (OpenStreetMap
+// data); when it cannot be reached a straight line and an estimate are shown instead.
+
+/// Lower-case, without accents, and with every way of writing "block" ("Blk", "Blk.", "Block",
+/// "blk4") written the same way, so "blk 4" and "block 4" find the same place.
+func campusSearchKey(_ text: String) -> String {
+    var key = text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    key = key.replacingOccurrences(
+        of: "(?<![a-z])(?:blk|block)s?\\.?(?![a-z])\\s*",
+        with: "block ",
+        options: .regularExpression
+    )
+    let words = key.split(whereSeparator: { $0.isWhitespace })
+    return words.joined(separator: " ")
+}
+
+private func campusWords(_ key: String) -> [String] {
+    key.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+}
 
 struct CampusPlace {
     let id: String
@@ -19,23 +37,45 @@ struct CampusPlace {
     let detail: String
     let lat: Double
     let lng: Double
+    /// The name, other names and kind, in the form `campusSearchKey` gives.
+    let key: String
+    /// The name alone, in the same form.
+    let nameKey: String
+    /// The words of `key`, split at anything that is not a letter or a digit.
+    let words: [String]
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, let name = json["name"] as? String, !name.isEmpty,
               let lat = (json["lat"] as? NSNumber)?.doubleValue,
               let lng = (json["lng"] as? NSNumber)?.doubleValue
         else { return nil }
+        let alt = json["alt"] as? String ?? ""
+        let detail = json["detail"] as? String ?? ""
+        let key = campusSearchKey("\(name) \(alt) \(detail)")
         self.id = id
         self.name = name
-        self.alt = json["alt"] as? String ?? ""
-        self.detail = json["detail"] as? String ?? ""
+        self.alt = alt
+        self.detail = detail
         self.lat = lat
         self.lng = lng
+        self.key = key
+        self.nameKey = campusSearchKey(name)
+        self.words = campusWords(key)
     }
 
-    /// What a search looks at, lower-cased and without accents.
-    var haystack: String {
-        "\(name) \(alt) \(detail)".folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+    var coordinate: CLLocationCoordinate2D {
+        CLLocationCoordinate2D(latitude: lat, longitude: lng)
+    }
+
+    /// Every search word starts a word of the place ("4" finds Block 4 and Block 45, not Block 54),
+    /// or, for a word of three letters or more, sits inside one.
+    func matches(_ tokens: [String]) -> Bool {
+        tokens.allSatisfy { token in
+            if words.contains(where: { $0.hasPrefix(token) }) {
+                return true
+            }
+            return token.count >= 3 && token.contains(where: { $0.isLetter }) && key.contains(token)
+        }
     }
 }
 
@@ -58,18 +98,123 @@ private final class WeakScriptHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
+// MARK: - Looks shared by the cards over the map
+
+/// Every card over the map has the same corner radius and the same margin from the screen edge,
+/// so the search field, the matches, the route and the place card line up with each other.
+private let mapMargin: CGFloat = 16
+private let mapCorner: CGFloat = 24
+private let mapRow: CGFloat = 48
+
+/// A rounded card of blurred material (the lists and panels).
+private func makeMapPanel(_ style: UIBlurEffect.Style = .systemMaterial) -> UIVisualEffectView {
+    let panel = UIVisualEffectView(effect: UIBlurEffect(style: style))
+    panel.translatesAutoresizingMaskIntoConstraints = false
+    panel.clipsToBounds = true
+    panel.layer.cornerRadius = mapCorner
+    panel.layer.cornerCurve = .continuous
+    panel.layer.borderWidth = 0.5
+    panel.layer.borderColor = UIColor.separator.cgColor
+    return panel
+}
+
+/// The search field's capsule: the system glass on iOS 26, a blurred capsule before.
+private func makeMapCapsule() -> UIVisualEffectView {
+    let glass = LiquidGlass.makeEffect()
+    let capsule = UIVisualEffectView(effect: glass ?? UIBlurEffect(style: .systemThinMaterial))
+    capsule.translatesAutoresizingMaskIntoConstraints = false
+    var native = false
+    if glass != nil {
+        native = LiquidGlass.applyNativeCapsule(to: capsule)
+    }
+    if !native {
+        capsule.clipsToBounds = true
+        capsule.layer.cornerRadius = mapRow / 2
+        capsule.layer.cornerCurve = .continuous
+        capsule.layer.borderWidth = 0.5
+        capsule.layer.borderColor = UIColor.separator.cgColor
+    }
+    return capsule
+}
+
+/// A text field whose clear button keeps clear of a rounded edge.
+private final class CampusField: UITextField {
+    override func clearButtonRect(forBounds bounds: CGRect) -> CGRect {
+        var rect = super.clearButtonRect(forBounds: bounds)
+        rect.origin.x -= 6
+        return rect
+    }
+}
+
+/// An end of a route: a place on the campus, or (nil) wherever the student is.
+private struct RouteEnd {
+    var place: CampusPlace?
+
+    var title: String {
+        place?.name ?? "My location"
+    }
+}
+
+private struct WalkingRoute {
+    /// [longitude, latitude] pairs, as GeoJSON gives them.
+    let line: [[Double]]
+    let meters: Double
+    let seconds: Double
+}
+
 final class CampusMapViewController: UIViewController, WKScriptMessageHandler, WKNavigationDelegate,
-    CLLocationManagerDelegate, UISearchBarDelegate
+    CLLocationManagerDelegate, UITextFieldDelegate
 {
+    private enum Target {
+        case search
+        case from
+        case to
+    }
+
     private let webView: WKWebView
     private let locationManager = CLLocationManager()
     private let locateButton = ScannerGlassButton(symbol: "location.fill", adaptive: true)
+    private let cancelButton = ScannerGlassButton(symbol: "xmark", adaptive: true)
     private let results = CampusSearchResultsController()
-    /// The search field floats over the top of the map, in plain sight. (The system search
-    /// controller puts its field at the bottom of the screen on iOS 26, behind the tab bar.)
-    private let searchBar = UISearchBar()
-    private let searchCard = UIVisualEffectView(effect: UIBlurEffect(style: .systemThinMaterial))
+
+    // The search field floats over the top of the map, in plain sight. (The system search
+    // controller puts its field at the bottom of the screen on iOS 26, behind the tab bar.)
+    private let searchCard = makeMapCapsule()
+    private let searchField = CampusField()
+    private let resultsCard = makeMapPanel()
+
+    // The chosen place, with a way to get there.
+    private let placeCard = makeMapPanel(.systemThinMaterial)
+    private let placeTitle = UILabel()
+    private let placeDetail = UILabel()
+    private let directionsButton = UIButton(type: .system)
+    private let placeClose = UIButton(type: .system)
+
+    // Directions: where from, where to, and how long it takes.
+    private let routeCard = makeMapPanel(.systemThinMaterial)
+    private let fromField = CampusField()
+    private let toField = CampusField()
+    private let swapButton = UIButton(type: .system)
+    private let routeClose = UIButton(type: .system)
+    private let summaryLabel = UILabel()
+
+    private var searchTrailingFull: NSLayoutConstraint!
+    private var searchTrailingShort: NSLayoutConstraint!
+    private var resultsTopSearch: NSLayoutConstraint!
+    private var resultsTopRoute: NSLayoutConstraint!
+    private var resultsHeight: NSLayoutConstraint!
+
+    private var searching = false
     private var resultsShown = false
+    private var activeTarget = Target.search
+    private var selectedPlace: CampusPlace?
+    private var routeMode = false
+    private var routeFrom = RouteEnd(place: nil)
+    private var routeTo: RouteEnd?
+    private var routePending = false
+    private var routeToken = 0
+    private var routeTask: URLSessionDataTask?
+
     private var places: [CampusPlace] = []
     private var loadFailed = false
     private var pageReady = false
@@ -85,6 +230,13 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         super.init(nibName: nil, bundle: nil)
         title = "Campus Map"
         navigationItem.largeTitleDisplayMode = .never
+        navigationItem.rightBarButtonItem = UIBarButtonItem(
+            image: UIImage(systemName: "arrow.triangle.turn.up.right.diamond.fill"),
+            style: .plain,
+            target: self,
+            action: #selector(directionsTapped)
+        )
+        navigationItem.rightBarButtonItem?.accessibilityLabel = "Directions"
         content.add(WeakScriptHandler(self), name: "np")
         content.addUserScript(
             WKUserScript(source: CampusMapViewController.cacheScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -96,6 +248,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     }
 
     deinit {
+        routeTask?.cancel()
         locationManager.stopUpdatingLocation()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "np")
     }
@@ -155,61 +308,17 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
 
-            locateButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            locateButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -16),
+            locateButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -mapMargin),
+            locateButton.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -mapMargin),
             locateButton.widthAnchor.constraint(equalToConstant: 54),
             locateButton.heightAnchor.constraint(equalToConstant: 54),
         ])
 
-        // The search field, a rounded blurred card just under the navigation bar.
-        searchCard.translatesAutoresizingMaskIntoConstraints = false
-        searchCard.clipsToBounds = true
-        searchCard.layer.cornerRadius = 24
-        searchCard.layer.cornerCurve = .continuous
-        searchBar.translatesAutoresizingMaskIntoConstraints = false
-        searchBar.searchBarStyle = .minimal
-        searchBar.placeholder = "Search Ngee Ann campus"
-        searchBar.autocapitalizationType = .none
-        searchBar.autocorrectionType = .no
-        searchBar.returnKeyType = .search
-        searchBar.delegate = self
-        searchCard.contentView.addSubview(searchBar)
-        view.addSubview(searchCard)
-
-        // The matches, a card of its own under the field while searching.
-        addChild(results)
-        let resultsView: UIView = results.view
-        resultsView.translatesAutoresizingMaskIntoConstraints = false
-        resultsView.clipsToBounds = true
-        resultsView.layer.cornerRadius = 20
-        resultsView.layer.cornerCurve = .continuous
-        resultsView.alpha = 0
-        resultsView.isHidden = true
-        view.addSubview(resultsView)
-        results.didMove(toParent: self)
-        results.onPick = { [weak self] place in self?.select(place) }
-
-        NSLayoutConstraint.activate([
-            searchCard.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
-            searchCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 16),
-            searchCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -16),
-            searchCard.heightAnchor.constraint(equalToConstant: 48),
-
-            searchBar.topAnchor.constraint(equalTo: searchCard.contentView.topAnchor),
-            searchBar.bottomAnchor.constraint(equalTo: searchCard.contentView.bottomAnchor),
-            searchBar.leadingAnchor.constraint(equalTo: searchCard.contentView.leadingAnchor),
-            searchBar.trailingAnchor.constraint(equalTo: searchCard.contentView.trailingAnchor),
-
-            resultsView.topAnchor.constraint(equalTo: searchCard.bottomAnchor, constant: 8),
-            resultsView.leadingAnchor.constraint(equalTo: searchCard.leadingAnchor),
-            resultsView.trailingAnchor.constraint(equalTo: searchCard.trailingAnchor),
-            // Above the tab bar, and above the keyboard while typing: whichever is higher.
-            resultsView.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -8),
-            resultsView.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
-        ])
-        let resultsBottom = resultsView.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -8)
-        resultsBottom.priority = .defaultHigh
-        resultsBottom.isActive = true
+        buildPlaceCard()
+        buildResults()
+        buildSearch()
+        buildRoute()
+        applyStyle()
 
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
@@ -220,6 +329,239 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         }
     }
 
+    /// A field with a round icon at its left, the same size and look for every field on the map.
+    private func configure(_ field: CampusField, placeholder: String, symbol: String, tint: UIColor) {
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.placeholder = placeholder
+        field.font = UIFont.preferredFont(forTextStyle: .body)
+        field.textColor = .label
+        field.borderStyle = .none
+        field.backgroundColor = .clear
+        field.clearButtonMode = .whileEditing
+        field.returnKeyType = .search
+        field.autocapitalizationType = .none
+        field.autocorrectionType = .no
+        field.spellCheckingType = .no
+        field.delegate = self
+        field.addTarget(self, action: #selector(fieldChanged), for: .editingChanged)
+        let holder = UIView(frame: CGRect(x: 0, y: 0, width: 46, height: mapRow))
+        let icon = UIImageView(
+            image: UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold))
+        )
+        icon.tintColor = tint
+        icon.contentMode = .center
+        icon.frame = CGRect(x: 14, y: 0, width: 24, height: mapRow)
+        holder.addSubview(icon)
+        field.leftView = holder
+        field.leftViewMode = .always
+    }
+
+    private func buildSearch() {
+        configure(searchField, placeholder: "Search Ngee Ann campus", symbol: "magnifyingglass", tint: .secondaryLabel)
+        searchCard.contentView.addSubview(searchField)
+        view.addSubview(searchCard)
+
+        cancelButton.alpha = 0
+        cancelButton.isUserInteractionEnabled = false
+        cancelButton.accessibilityLabel = "Cancel search"
+        cancelButton.addTarget(self, action: #selector(cancelTapped), for: .touchUpInside)
+        view.addSubview(cancelButton)
+
+        let safe = view.safeAreaLayoutGuide
+        searchTrailingFull = searchCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -mapMargin)
+        searchTrailingShort = searchCard.trailingAnchor.constraint(equalTo: cancelButton.leadingAnchor, constant: -8)
+        NSLayoutConstraint.activate([
+            searchCard.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            searchCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: mapMargin),
+            searchCard.heightAnchor.constraint(equalToConstant: mapRow),
+            searchTrailingFull,
+
+            searchField.topAnchor.constraint(equalTo: searchCard.contentView.topAnchor),
+            searchField.bottomAnchor.constraint(equalTo: searchCard.contentView.bottomAnchor),
+            searchField.leadingAnchor.constraint(equalTo: searchCard.contentView.leadingAnchor),
+            searchField.trailingAnchor.constraint(equalTo: searchCard.contentView.trailingAnchor, constant: -4),
+
+            cancelButton.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -mapMargin),
+            cancelButton.centerYAnchor.constraint(equalTo: searchCard.centerYAnchor),
+            cancelButton.widthAnchor.constraint(equalToConstant: mapRow),
+            cancelButton.heightAnchor.constraint(equalToConstant: mapRow),
+        ])
+    }
+
+    private func buildResults() {
+        addChild(results)
+        let table: UIView = results.view
+        table.translatesAutoresizingMaskIntoConstraints = false
+        table.backgroundColor = .clear
+        resultsCard.contentView.addSubview(table)
+        resultsCard.alpha = 0
+        resultsCard.isHidden = true
+        view.addSubview(resultsCard)
+        results.didMove(toParent: self)
+        results.onPick = { [weak self] place in self?.pick(place) }
+
+        let safe = view.safeAreaLayoutGuide
+        resultsTopSearch = resultsCard.topAnchor.constraint(equalTo: searchCard.bottomAnchor, constant: 8)
+        resultsTopRoute = resultsCard.topAnchor.constraint(equalTo: routeCard.bottomAnchor, constant: 8)
+        // As tall as the matches are, up to the tab bar, or the keyboard while typing.
+        resultsHeight = resultsCard.heightAnchor.constraint(equalToConstant: 120)
+        resultsHeight.priority = UILayoutPriority(999)
+        NSLayoutConstraint.activate([
+            resultsTopSearch,
+            resultsCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: mapMargin),
+            resultsCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -mapMargin),
+            resultsCard.bottomAnchor.constraint(lessThanOrEqualTo: safe.bottomAnchor, constant: -8),
+            resultsCard.bottomAnchor.constraint(lessThanOrEqualTo: view.keyboardLayoutGuide.topAnchor, constant: -8),
+            resultsHeight,
+
+            table.topAnchor.constraint(equalTo: resultsCard.contentView.topAnchor),
+            table.bottomAnchor.constraint(equalTo: resultsCard.contentView.bottomAnchor),
+            table.leadingAnchor.constraint(equalTo: resultsCard.contentView.leadingAnchor),
+            table.trailingAnchor.constraint(equalTo: resultsCard.contentView.trailingAnchor),
+        ])
+    }
+
+    private func separator() -> UIView {
+        let line = UIView()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.backgroundColor = .separator
+        return line
+    }
+
+    private func buildRoute() {
+        configure(fromField, placeholder: "Start", symbol: "location.fill", tint: .systemBlue)
+        configure(toField, placeholder: "Where to?", symbol: "mappin.circle.fill", tint: .systemRed)
+
+        let symbols = UIImage.SymbolConfiguration(pointSize: 17, weight: .semibold)
+        swapButton.translatesAutoresizingMaskIntoConstraints = false
+        swapButton.setImage(UIImage(systemName: "arrow.up.arrow.down", withConfiguration: symbols), for: .normal)
+        swapButton.accessibilityLabel = "Swap start and destination"
+        swapButton.addTarget(self, action: #selector(swapTapped), for: .touchUpInside)
+        routeClose.translatesAutoresizingMaskIntoConstraints = false
+        routeClose.setImage(UIImage(systemName: "xmark", withConfiguration: symbols), for: .normal)
+        routeClose.tintColor = .secondaryLabel
+        routeClose.accessibilityLabel = "Close directions"
+        routeClose.addTarget(self, action: #selector(routeCloseTapped), for: .touchUpInside)
+
+        summaryLabel.translatesAutoresizingMaskIntoConstraints = false
+        summaryLabel.font = UIFont.preferredFont(forTextStyle: .subheadline)
+        summaryLabel.textColor = .secondaryLabel
+        summaryLabel.adjustsFontSizeToFitWidth = true
+        summaryLabel.minimumScaleFactor = 0.8
+        summaryLabel.text = "Choose where you are going."
+
+        let lineA = separator()
+        let lineB = separator()
+        let content = routeCard.contentView
+        [fromField, toField, lineA, lineB, summaryLabel, swapButton, routeClose].forEach { content.addSubview($0) }
+        routeCard.alpha = 0
+        routeCard.isHidden = true
+        view.addSubview(routeCard)
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            routeCard.topAnchor.constraint(equalTo: safe.topAnchor, constant: 8),
+            routeCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: mapMargin),
+            routeCard.trailingAnchor.constraint(equalTo: safe.trailingAnchor, constant: -mapMargin),
+
+            fromField.topAnchor.constraint(equalTo: content.topAnchor),
+            fromField.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            fromField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -52),
+            fromField.heightAnchor.constraint(equalToConstant: mapRow),
+
+            lineA.topAnchor.constraint(equalTo: fromField.bottomAnchor),
+            lineA.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 46),
+            lineA.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -mapMargin),
+            lineA.heightAnchor.constraint(equalToConstant: 0.5),
+
+            toField.topAnchor.constraint(equalTo: lineA.bottomAnchor),
+            toField.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+            toField.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -52),
+            toField.heightAnchor.constraint(equalToConstant: mapRow),
+
+            lineB.topAnchor.constraint(equalTo: toField.bottomAnchor),
+            lineB.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: mapMargin),
+            lineB.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -mapMargin),
+            lineB.heightAnchor.constraint(equalToConstant: 0.5),
+
+            summaryLabel.topAnchor.constraint(equalTo: lineB.bottomAnchor),
+            summaryLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: mapMargin),
+            summaryLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -mapMargin),
+            summaryLabel.heightAnchor.constraint(equalToConstant: 36),
+            summaryLabel.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+
+            routeClose.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6),
+            routeClose.centerYAnchor.constraint(equalTo: fromField.centerYAnchor),
+            routeClose.widthAnchor.constraint(equalToConstant: 44),
+            routeClose.heightAnchor.constraint(equalToConstant: 44),
+
+            swapButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -6),
+            swapButton.centerYAnchor.constraint(equalTo: toField.centerYAnchor),
+            swapButton.widthAnchor.constraint(equalToConstant: 44),
+            swapButton.heightAnchor.constraint(equalToConstant: 44),
+        ])
+    }
+
+    private func buildPlaceCard() {
+        placeTitle.translatesAutoresizingMaskIntoConstraints = false
+        placeTitle.font = UIFont.preferredFont(forTextStyle: .headline)
+        placeTitle.textColor = .label
+        placeDetail.translatesAutoresizingMaskIntoConstraints = false
+        placeDetail.font = UIFont.preferredFont(forTextStyle: .subheadline)
+        placeDetail.textColor = .secondaryLabel
+
+        directionsButton.translatesAutoresizingMaskIntoConstraints = false
+        directionsButton.addTarget(self, action: #selector(directionsTapped), for: .touchUpInside)
+        directionsButton.accessibilityLabel = "Directions"
+
+        placeClose.translatesAutoresizingMaskIntoConstraints = false
+        placeClose.setImage(
+            UIImage(systemName: "xmark.circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .regular)),
+            for: .normal
+        )
+        placeClose.tintColor = .tertiaryLabel
+        placeClose.accessibilityLabel = "Clear the chosen place"
+        placeClose.addTarget(self, action: #selector(placeCloseTapped), for: .touchUpInside)
+
+        let content = placeCard.contentView
+        [placeTitle, placeDetail, directionsButton, placeClose].forEach { content.addSubview($0) }
+        placeCard.alpha = 0
+        placeCard.isHidden = true
+        view.addSubview(placeCard)
+
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            placeCard.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: mapMargin),
+            placeCard.trailingAnchor.constraint(equalTo: locateButton.leadingAnchor, constant: -12),
+            placeCard.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -mapMargin),
+
+            placeTitle.topAnchor.constraint(equalTo: content.topAnchor, constant: 16),
+            placeTitle.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 18),
+            placeTitle.trailingAnchor.constraint(equalTo: placeClose.leadingAnchor, constant: -8),
+
+            placeDetail.topAnchor.constraint(equalTo: placeTitle.bottomAnchor, constant: 2),
+            placeDetail.leadingAnchor.constraint(equalTo: placeTitle.leadingAnchor),
+            placeDetail.trailingAnchor.constraint(equalTo: placeTitle.trailingAnchor),
+
+            placeClose.topAnchor.constraint(equalTo: content.topAnchor, constant: 10),
+            placeClose.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -10),
+            placeClose.widthAnchor.constraint(equalToConstant: 32),
+            placeClose.heightAnchor.constraint(equalToConstant: 32),
+
+            directionsButton.topAnchor.constraint(equalTo: placeDetail.bottomAnchor, constant: 12),
+            directionsButton.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 14),
+            directionsButton.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -14),
+            directionsButton.heightAnchor.constraint(equalToConstant: 44),
+            directionsButton.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -14),
+        ])
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        // A keyboard left behind by the page this one was opened from has no field here.
+        dismissKeyboard()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         startLocation()
@@ -227,6 +569,8 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // Going back must take the keyboard with it, even when the field was never left.
+        dismissKeyboard()
         if isMovingFromParent || navigationController == nil {
             locationManager.stopUpdatingLocation()
         }
@@ -235,6 +579,13 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
         pushInsets()
+    }
+
+    /// Put the keyboard away, whichever view of the app it belongs to.
+    private func dismissKeyboard() {
+        view.endEditing(true)
+        view.window?.endEditing(true)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     /// The attribution and messages in the page stay clear of the tab bar.
@@ -267,6 +618,9 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         guard let location = locations.last, location.horizontalAccuracy >= 0 else { return }
         lastLocation = location
         sendLocation(location)
+        if routeMode && routePending {
+            requestRoute()
+        }
     }
 
     func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -334,106 +688,477 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         }
     }
 
-    // MARK: Search
+    // MARK: Search fields
 
-    func searchBarTextDidBeginEditing(_ searchBar: UISearchBar) {
-        searchBar.setShowsCancelButton(true, animated: true)
-        showResults(true)
+    private func target(of textField: UITextField) -> Target {
+        if textField === fromField { return .from }
+        if textField === toField { return .to }
+        return .search
+    }
+
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        let kind = target(of: textField)
+        activeTarget = kind
+        positionResults(forRoute: kind != .search)
+        if kind == .search {
+            setSearching(true)
+        }
         if places.isEmpty {
             loadFailed = false
             webView.evaluateJavaScript("window.npReload && window.npReload()", completionHandler: nil)
         }
+        showResults(true)
         refreshResults()
+        // What is there is replaced by the first letter typed.
+        DispatchQueue.main.async { textField.selectAll(nil) }
     }
 
-    func searchBar(_ searchBar: UISearchBar, textDidChange searchText: String) {
-        refreshResults()
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        // A route field that was left without a pick shows its place again.
+        switch target(of: textField) {
+        case .from:
+            fromField.text = routeFrom.title
+        case .to:
+            toField.text = routeTo?.title ?? ""
+        case .search:
+            break
+        }
     }
 
-    func searchBarSearchButtonClicked(_ searchBar: UISearchBar) {
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         // The keyboard goes; the matches stay to be picked from.
-        searchBar.resignFirstResponder()
+        textField.resignFirstResponder()
+        return true
     }
 
-    func searchBarCancelButtonClicked(_ searchBar: UISearchBar) {
-        searchBar.text = ""
-        searchBar.setShowsCancelButton(false, animated: true)
-        searchBar.resignFirstResponder()
+    func textFieldShouldClear(_ textField: UITextField) -> Bool {
+        DispatchQueue.main.async { [weak self] in self?.refreshResults() }
+        return true
+    }
+
+    @objc private func fieldChanged() {
+        refreshResults()
+    }
+
+    /// The cancel circle appears at the right of the field while searching.
+    private func setSearching(_ on: Bool) {
+        guard on != searching else { return }
+        searching = on
+        if on {
+            searchTrailingFull.isActive = false
+            searchTrailingShort.isActive = true
+        } else {
+            searchTrailingShort.isActive = false
+            searchTrailingFull.isActive = true
+        }
+        cancelButton.isUserInteractionEnabled = on
+        UIView.animate(withDuration: 0.25, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+            self.cancelButton.alpha = on ? 1 : 0
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    @objc private func cancelTapped() {
+        Haptics.light()
+        dismissKeyboard()
+        searchField.text = selectedPlace?.name ?? ""
         showResults(false)
+        setSearching(false)
     }
 
-    private func showResults(_ show: Bool) {
-        guard show != resultsShown else { return }
-        resultsShown = show
-        let resultsView: UIView = results.view
+    /// The matches sit under the search field, or under the route card while it is open.
+    private func positionResults(forRoute route: Bool) {
+        guard resultsTopRoute.isActive != route else { return }
+        if route {
+            resultsTopSearch.isActive = false
+            resultsTopRoute.isActive = true
+        } else {
+            resultsTopRoute.isActive = false
+            resultsTopSearch.isActive = true
+        }
+    }
+
+    private func fade(_ card: UIView, in show: Bool) {
         if show {
-            resultsView.isHidden = false
+            card.isHidden = false
         }
         UIView.animate(
             withDuration: 0.2, delay: 0, options: [.curveEaseOut, .allowUserInteraction],
-            animations: { resultsView.alpha = show ? 1 : 0 },
-            completion: { [weak self] _ in
-                if self?.resultsShown == false {
-                    resultsView.isHidden = true
+            animations: { card.alpha = show ? 1 : 0 },
+            completion: { _ in
+                if !show && card.alpha == 0 {
+                    card.isHidden = true
                 }
             }
         )
     }
 
+    private func showResults(_ show: Bool) {
+        guard show != resultsShown else { return }
+        resultsShown = show
+        fade(resultsCard, in: show)
+    }
+
+    /// What the field being typed in says; a route field that still shows its place lists everything.
+    private func currentQuery() -> String {
+        switch activeTarget {
+        case .search:
+            return searchField.text ?? ""
+        case .from:
+            let text = fromField.text ?? ""
+            return text == routeFrom.title ? "" : text
+        case .to:
+            let text = toField.text ?? ""
+            return text == (routeTo?.title ?? "") ? "" : text
+        }
+    }
+
     private func refreshResults() {
-        let query = searchBar.text ?? ""
-        results.show(matches: matches(for: query), query: query, hasPlaces: !places.isEmpty, failed: loadFailed)
+        let query = currentQuery()
+        var entries: [CampusPlace?] = matches(for: query).map { Optional($0) }
+        if routeMode {
+            let key = campusSearchKey(query)
+            if key.isEmpty || "my location".contains(key) {
+                entries.insert(nil, at: 0)
+            }
+        }
+        results.show(entries: entries, query: query, hasPlaces: !places.isEmpty, failed: loadFailed)
+        updateResultsHeight()
     }
 
+    private func updateResultsHeight() {
+        resultsHeight.constant = max(results.contentHeight, 96)
+    }
+
+    /// The places that fit the words typed: "blk 4" and "block 4" are the same search.
     private func matches(for query: String) -> [CampusPlace] {
-        let folded = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        let tokens = folded.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        let key = campusSearchKey(query)
+        let tokens = campusWords(key)
+        let ordered: [CampusPlace]
         if tokens.isEmpty {
-            return Array(places.prefix(60))
+            ordered = places.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        } else {
+            func score(_ place: CampusPlace) -> Int {
+                if place.nameKey == key { return 0 }
+                if place.nameKey.hasPrefix(key) { return 1 }
+                if place.words.first?.hasPrefix(tokens[0]) == true { return 2 }
+                return 3
+            }
+            let found = places.filter { $0.matches(tokens) }
+            ordered = found.sorted { left, right in
+                let a = score(left)
+                let b = score(right)
+                if a != b { return a < b }
+                return left.name.localizedStandardCompare(right.name) == .orderedAscending
+            }
         }
-        let found = places.filter { place in
-            let text = place.haystack
-            return tokens.allSatisfy { text.contains($0) }
+        // The same building named twice in the map data (Blk 4 and Block 4) is listed once.
+        var kept: [CampusPlace] = []
+        var byName: [String: [CampusPlace]] = [:]
+        for place in ordered {
+            let twins = byName[place.nameKey] ?? []
+            let isTwin = twins.contains { abs($0.lat - place.lat) < 0.0008 && abs($0.lng - place.lng) < 0.0008 }
+            if isTwin { continue }
+            byName[place.nameKey, default: []].append(place)
+            kept.append(place)
+            if kept.count == 60 { break }
         }
-        // Names that start with the search come first.
-        let ranked = found.sorted { left, right in
-            let a = left.haystack.hasPrefix(tokens[0])
-            let b = right.haystack.hasPrefix(tokens[0])
-            if a != b { return a }
-            return left.name.localizedCaseInsensitiveCompare(right.name) == .orderedAscending
-        }
-        return Array(ranked.prefix(60))
+        return kept
     }
 
-    private func select(_ place: CampusPlace) {
+    /// A match was tapped: the place to look at, or an end of the route (nil is "My location").
+    private func pick(_ place: CampusPlace?) {
         Haptics.light()
-        searchBar.text = place.name
-        searchBar.setShowsCancelButton(false, animated: true)
-        searchBar.resignFirstResponder()
+        if routeMode {
+            switch activeTarget {
+            case .from:
+                routeFrom = RouteEnd(place: place)
+            case .to, .search:
+                routeTo = RouteEnd(place: place)
+            }
+            syncRouteFields()
+            dismissKeyboard()
+            showResults(false)
+            requestRoute()
+            return
+        }
+        guard let place else { return }
+        selectedPlace = place
+        searchField.text = place.name
+        dismissKeyboard()
         showResults(false)
-        // Ids are made by the page (a letter and digits); anything else is not sent.
+        setSearching(false)
+        updatePlaceCard()
+        if let script = focusScript(for: place, quiet: false) {
+            webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+    }
+
+    /// Ids are made by the page (a letter and digits); anything else is not sent.
+    private func focusScript(for place: CampusPlace, quiet: Bool) -> String? {
         let safe = place.id.filter { $0.isLetter || $0.isNumber }
-        guard safe == place.id else { return }
-        webView.evaluateJavaScript("window.npFocus && window.npFocus('\(safe)')", completionHandler: nil)
+        guard safe == place.id else { return nil }
+        return "window.npFocus && window.npFocus('\(safe)', \(quiet))"
+    }
+
+    // MARK: Place card
+
+    private func updatePlaceCard() {
+        guard let place = selectedPlace, !routeMode else {
+            fade(placeCard, in: false)
+            return
+        }
+        placeTitle.text = place.name
+        placeDetail.text = place.detail.isEmpty ? "Ngee Ann campus" : place.detail
+        fade(placeCard, in: true)
+    }
+
+    @objc private func placeCloseTapped() {
+        Haptics.light()
+        selectedPlace = nil
+        searchField.text = ""
+        updatePlaceCard()
+        webView.evaluateJavaScript("window.npClearPin && window.npClearPin()", completionHandler: nil)
+    }
+
+    // MARK: Directions
+
+    @objc private func directionsTapped() {
+        guard !routeMode else { return }
+        Haptics.light()
+        enterRoute(to: selectedPlace)
+    }
+
+    @objc private func routeCloseTapped() {
+        Haptics.light()
+        exitRoute()
+    }
+
+    @objc private func swapTapped() {
+        guard routeMode, let to = routeTo else { return }
+        Haptics.light()
+        let from = routeFrom
+        routeFrom = to
+        routeTo = from
+        syncRouteFields()
+        dismissKeyboard()
+        showResults(false)
+        requestRoute()
+    }
+
+    private func syncRouteFields() {
+        fromField.text = routeFrom.title
+        toField.text = routeTo?.title ?? ""
+    }
+
+    private func setSummary(_ text: String) {
+        summaryLabel.text = text
+    }
+
+    private func enterRoute(to place: CampusPlace?) {
+        routeMode = true
+        routeFrom = RouteEnd(place: nil)
+        routeTo = place.map { RouteEnd(place: $0) }
+        syncRouteFields()
+        navigationItem.rightBarButtonItem?.isEnabled = false
+        dismissKeyboard()
+        showResults(false)
+        setSearching(false)
+        updatePlaceCard()
+        fade(searchCard, in: false)
+        fade(routeCard, in: true)
+        if routeTo == nil {
+            setSummary("Choose where you are going.")
+            activeTarget = .to
+            toField.becomeFirstResponder()
+        } else {
+            requestRoute()
+        }
+    }
+
+    private func exitRoute() {
+        guard routeMode else { return }
+        routeMode = false
+        routeTask?.cancel()
+        routeTask = nil
+        routeToken += 1
+        routePending = false
+        webView.evaluateJavaScript("window.npClearRoute && window.npClearRoute()", completionHandler: nil)
+        dismissKeyboard()
+        showResults(false)
+        positionResults(forRoute: false)
+        fade(routeCard, in: false)
+        fade(searchCard, in: true)
+        navigationItem.rightBarButtonItem?.isEnabled = true
+        if let place = selectedPlace, let script = focusScript(for: place, quiet: true) {
+            webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+        updatePlaceCard()
+    }
+
+    private func coordinate(of end: RouteEnd) -> CLLocationCoordinate2D? {
+        if let place = end.place {
+            return place.coordinate
+        }
+        return lastLocation?.coordinate
+    }
+
+    private func requestRoute() {
+        routeTask?.cancel()
+        routeTask = nil
+        routeToken += 1
+        let token = routeToken
+        webView.evaluateJavaScript("window.npClearRoute && window.npClearRoute()", completionHandler: nil)
+        guard let to = routeTo else {
+            routePending = false
+            setSummary("Choose where you are going.")
+            return
+        }
+        guard let start = coordinate(of: routeFrom), let end = coordinate(of: to) else {
+            routePending = true
+            setSummary("Waiting for your location…")
+            return
+        }
+        routePending = false
+        let apart = CLLocation(latitude: start.latitude, longitude: start.longitude)
+            .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
+        if apart < 8 {
+            setSummary("You are already there.")
+            return
+        }
+        setSummary("Finding the way…")
+
+        let path = String(
+            format: "https://routing.openstreetmap.de/routed-foot/route/v1/foot/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+            start.longitude, start.latitude, end.longitude, end.latitude
+        )
+        guard let url = URL(string: path) else {
+            showRoute(nil, start: start, end: end)
+            return
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+        request.setValue("NPGo-iOS", forHTTPHeaderField: "User-Agent")
+        let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            var parsed: WalkingRoute?
+            if error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200, let data {
+                parsed = CampusMapViewController.parseRoute(data)
+            }
+            let found = parsed
+            DispatchQueue.main.async {
+                guard let self, self.routeMode, token == self.routeToken else { return }
+                self.showRoute(found, start: start, end: end)
+            }
+        }
+        routeTask = task
+        task.resume()
+    }
+
+    private static func parseRoute(_ data: Data) -> WalkingRoute? {
+        guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              (json["code"] as? String) == "Ok",
+              let route = (json["routes"] as? [[String: Any]])?.first,
+              let geometry = route["geometry"] as? [String: Any],
+              let line = geometry["coordinates"] as? [[Double]], line.count >= 2,
+              let meters = (route["distance"] as? NSNumber)?.doubleValue,
+              let seconds = (route["duration"] as? NSNumber)?.doubleValue
+        else { return nil }
+        return WalkingRoute(line: line, meters: meters, seconds: seconds)
+    }
+
+    private func showRoute(_ route: WalkingRoute?, start: CLLocationCoordinate2D, end: CLLocationCoordinate2D) {
+        let line: [[Double]]
+        let meters: Double
+        let seconds: Double
+        let estimate: Bool
+        if let route {
+            line = route.line
+            meters = route.meters
+            seconds = route.seconds
+            estimate = false
+        } else {
+            // No walking route to be had: a straight line and a walking pace of 1.3 m/s.
+            line = [[start.longitude, start.latitude], [end.longitude, end.latitude]]
+            meters = CLLocation(latitude: start.latitude, longitude: start.longitude)
+                .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
+            seconds = meters / 1.3
+            estimate = true
+        }
+        setSummary(describe(meters: meters, seconds: seconds, estimate: estimate))
+
+        view.layoutIfNeeded()
+        var options: [String: Any] = [
+            "dashed": estimate,
+            "top": Int(routeCard.frame.maxY) + 12,
+            "bottom": Int(max(0, view.bounds.height - locateButton.frame.minY)) + 8,
+            "end": [end.latitude, end.longitude],
+            "endName": routeTo?.title ?? "",
+        ]
+        if routeFrom.place != nil {
+            options["start"] = [start.latitude, start.longitude]
+            options["startName"] = routeFrom.title
+        }
+        guard JSONSerialization.isValidJSONObject(line), JSONSerialization.isValidJSONObject(options),
+              let lineData = try? JSONSerialization.data(withJSONObject: line),
+              let optionData = try? JSONSerialization.data(withJSONObject: options),
+              let lineText = String(data: lineData, encoding: .utf8),
+              let optionText = String(data: optionData, encoding: .utf8)
+        else { return }
+        webView.evaluateJavaScript("window.npRoute && window.npRoute(\(lineText), \(optionText))", completionHandler: nil)
+    }
+
+    private func describe(meters: Double, seconds: Double, estimate: Bool) -> String {
+        let minutes = max(1, Int((seconds / 60).rounded()))
+        let time = minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
+        let distance = meters < 1000 ? "\(Int(meters.rounded())) m" : String(format: "%.1f km", meters / 1000)
+        return estimate ? "About \(time) · \(distance) · straight line" : "\(time) walk · \(distance)"
     }
 
     // MARK: Look
 
     func applyStyle() {
-        let theme = NativeSettings.shared.theme
         guard isViewLoaded else { return }
+        let theme = NativeSettings.shared.theme
         view.backgroundColor = theme.background
         webView.backgroundColor = theme.background
         results.applyStyle()
+        [searchField, fromField, toField].forEach { $0.tintColor = theme.primary }
+        swapButton.tintColor = theme.primary
+
+        var configuration = UIButton.Configuration.filled()
+        configuration.title = "Directions"
+        configuration.image = UIImage(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+        configuration.imagePadding = 8
+        configuration.cornerStyle = .capsule
+        configuration.baseBackgroundColor = theme.primary
+        configuration.baseForegroundColor = CampusMapViewController.readableText(on: theme.primary)
+        directionsButton.configuration = configuration
+    }
+
+    /// White on a dark colour, black on a light one.
+    private static func readableText(on color: UIColor) -> UIColor {
+        var red: CGFloat = 0
+        var green: CGFloat = 0
+        var blue: CGFloat = 0
+        var alpha: CGFloat = 0
+        guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return .white }
+        let luminance = 0.2126 * red + 0.7152 * green + 0.0722 * blue
+        return luminance > 0.62 ? .black : .white
     }
 }
 
 // MARK: - Search results
 
 final class CampusSearchResultsController: UITableViewController {
-    var onPick: ((CampusPlace) -> Void)?
-    private var items: [CampusPlace] = []
+    /// A place, or (nil) "My location" at the top of a route's list.
+    var onPick: ((CampusPlace?) -> Void)?
+    private var items: [CampusPlace?] = []
     private let message = UILabel()
+    private static let rowHeight: CGFloat = 60
+
+    /// How tall the list is when every match is shown (every row is the same height).
+    var contentHeight: CGFloat {
+        CGFloat(items.count) * CampusSearchResultsController.rowHeight
+    }
 
     init() {
         super.init(style: .plain)
@@ -447,6 +1172,8 @@ final class CampusSearchResultsController: UITableViewController {
         super.viewDidLoad()
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "place")
         tableView.keyboardDismissMode = .onDrag
+        tableView.rowHeight = CampusSearchResultsController.rowHeight
+        tableView.separatorInset = UIEdgeInsets(top: 0, left: 62, bottom: 0, right: 0)
         message.textAlignment = .center
         message.numberOfLines = 0
         message.font = UIFont.preferredFont(forTextStyle: .subheadline)
@@ -457,11 +1184,13 @@ final class CampusSearchResultsController: UITableViewController {
 
     func applyStyle() {
         guard isViewLoaded else { return }
-        tableView.backgroundColor = NativeSettings.shared.theme.background
+        // The card behind is the material; the list itself is see-through.
+        tableView.backgroundColor = .clear
+        tableView.reloadData()
     }
 
-    func show(matches: [CampusPlace], query: String, hasPlaces: Bool, failed: Bool) {
-        items = matches
+    func show(entries: [CampusPlace?], query: String, hasPlaces: Bool, failed: Bool) {
+        items = entries
         if !items.isEmpty {
             message.text = nil
         } else if failed {
@@ -482,14 +1211,20 @@ final class CampusSearchResultsController: UITableViewController {
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "place", for: indexPath)
-        let place = items[indexPath.row]
         var content = cell.defaultContentConfiguration()
-        content.text = place.name
-        content.secondaryText = place.detail.isEmpty ? nil : place.detail
-        content.image = UIImage(systemName: "mappin.circle.fill")
-        content.imageProperties.tintColor = NativeSettings.shared.theme.primary
+        if let place = items[indexPath.row] {
+            content.text = place.name
+            content.secondaryText = place.detail.isEmpty ? nil : place.detail
+            content.image = UIImage(systemName: "mappin.circle.fill")
+            content.imageProperties.tintColor = NativeSettings.shared.theme.primary
+        } else {
+            content.text = "My location"
+            content.secondaryText = "Where you are now"
+            content.image = UIImage(systemName: "location.circle.fill")
+            content.imageProperties.tintColor = .systemBlue
+        }
         cell.contentConfiguration = content
-        cell.backgroundColor = NativeSettings.shared.theme.surface
+        cell.backgroundColor = .clear
         return cell
     }
 

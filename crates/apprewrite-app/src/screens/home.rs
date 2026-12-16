@@ -113,12 +113,14 @@ fn next_up(
             (fill, prefix, strong, strong.gamma_multiply(0.78))
         }
     };
+    // Where the countdown ends, so the scan button can sit level with it.
+    let mut timer_bottom: Option<f32> = None;
     let card = theme::hero_frame()
-        .inner_margin(egui::Margin::symmetric(18, 18))
+        .inner_margin(egui::Margin::symmetric(CARD_MARGIN as i8, CARD_MARGIN as i8))
         .fill(fill)
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            ui.set_min_height(138.0);
+            ui.set_min_height(CARD_MIN_HEIGHT);
             let date = if class.date == today {
                 String::new()
             } else {
@@ -131,7 +133,11 @@ fn next_up(
             );
             ui.add_space(3.0);
             // The title and place stop short of the round scan button, bottom right.
-            let reserve = if mark == Some(AttendanceRowKind::Attended) { 0.0 } else { SCAN_BUTTON * 0.5 };
+            let reserve = if mark == Some(AttendanceRowKind::Attended) {
+                0.0
+            } else {
+                SCAN_BUTTON + SCAN_GAP
+            };
             ui.scope(|ui| {
                 ui.set_max_width((ui.available_width() - reserve).max(40.0));
                 widgets::truncated_text(ui, &class.subject, theme::font_bold(24.0), strong);
@@ -150,11 +156,12 @@ fn next_up(
                             .font(theme::font_semi(11.0))
                             .color(soft),
                     );
-                    ui.label(
+                    let timer = ui.label(
                         egui::RichText::new(countdown)
                             .font(theme::font_bold(18.0))
                             .color(strong),
                     );
+                    timer_bottom = Some(timer.rect.bottom());
                     // Keep the seconds live while the screen is idle.
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_secs(1));
@@ -174,17 +181,33 @@ fn next_up(
     if mark == Some(AttendanceRowKind::Attended) {
         return (false, tap.clicked());
     }
-    let size = Vec2::splat(SCAN_BUTTON);
-    let rect = egui::Rect::from_min_size(
-        card.response.rect.right_bottom() - size - Vec2::splat(16.0),
-        size,
-    );
+    let rect = scan_button_rect(card.response.rect, timer_bottom);
     let scan = widgets::scan_button(ui, rect);
     (scan, tap.clicked() && !scan)
 }
 
+/// Where the round scan button goes: the card's bottom right corner, inside the same margin as
+/// the text, with its bottom level with the countdown's numbers (or with the card's text
+/// margin when there is no countdown).
+fn scan_button_rect(card: egui::Rect, timer_bottom: Option<f32>) -> egui::Rect {
+    let size = Vec2::splat(SCAN_BUTTON);
+    let level = timer_bottom.map_or(card.bottom() - CARD_MARGIN, |bottom| bottom - TIMER_DESCENT);
+    // Never above the card's own top margin, whatever the text above it takes.
+    let bottom = level.max(card.top() + CARD_MARGIN * 0.75 + size.y);
+    let right = card.right() - CARD_MARGIN;
+    egui::Rect::from_min_size(egui::pos2(right - size.x, bottom - size.y), size)
+}
+
 /// Diameter of the round scan button on the class card.
-const SCAN_BUTTON: f32 = 88.0;
+const SCAN_BUTTON: f32 = 104.0;
+/// Space kept between the title and the scan button.
+const SCAN_GAP: f32 = 10.0;
+/// Margin inside the class card.
+const CARD_MARGIN: f32 = 18.0;
+/// The card is at least tall enough for the scan button beside the title.
+const CARD_MIN_HEIGHT: f32 = 118.0;
+/// The part of the countdown's line below its numbers, so the button's bottom meets the digits.
+const TIMER_DESCENT: f32 = 3.0;
 
 /// Compact countdown to the next class; days and hours only appear when non-zero.
 fn countdown_text(class: &UiClass, now: chrono::DateTime<Local>) -> Option<String> {
@@ -372,6 +395,20 @@ mod tests {
         assert_eq!(shortened_name("  Kenny  Wong  "), "Kenny Wong");
         assert_eq!(shortened_name("  TAN   WEI  MING  "), "WEI MING");
         assert_eq!(shortened_name(""), "");
+    }
+
+    #[test]
+    fn the_scan_button_sits_bottom_right_level_with_the_countdown() {
+        let card = egui::Rect::from_min_size(egui::pos2(16.0, 100.0), egui::vec2(361.0, 140.0));
+        let rect = scan_button_rect(card, Some(231.0));
+        assert_eq!(rect.size(), egui::Vec2::splat(SCAN_BUTTON));
+        assert_eq!(rect.right(), card.right() - CARD_MARGIN, "inside the text margin");
+        assert_eq!(rect.bottom(), 231.0 - TIMER_DESCENT, "level with the numbers");
+        // No countdown: level with the card's bottom text margin.
+        assert_eq!(scan_button_rect(card, None).bottom(), card.bottom() - CARD_MARGIN);
+        // A short card never pushes the button above its own top margin.
+        let short = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(361.0, 90.0));
+        assert!(scan_button_rect(short, Some(80.0)).top() >= short.top());
     }
 
     #[test]
