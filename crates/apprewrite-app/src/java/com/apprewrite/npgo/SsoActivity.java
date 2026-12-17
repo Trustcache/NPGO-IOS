@@ -99,6 +99,12 @@ public class SsoActivity extends Activity {
 
     private WebView webView;
     private TextView errorView;
+    /**
+     * The page has gone to a site other than NPGo's (Microsoft). The NPGo site gives an
+     * `nr2Users` cookie to anyone who opens it, signed in or not, so the cookie alone proves
+     * nothing; without a greeting, a session is adopted only after this round trip.
+     */
+    private boolean leftSite;
     /** A completion path has claimed the hand-off; further probes are moot. */
     private boolean delivered;
     /** A native terminal result (session or cancellation) has been reported. */
@@ -671,9 +677,9 @@ public class SsoActivity extends Activity {
                             urlIsLogin, true, false);
                     return;
                 }
-                if (hasSessionCookie && attempt >= AUTH_PROBE_SETTLE_ATTEMPTS) {
-                    // Fresh session without a rendered greeting: adopt with
-                    // the Rust fallback name instead of waiting out the budget.
+                if (hasSessionCookie && leftSite && attempt >= AUTH_PROBE_SETTLE_ATTEMPTS) {
+                    // Session that has been through Microsoft, without a rendered greeting:
+                    // adopt with the Rust fallback name instead of waiting out the budget.
                     adoptProbedName("session cookie", null,
                             urlIsLogin, false, false);
                     return;
@@ -951,10 +957,19 @@ public class SsoActivity extends Activity {
         MainActivity.deliverSsoCancelled();
     }
 
+    /** Remember that the page has been to a web site other than NPGo's. */
+    private void noteIfOffSite(String url) {
+        if (url != null && (url.startsWith("https://") || url.startsWith("http://"))
+                && !isNpgoSite(url)) {
+            leftSite = true;
+        }
+    }
+
     private final class SsoWebViewClient extends WebViewClient {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, String url) {
             Log.i("NPGoSSO", "nav=" + url);
+            noteIfOffSite(url);
             return intercept(url);
         }
 
@@ -962,6 +977,7 @@ public class SsoActivity extends Activity {
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             String url = request.getUrl() == null ? null : request.getUrl().toString();
             Log.i("NPGoSSO", "nav=" + url);
+            noteIfOffSite(url);
             return intercept(url);
         }
 
@@ -970,6 +986,7 @@ public class SsoActivity extends Activity {
             Log.i("NPGoSSO", "nav=" + url);
             // Any new navigation invalidates delayed probes from the last page.
             probeGeneration++;
+            noteIfOffSite(url);
             if (isCallback(url)) {
                 // Redirects do not always reach shouldOverrideUrlLoading; stop
                 // the load here too so no custom scheme reaches Android.

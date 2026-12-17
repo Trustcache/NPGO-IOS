@@ -162,6 +162,11 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
     private var probeAttempt = 0
     private var autoClicks = 0
     private var loadRetries = 0
+    /// Set once the page has gone to a site other than NPGo's (Microsoft). The NPGo site hands an
+    /// `nr2Users` cookie to anyone who opens it, signed in or not, so a cookie alone proves
+    /// nothing: until the Microsoft round trip happened (or the signed-in greeting shows), the
+    /// session is not adopted.
+    private var leftSite = false
 
     init(initialUrl: String, autoLogin: Bool, silent: Bool, clearNpgo: Bool) {
         self.initialUrl = isWebUrl(initialUrl) ? initialUrl : SsoScripts.siteUrl
@@ -378,6 +383,9 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
             decisionHandler(.cancel)
             return
         }
+        if navigationAction.targetFrame?.isMainFrame ?? true, !isNpgoSite(urlStr) {
+            leftSite = true
+        }
         decisionHandler(.allow)
     }
 
@@ -460,7 +468,9 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
                     self.handoff(cookies: cookies, url: currentUrl, name: probe.name)
                     return
                 }
-                if hasCookie && attempt >= SsoScripts.authProbeSettleAttempts {
+                // No greeting yet. Only a session that has been through Microsoft is taken without
+                // one; an anonymous cookie on a page that is still starting up is not a sign-in.
+                if hasCookie && self.leftSite && attempt >= SsoScripts.authProbeSettleAttempts {
                     self.delivered = true
                     self.handoff(cookies: cookies, url: currentUrl, name: nil)
                     return
