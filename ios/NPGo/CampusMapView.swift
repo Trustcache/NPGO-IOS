@@ -232,6 +232,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     private var loadAttempts = 0
     private var pageReady = false
     private var lastLocation: CLLocation?
+    private var lastHeading: Double?
     private var shownBottomInset: CGFloat = -1
 
     init() {
@@ -257,6 +258,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     deinit {
         routeTask?.cancel()
         locationManager.stopUpdatingLocation()
+        locationManager.stopUpdatingHeading()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "np")
     }
 
@@ -331,6 +333,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
+        locationManager.headingFilter = 4
         locationManager.distanceFilter = 3
 
         if let url = Bundle.main.url(forResource: "campusmap", withExtension: "html") {
@@ -582,6 +585,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         dismissKeyboard()
         if isMovingFromParent || navigationController == nil {
             locationManager.stopUpdatingLocation()
+            locationManager.stopUpdatingHeading()
         }
     }
 
@@ -614,9 +618,29 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             locationManager.requestWhenInUseAuthorization()
         case .authorizedWhenInUse, .authorizedAlways:
             locationManager.startUpdatingLocation()
+            if CLLocationManager.headingAvailable() {
+                locationManager.startUpdatingHeading()
+            }
         default:
             break
         }
+    }
+
+    /// Which way the phone points, for the beam on the blue dot (the map itself stays north-up).
+    func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
+        guard newHeading.headingAccuracy >= 0 else { return }
+        let degrees = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+        lastHeading = degrees
+        sendHeading(degrees)
+    }
+
+    func locationManagerShouldDisplayHeadingCalibration(_ manager: CLLocationManager) -> Bool {
+        false
+    }
+
+    private func sendHeading(_ degrees: Double) {
+        guard pageReady else { return }
+        webView.evaluateJavaScript(String(format: "window.npSetHeading && window.npSetHeading(%.1f)", degrees), completionHandler: nil)
     }
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
@@ -681,6 +705,9 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             pushInsets()
             if let location = lastLocation {
                 sendLocation(location)
+            }
+            if let heading = lastHeading {
+                sendHeading(heading)
             }
         case "places":
             guard let list = body["places"] as? [[String: Any]] else { return }

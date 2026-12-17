@@ -19,7 +19,14 @@
   .start-dot { box-sizing: border-box; width: 18px; height: 18px; margin: 0; border-radius: 50%; background: #34c759;
                border: 3px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.4); }
   .me { background: none; border: none; }
-  .me-dot { box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; background: #0a84ff; border: 3px solid #fff;
+  /* The beam shows which way the phone points: a soft wedge that fades outward from the dot. */
+  .me-wrap { position: relative; width: 84px; height: 84px; }
+  .me-beam { position: absolute; left: 0; top: 0; width: 84px; height: 84px; opacity: 0; transition: opacity .25s;
+             background: conic-gradient(from -38deg at 50% 50%, rgba(10,132,255,0) 0deg, rgba(10,132,255,.62) 38deg, rgba(10,132,255,0) 76deg, rgba(10,132,255,0) 360deg);
+             -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 0%, #000 22%, rgba(0,0,0,0) 70%);
+             mask-image: radial-gradient(circle at 50% 50%, #000 0%, #000 22%, rgba(0,0,0,0) 70%); }
+  .me-beam.on { opacity: 1; }
+  .me-dot { position: absolute; left: 32px; top: 32px; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; background: #0a84ff; border: 3px solid #fff;
             box-shadow: 0 0 0 1px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.4); }
   .np-label { font-weight: 600; font-size: 13px; color: #111; background: rgba(255,255,255,.94); border: none; border-radius: 10px;
               box-shadow: 0 1px 6px rgba(0,0,0,.3); padding: 4px 9px; max-width: 220px; white-space: normal; text-align: center; }
@@ -264,6 +271,25 @@
   };
 
   var me = null, meRing = null, last = null;
+  var heading = null, shownHeading = 0;
+
+  // Turn the beam to the phone's heading (degrees clockwise from north), the short way round.
+  function applyHeading() {
+    if (!me || heading === null) { return; }
+    var beam = me.getElement() && me.getElement().querySelector('.me-beam');
+    if (!beam) { return; }
+    var delta = ((heading - shownHeading) % 360 + 540) % 360 - 180;
+    shownHeading += delta;
+    beam.style.transform = 'rotate(' + shownHeading + 'deg)';
+    beam.classList.add('on');
+  }
+
+  window.npSetHeading = function (degrees) {
+    if (!isFinite(degrees)) { return; }
+    heading = degrees;
+    applyHeading();
+  };
+
   window.npSetUser = function (lat, lng, accuracy) {
     last = L.latLng(lat, lng);
     if (!isFinite(lat) || !isFinite(lng)) { return; }
@@ -272,8 +298,9 @@
       meRing = L.circle(last, { radius: radius, stroke: false, fillColor: '#0a84ff', fillOpacity: 0.16, interactive: false }).addTo(map);
       me = L.marker(last, {
         interactive: false, keyboard: false, zIndexOffset: 1000,
-        icon: L.divIcon({ className: 'me', html: '<div class="me-dot"></div>', iconSize: [20, 20], iconAnchor: [10, 10] })
+        icon: L.divIcon({ className: 'me', html: '<div class="me-wrap"><div class="me-beam"></div><div class="me-dot"></div></div>', iconSize: [84, 84], iconAnchor: [42, 42] })
       }).addTo(map);
+      applyHeading();
     } else {
       me.setLatLng(last);
       meRing.setLatLng(last);
