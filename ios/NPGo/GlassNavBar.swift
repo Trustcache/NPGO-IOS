@@ -54,7 +54,7 @@ func glassColor(rgba: UInt32) -> UIColor {
 private let tabDefinitions: [(title: String, symbol: String, selectedSymbol: String)] = [
     ("Home", "house", "house.fill"),
     ("Timetable", "calendar", "calendar"),
-    ("Modules", "square.grid.2x2", "square.grid.2x2.fill"),
+    ("Modules", "checklist", "checklist"),
     ("Library", "books.vertical", "books.vertical.fill"),
     ("More", "ellipsis", "ellipsis"),
 ]
