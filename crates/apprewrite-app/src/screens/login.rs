@@ -112,6 +112,17 @@ fn sign_in_card(ui: &mut egui::Ui, state: &mut AppState) {
         if theme::cta(ui, "Sign in with Microsoft", true) && !state.sso_pending() {
             state.open_web_login();
         }
+        if apprewrite_platform::HAS_NATIVE_NAV {
+            ui.add_space(8.0);
+            if theme::cta(ui, "Sign in with Safari", false) && !state.sso_pending() {
+                state.begin_sso_in_browser();
+            }
+            ui.add_space(2.0);
+            widgets::caption(
+                ui,
+                "Use this if the sign-in window above shows the school's error page.",
+            );
+        }
 
         ui.add_space(12.0);
         field_label(ui, "Sign-in window rendering");

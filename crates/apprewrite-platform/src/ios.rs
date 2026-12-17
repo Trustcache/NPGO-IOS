@@ -43,6 +43,7 @@ unsafe extern "C" {
         silent: bool,
         clear_npgo: bool,
     ) -> bool;
+    fn npgo_ios_open_browser_sso(url: *const c_char, scheme: *const c_char) -> bool;
     fn npgo_ios_start_background_refresh(url: *const c_char);
     fn npgo_ios_cancel_background_refresh();
     fn npgo_ios_stored_npgo_cookies() -> *mut c_char;
@@ -303,6 +304,16 @@ pub fn open_sso(url: &str, _render_mode: &str) -> Result<(), String> {
         Ok(())
     } else {
         Err("Could not open sign-in sheet.".to_owned())
+    }
+}
+
+pub fn open_sso_browser(url: &str) -> Result<(), String> {
+    let c_url = CString::new(url).map_err(|_| "invalid SSO URL".to_owned())?;
+    let c_scheme = CString::new(SSO_CALLBACK_PACKAGE).map_err(|_| "invalid scheme".to_owned())?;
+    if unsafe { npgo_ios_open_browser_sso(c_url.as_ptr(), c_scheme.as_ptr()) } {
+        Ok(())
+    } else {
+        Err("Could not open the browser sign-in.".to_owned())
     }
 }
 

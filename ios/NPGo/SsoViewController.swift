@@ -1,6 +1,7 @@
 import UIKit
 
 import WebKit
+import AuthenticationServices
 import os.log
 
 /// Errors that only mean the network is not up yet. Right after the phone is unlocked or the app
@@ -16,6 +17,19 @@ private func isNetworkNotReady(_ error: NSError) -> Bool {
 }
 
 private let ssoLog = OSLog(subsystem: "com.apprewrite.npgo", category: "NPGoSSO")
+
+/// The user agent Mobile Safari sends. A web view that does not say it is Safari gets the school's
+/// "System Message" error page where Safari gets the sign-in, so the sign-in windows introduce
+/// themselves the way Safari does (Safari freezes the OS it reports at 18.6 from iOS 26 on).
+private func safariUserAgent() -> String {
+    let parts = UIDevice.current.systemVersion.split(separator: ".").compactMap { Int($0) }
+    let major = parts.first ?? 18
+    let minor = parts.count > 1 ? parts[1] : 0
+    let reported = major >= 26 ? "18_6" : "\(major)_\(minor)"
+    let version = "\(major).\(minor)"
+    return "Mozilla/5.0 (iPhone; CPU iPhone OS \(reported) like Mac OS X) AppleWebKit/605.1.15 "
+        + "(KHTML, like Gecko) Version/\(version) Mobile/15E148 Safari/604.1"
+}
 
 private enum SsoScripts {
     static let siteUrl = "https://osapps.np.edu.sg/NPGo/"
@@ -252,6 +266,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         config.defaultWebpagePreferences.allowsContentJavaScript = true
 
         webView = WKWebView(frame: .zero, configuration: config)
+        webView.customUserAgent = safariUserAgent()
         webView.navigationDelegate = self
         webView.translatesAutoresizingMaskIntoConstraints = false
         if silent {
@@ -667,6 +682,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
         config.defaultWebpagePreferences.allowsContentJavaScript = true
 
         let view = WKWebView(frame: CGRect(x: -2000, y: 0, width: 1080, height: 1920), configuration: config)
+        view.customUserAgent = safariUserAgent()
         view.navigationDelegate = self
         view.alpha = 0.01
         view.isUserInteractionEnabled = false
@@ -968,6 +984,54 @@ public func npgo_ios_open_sso(
             clearNpgo: clearNpgo
         )
         presenter.present(vc, animated: !silent)
+    }
+    return true
+}
+
+/// Sign in through the system browser session (Safari's engine and cookies), which the school's
+/// site accepts; the callback comes back to the app as the usual SSO callback.
+private final class BrowserSso: NSObject, ASWebAuthenticationPresentationContextProviding {
+    static let shared = BrowserSso()
+    private var session: ASWebAuthenticationSession?
+
+    func start(url: URL, scheme: String) -> Bool {
+        session?.cancel()
+        let started = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { [weak self] callback, error in
+            DispatchQueue.main.async {
+                self?.session = nil
+                if let callback {
+                    callback.absoluteString.withCString { cUri in
+                        "".withCString { cCookies in
+                            npgo_ios_on_sso_callback(cUri, cCookies)
+                        }
+                    }
+                } else {
+                    npgo_ios_on_sso_cancelled()
+                }
+            }
+        }
+        started.presentationContextProvider = self
+        started.prefersEphemeralWebBrowserSession = false
+        session = started
+        return started.start()
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        activeKeyWindow() ?? ASPresentationAnchor()
+    }
+}
+
+@_cdecl("npgo_ios_open_browser_sso")
+public func npgo_ios_open_browser_sso(
+    _ urlPtr: UnsafePointer<CChar>?,
+    _ schemePtr: UnsafePointer<CChar>?
+) -> Bool {
+    guard let urlPtr, let schemePtr, let url = URL(string: String(cString: urlPtr)) else { return false }
+    let scheme = String(cString: schemePtr)
+    DispatchQueue.main.async {
+        if !BrowserSso.shared.start(url: url, scheme: scheme) {
+            npgo_ios_on_sso_cancelled()
+        }
     }
     return true
 }
