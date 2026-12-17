@@ -293,6 +293,9 @@ impl NpgoApp {
             }
         }
         // The barcode is only forced on while the More page is the page.
+        if self.barcode.popout && *self.state.screen() != apprewrite_api::Screen::Home {
+            self.barcode.popout = false;
+        }
         if self.barcode.spotlight && *self.state.screen() != apprewrite_api::Screen::More {
             self.barcode.spotlight = false;
         }

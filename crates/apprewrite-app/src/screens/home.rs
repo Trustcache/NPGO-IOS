@@ -22,12 +22,17 @@ pub fn ui(
         seconds_to_next_day(now).clamp(1, 3600),
     ));
     let unread = super::unread_count(state);
-    let (bell, maps) = widgets::header_bell_with_maps(
+    let (bell, maps, name) = widgets::header_bell_with_maps(
         ui,
         &greeting_text(state.nickname(), state.display_name()),
         &long_date(today),
         unread,
     );
+    if name {
+        // The name opens the student barcode over this page.
+        apprewrite_platform::haptic(apprewrite_platform::Haptic::Light);
+        barcode.popout = true;
+    }
     if bell {
         return Some(Screen::Notifications);
     }
@@ -48,10 +53,13 @@ pub fn ui(
     let is_test: Vec<bool> = classes
         .iter()
         .map(|class| {
-            matches!(class.kind, ClassKind::CommonTest | ClassKind::Exam)
-                || state
-                    .timetable_tests()
-                    .is_some_and(|list| super::timetable_month::is_listed_ct(class, list))
+            // Only the student's own CT list says what is a CT: the school's board tags some
+            // ordinary lessons of a CT week as tests too. Without the list the tag is all there is.
+            class.kind == ClassKind::Exam
+                || match state.timetable_tests() {
+                    Some(list) => super::timetable_month::is_listed_ct(class, list),
+                    None => class.kind == ClassKind::CommonTest,
+                }
         })
         .collect();
     let lessons: Vec<UiClass> = classes
@@ -92,7 +100,9 @@ pub fn ui(
         .and_then(|list| next_test_this_week(&list.tests, today, now_minutes))
         .cloned();
     if let Some(test) = next_test {
-        if next_test_card(ui, &test, today, super::ct_color(state)) {
+        // Alone it is as big as a class card (place on its own line); beside a class it stays
+        // compact, the place beside the title.
+        if next_test_card(ui, &test, today, super::ct_color(state), hero.is_none()) {
             open_class = Some(test);
         }
         ui.add_space(10.0);
@@ -128,6 +138,7 @@ pub fn ui(
         state.open_timetable_detail(class);
     }
     super::timetable::detail_modal(ui, state);
+    widgets::barcode_popout(ui.ctx(), barcode);
 
     ui.add_space(8.0);
     super::status(ui, state);
@@ -177,7 +188,13 @@ fn next_test_this_week(tests: &[UiClass], today: NaiveDate, now_minutes: u32) ->
 }
 
 /// A card for the next test, red like its day in the month view. True when it was tapped.
-fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate, red: egui::Color32) -> bool {
+fn next_test_card(
+    ui: &mut egui::Ui,
+    test: &UiClass,
+    today: NaiveDate,
+    red: egui::Color32,
+    big: bool,
+) -> bool {
     let when = match (test.date - today).num_days() {
         0 => "Today".to_owned(),
         1 => "Tomorrow".to_owned(),
@@ -200,25 +217,34 @@ fn next_test_card(ui: &mut egui::Ui, test: &UiClass, today: NaiveDate, red: egui
                     test.start,
                     test.end
                 ))
-                .font(theme::font_semi(12.5))
+                .font(theme::font_semi(if big { 14.0 } else { 12.5 }))
                 .color(red),
             );
-            ui.add_space(2.0);
-            // The title with its place beside it: "AC CIRCUITS (BLK 68 # 01-01)".
-            let mut title = egui::text::LayoutJob::default();
-            title.append(
-                test.subject.trim(),
-                0.0,
-                egui::TextFormat::simple(theme::font_bold(17.0), theme::text_strong()),
-            );
-            if !test.location.trim().is_empty() {
+            ui.add_space(if big { 3.0 } else { 2.0 });
+            if big {
+                // As large as the class card: the title, then the place under it.
+                widgets::truncated_text(ui, test.subject.trim(), theme::font_bold(24.0), theme::text_strong());
+                if !test.location.trim().is_empty() {
+                    ui.add_space(3.0);
+                    widgets::truncated_text(ui, test.location.trim(), theme::font_semi(19.0), theme::muted());
+                }
+            } else {
+                // The title with its place beside it: "AC CIRCUITS (BLK 68 # 01-01)".
+                let mut title = egui::text::LayoutJob::default();
                 title.append(
-                    &format!(" ({})", test.location.trim()),
+                    test.subject.trim(),
                     0.0,
-                    egui::TextFormat::simple(theme::font_body(13.5), theme::muted()),
+                    egui::TextFormat::simple(theme::font_bold(17.0), theme::text_strong()),
                 );
+                if !test.location.trim().is_empty() {
+                    title.append(
+                        &format!(" ({})", test.location.trim()),
+                        0.0,
+                        egui::TextFormat::simple(theme::font_body(13.5), theme::muted()),
+                    );
+                }
+                ui.add(egui::Label::new(title).truncate());
             }
-            ui.add(egui::Label::new(title).truncate());
             // The time left to the start, to the second, set like the class card's own timer.
             if let Some(countdown) = countdown_text(test, Local::now()) {
                 ui.add_space(5.0);

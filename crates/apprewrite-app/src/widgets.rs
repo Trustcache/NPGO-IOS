@@ -1984,18 +1984,42 @@ pub fn header_bell(
     can_back: bool,
     unread: usize,
 ) -> (HeaderAction, bool) {
-    let (bell, _) = header_bell_row(ui, title, subtitle, can_back, unread, false);
+    let (bell, _, _) = header_bell_row(ui, title, subtitle, can_back, unread, false);
     (HeaderAction::None, bell)
 }
 
-/// Home greeting with the Maps pill and the notification bell. Returns (bell tapped, Maps tapped).
+/// Home greeting with the Maps pill and the notification bell. Returns (bell tapped, Maps tapped,
+/// greeting tapped). The greeting carries a small barcode mark: it opens the student barcode.
 pub fn header_bell_with_maps(
     ui: &mut egui::Ui,
     title: &str,
     subtitle: &str,
     unread: usize,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
     header_bell_row(ui, title, subtitle, false, unread, true)
+}
+
+/// The width the title takes on one line, at most `max`.
+fn title_width_of(ui: &egui::Ui, title: &str, max: f32) -> f32 {
+    single_line(ui.painter(), title, theme::font_bold(20.0), theme::text_strong(), max)
+        .size()
+        .x
+}
+
+/// A small barcode: seven bars of different widths, about 15 by 13, centred on `center_left`
+/// vertically (its left edge at `center_left.x`).
+fn paint_barcode_mark(painter: &egui::Painter, center_left: egui::Pos2, color: Color32) {
+    let bars: [(f32, f32); 6] = [(0.0, 1.5), (3.0, 1.0), (5.0, 2.0), (8.5, 1.0), (10.5, 2.0), (13.5, 1.0)];
+    for (offset, width) in bars {
+        painter.rect_filled(
+            Rect::from_min_size(
+                egui::pos2(center_left.x + offset, center_left.y - 6.5),
+                Vec2::new(width, 13.0),
+            ),
+            CornerRadius::same(1),
+            color,
+        );
+    }
 }
 
 /// Width of the Maps pill: the map symbol, "Maps" and the pill's own padding.
@@ -2012,7 +2036,7 @@ fn header_bell_row(
     can_back: bool,
     unread: usize,
     maps: bool,
-) -> (bool, bool) {
+) -> (bool, bool, bool) {
     let total = ui.available_width().max(theme::TOUCH);
     let left = if can_back { theme::TOUCH + 8.0 } else { 0.0 };
     let maps_room = if maps { MAPS_PILL_WIDTH + 8.0 } else { 0.0 };
@@ -2033,6 +2057,7 @@ fn header_bell_row(
             text_width,
         )
     });
+    let title_galley_height = title_galley.size().y;
     let text_height = title_galley.size().y
         + subtitle_galley
             .as_ref()
@@ -2052,6 +2077,22 @@ fn header_bell_row(
         );
     }
 
+    // On Home the greeting is a button: a small barcode mark after the name says so.
+    let name_tapped = maps && {
+        let title_width = title_width_of(ui, title, text_width);
+        let text_rect = Rect::from_min_size(
+            egui::pos2(row.left() + left, row.top()),
+            Vec2::new((title_width + 34.0).min(text_width + 34.0), theme::TOUCH),
+        );
+        let tap = ui.interact(text_rect, ui.scope_id().with(("header_name", title)), Sense::click());
+        let mark = egui::pos2(
+            row.left() + left + title_width + 8.0,
+            text_y + title_galley_height / 2.0,
+        );
+        let color = if tap.is_pointer_button_down_on() { theme::text_strong() } else { theme::muted() };
+        paint_barcode_mark(ui.painter(), mark, color);
+        tap.clicked()
+    };
     let rect = Rect::from_center_size(
         egui::pos2(row.right() - theme::TOUCH / 2.0, row.center().y),
         Vec2::splat(theme::TOUCH),
@@ -2077,7 +2118,7 @@ fn header_bell_row(
         unread,
     ) {
         ui.add_space(14.0);
-        return (tapped, maps_tapped);
+        return (tapped, maps_tapped, name_tapped);
     }
     let bell_corner = CornerRadius::same(theme::RADIUS_PILL);
     ui.painter().rect_filled(
@@ -2102,7 +2143,7 @@ fn header_bell_row(
         ui.painter().circle_filled(center, 4.5, theme::danger());
     }
     ui.add_space(14.0);
-    (response.on_hover_text("Notifications").clicked(), maps_tapped)
+    (response.on_hover_text("Notifications").clicked(), maps_tapped, name_tapped)
 }
 
 /// The glass pill with the map symbol and "Maps": Apple's glass button on iPhone with Liquid
@@ -2829,6 +2870,8 @@ pub struct BarcodeCache {
     /// Show the barcode on the More page even if the "Barcode on More" setting is off. Set when
     /// the Action Button asked for the barcode; cleared once the page is left.
     pub spotlight: bool,
+    /// The barcode popout over Home is open.
+    pub popout: bool,
     pub full: Option<egui::TextureHandle>,
     pub mosaic: Option<egui::TextureHandle>,
     image: Option<egui::ColorImage>,
@@ -2881,6 +2924,38 @@ impl BarcodeCache {
             mosaic_image(image, MOSAIC_BLOCK),
             egui::TextureOptions::NEAREST,
         ));
+    }
+}
+
+/// The student barcode over the current page: opened from the greeting on Home, closed by a tap
+/// outside it.
+pub fn barcode_popout(ctx: &egui::Context, cache: &mut BarcodeCache) {
+    if !cache.popout {
+        return;
+    }
+    let ((), dismiss) = modal(ctx, "student_barcode", |ui| {
+        ui.label(
+            RichText::new("Student barcode")
+                .font(theme::font_bold(20.0))
+                .color(theme::text_strong()),
+        );
+        ui.add_space(12.0);
+        if !barcode_card(ui, cache, false, "") {
+            ui.label(
+                RichText::new("The barcode has not loaded yet. Open the app online once to fetch it.")
+                    .font(theme::font_body(14.0))
+                    .color(theme::muted()),
+            );
+        }
+        ui.add_space(10.0);
+        ui.label(
+            RichText::new("Tap outside to close")
+                .font(theme::font_body(12.0))
+                .color(theme::muted()),
+        );
+    });
+    if dismiss {
+        cache.popout = false;
     }
 }
 
@@ -3361,6 +3436,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_barcode_popout_draws_and_closes_without_a_barcode() {
+        let ctx = egui::Context::default();
+        apprewrite_theme::apply(&ctx, apprewrite_theme::ThemePreference::Dark, None);
+        let mut cache = BarcodeCache { popout: true, ..Default::default() };
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(393.0, 852.0))),
+                ..Default::default()
+            },
+            |ui| barcode_popout(ui.ctx(), &mut cache),
+        );
+        output.textures_delta.clear();
+        // Still open: nothing dismissed it. Closed popout draws nothing and stays closed.
+        assert!(cache.popout);
+        cache.popout = false;
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| barcode_popout(ui.ctx(), &mut cache));
+        output.textures_delta.clear();
+        assert!(!cache.popout);
+    }
+
+    #[test]
     fn pinned_controls_are_never_swapped_for_look_alikes_while_the_page_scrolls() {
         let mut frame = GlassFrame::default();
         frame.scrolling_until = 10.0;
@@ -3816,7 +3912,7 @@ mod tests {
                 };
                 let mut output = ctx.run_ui(input, |ui| {
                     ui.set_width(screen.width());
-                    let (b, m) = header_bell_with_maps(ui, "Hello, Fluffy", "Wednesday, 16th December", 0);
+                    let (b, m, _) = header_bell_with_maps(ui, "Hello, Fluffy", "Wednesday, 16th December", 0);
                     bell |= b;
                     maps |= m;
                 });
