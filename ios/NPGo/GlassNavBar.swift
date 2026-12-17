@@ -59,7 +59,7 @@ private let tabDefinitions: [(title: String, symbol: String, selectedSymbol: Str
     ("More", "ellipsis", "ellipsis"),
 ]
 
-final class GlassNavBar: NSObject, UITabBarDelegate {
+final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate {
     static let shared = GlassNavBar()
 
     struct Config: Equatable {
@@ -230,6 +230,15 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         view.items = created
         view.delegate = self
         dragHaptics = DragHaptics(on: view) { [weak self] in self?.items.count ?? 0 }
+        // Press and hold Modules: the QR scanner opens (a hidden shortcut, so the bar stays clean).
+        let hold = UILongPressGestureRecognizer(target: self, action: #selector(modulesHeld(_:)))
+        hold.minimumPressDuration = 0.5
+        hold.allowableMovement = 12
+        hold.cancelsTouchesInView = false
+        hold.delaysTouchesBegan = false
+        hold.delaysTouchesEnded = false
+        hold.delegate = self
+        view.addGestureRecognizer(hold)
         bar = view
         return view
     }
@@ -257,11 +266,55 @@ final class GlassNavBar: NSObject, UITabBarDelegate {
         }
     }
 
+    // MARK: Press and hold on Modules
+
+    /// The Modules slot, counted the same way the drag ticks count the slots.
+    private static let modulesIndex = 2
+    /// A hold on Modules is in progress or has only just ended: the release that follows it must
+    /// not also select the tab.
+    private var holdActive = false
+    private var holdEndedAt: CFTimeInterval = 0
+
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer
+    ) -> Bool {
+        true
+    }
+
+    @objc private func modulesHeld(_ press: UILongPressGestureRecognizer) {
+        switch press.state {
+        case .began:
+            guard let view = bar, view.bounds.width > 1, !items.isEmpty else { return }
+            let x = press.location(in: view).x
+            let slot = min(max(Int(x / view.bounds.width * CGFloat(items.count)), 0), items.count - 1)
+            guard slot == GlassNavBar.modulesIndex else { return }
+            holdActive = true
+            Haptics.light()
+            // The same request a widget's Scan button makes: the app opens the scanner as soon
+            // as it is signed in.
+            npgo_ios_on_open_url("com.apprewrite.npgo://scan")
+        case .ended, .cancelled, .failed:
+            if holdActive {
+                holdActive = false
+                holdEndedAt = CACurrentMediaTime()
+            }
+        default:
+            break
+        }
+    }
+
     // MARK: UITabBarDelegate
 
     func tabBar(_ tabBar: UITabBar, didSelect item: UITabBarItem) {
         let index = item.tag
         guard index >= 0, index < items.count else { return }
+        // Letting go after a hold on Modules opened the scanner; it is not a tap on the tab, and
+        // the bar goes back to showing the page that is really open.
+        if holdActive || CACurrentMediaTime() - holdEndedAt < 0.4 {
+            showWantedSelection(on: tabBar)
+            return
+        }
         // One tick for every tab: a tap ticks here, a slide already ticked on each tab it crossed.
         if dragHaptics?.justTicked(index) != true {
             Haptics.selection()
