@@ -29,9 +29,18 @@ private enum SsoScripts {
     // interstitial page ("ngee ann polytechnic") on the NPGo site that already carries the
     // session cookie but is not the signed-in dashboard; the 12 s budget is then spent. Adopting
     // earlier is what handed the app a session that could not load anything.
-    static let authProbeAttempts = 48
+    //
+    // First sign-ins on a fresh install were the unreliable ones: the school's server is slowest
+    // then (the student's account is set up on the first visit), and a session taken while the
+    // page was still working was rejected by the app's own requests a moment later, which left
+    // an empty Home that only "Sign out" got you out of. So: with the greeting, the page must
+    // also have stopped loading for a second (or 3 s at most) before the session is taken; and
+    // without the greeting the wait is 20 s of a quiet page, inside a 30 s budget.
+    static let authProbeAttempts = 120
     static let authProbeDelay: TimeInterval = 0.25
-    static let authProbeSettleAttempts = 32
+    static let authProbeSettleAttempts = 80
+    static let greetingSettleAttempts = 4
+    static let greetingPatienceAttempts = 12
     static let silentTimeout: TimeInterval = 30.0
 
     static let nameScript = """
@@ -172,6 +181,8 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
     /// nothing: until the Microsoft round trip happened (or the signed-in greeting shows), the
     /// session is not adopted.
     private var leftSite = false
+    /// The probe attempt at which the greeting first showed on the current page.
+    private var greetingSeenAt: Int?
 
     init(initialUrl: String, autoLogin: Bool, silent: Bool, clearNpgo: Bool) {
         self.initialUrl = isWebUrl(initialUrl) ? initialUrl : SsoScripts.siteUrl
@@ -396,6 +407,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         probeGeneration += 1
+        greetingSeenAt = nil
         if let urlStr = webView.url?.absoluteString, isCallbackUrl(urlStr) {
             webView.stopLoading()
             deliverCallback(url: urlStr)
@@ -446,6 +458,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
             }
             self.probeGeneration += 1
             self.probeAttempt = 0
+            self.greetingSeenAt = nil
             self.probeAuthentication(generation: self.probeGeneration)
         }
     }
@@ -469,8 +482,20 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
                     return
                 }
                 if hasCookie && probe.name != nil {
-                    self.delivered = true
-                    self.handoff(cookies: cookies, url: currentUrl, name: probe.name)
+                    // The greeting is there; take the session once the page has gone quiet, so
+                    // the cookies are the ones the server finished with.
+                    let seen = self.greetingSeenAt ?? attempt
+                    self.greetingSeenAt = seen
+                    let waited = attempt - seen
+                    let quiet = !self.webView.isLoading && waited >= SsoScripts.greetingSettleAttempts
+                    if quiet || waited >= SsoScripts.greetingPatienceAttempts {
+                        self.delivered = true
+                        self.handoff(cookies: cookies, url: currentUrl, name: probe.name)
+                        return
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + SsoScripts.authProbeDelay) { [weak self] in
+                        self?.probeAuthentication(generation: generation)
+                    }
                     return
                 }
                 // No greeting yet. Only a session that has been through Microsoft is taken without
@@ -526,6 +551,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
     private var loadRetries = 0
     private var autoClickLoop = false
     private var leftSite = false
+    private var greetingSeenAt: Int?
     private var timeoutWork: DispatchWorkItem?
 
     private init(url: String) {
@@ -638,6 +664,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         probeGeneration += 1
         pageGeneration += 1
+        greetingSeenAt = nil
         autoClickLoop = false
         if let pageUrl = webView.url?.absoluteString, isWebUrl(pageUrl), !isNpgoSite(pageUrl) {
             leftSite = true
@@ -707,8 +734,17 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
                 // The greeting proves a signed-in dashboard. Without it, a page that has been through
                 // Microsoft is trusted only once it has stayed put for 6 s: the sign-in's interstitial
                 // page already carries the cookie and must not be mistaken for the dashboard.
-                let proven = fresh && (probe.name != nil
-                    || (self.leftSite && attempt >= 30 && !webView.isLoading))
+                // With the greeting the page must also have been quiet for a second (3 s at most), so
+                // the cookies are the ones the server finished with.
+                var greetingReady = false
+                if fresh && probe.name != nil {
+                    let seen = self.greetingSeenAt ?? attempt
+                    self.greetingSeenAt = seen
+                    let waited = attempt - seen
+                    greetingReady = (!webView.isLoading && waited >= 5) || waited >= 15
+                }
+                let proven = greetingReady
+                    || (fresh && probe.name == nil && self.leftSite && attempt >= 45 && !webView.isLoading)
                 if urlIsLogin || probe.loginPrompt {
                     self.autoClickLogin()
                     return
@@ -717,7 +753,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
                     self.handoff(name: probe.name)
                     return
                 }
-                if attempt >= 50 {
+                if attempt >= 110 {
                     self.fallBack()
                     return
                 }

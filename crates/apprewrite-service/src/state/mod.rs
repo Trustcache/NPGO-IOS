@@ -448,6 +448,9 @@ pub fn is_session_expired_error(message: &str) -> bool {
         || message.contains(apprewrite_core::WEB_PAGE_RESPONSE)
 }
 
+/// How often one run of the app starts a sign-in over by itself when the session it just got turned
+/// out unusable (the third time the student is left at the Login screen to try by hand).
+const MAX_DEAD_SIGN_IN_RESETS: u8 = 2;
 /// User-facing state while the one automatic re-authentication round-trip runs.
 pub const SESSION_EXPIRED_REFRESHING: &str = "Session expired — refreshing…";
 /// User-facing state when no automatic refresh is available (already used, or
@@ -780,6 +783,12 @@ pub struct AppState {
     /// The live session came from a visible sign-in the user started, not a
     /// launch restore or refresh.
     session_explicit: bool,
+    /// A sign-in the user just made whose session has not yet loaded any student identity. If the
+    /// server rejects such a session and no refresh can rescue it, the app starts over instead of
+    /// leaving the student on an empty Home that only "Sign out" gets them out of.
+    unproven_sign_in: bool,
+    /// How many times this process has started a sign-in over for that reason.
+    dead_sign_in_resets: u8,
     /// Schedule cache for the active account.
     linked: linked::LinkedState,
 }
@@ -901,6 +910,8 @@ impl AppState {
             switching_to: None,
             session_bound_key: None,
             session_explicit: false,
+            unproven_sign_in: false,
+            dead_sign_in_resets: 0,
             linked: linked::LinkedState::default(),
             auto_login: AutoLoginState {
                 enabled: auto_enabled,
@@ -2739,6 +2750,14 @@ impl AppState {
     /// refresh; a refreshed session rejected before healthy proof stays inconclusive.
     fn on_session_expired(&mut self, source: &str) {
         self.last_error = None;
+        if self.unproven_sign_in
+            && self.session.logged_in
+            && !self.auto_login.refreshing
+            && !self.auto_login.may_refresh()
+        {
+            self.abandon_unproven_sign_in(source);
+            return;
+        }
         if self.auto_login.may_refresh() {
             self.log.push(format!(
                 "→ Session expired ({source}): starting an automatic refresh"
@@ -2784,6 +2803,36 @@ impl AppState {
             self.login.message = SESSION_EXPIRED_ACTION.to_owned();
             self.notice_session_expired();
         }
+    }
+
+    /// The sign-in the student just made produced a session the server will not accept, and the
+    /// silent refresh could not mend it. Leaving them on an empty Home (the old behaviour) meant
+    /// signing out by hand and trying again, sometimes several times. Instead: end the session
+    /// (this also clears the NPGo cookies of the failed attempt) and open the sign-in again, up
+    /// to twice; after that the Login screen explains and waits.
+    fn abandon_unproven_sign_in(&mut self, source: &str) {
+        self.dead_sign_in_resets = self.dead_sign_in_resets.saturating_add(1);
+        let retry = self.dead_sign_in_resets <= MAX_DEAD_SIGN_IN_RESETS;
+        self.log.push(format!(
+            "→ Session expired ({source}): the new sign-in never loaded any data; starting it over \
+             (attempt {})",
+            self.dead_sign_in_resets
+        ));
+        self.logout();
+        let mut message = if retry {
+            "The sign-in did not finish properly. Signing in again…".to_owned()
+        } else {
+            "The sign-in did not finish properly. Use “Sign in with Microsoft” to try again."
+                .to_owned()
+        };
+        if retry && !self.open_web_login() {
+            message = "The sign-in did not finish properly. Use “Sign in with Microsoft” to try \
+                again."
+                .to_owned();
+        }
+        self.status = message.clone();
+        self.login.message = message.clone();
+        self.view.notice(message);
     }
 
     /// The status line is diagnostics-only and the login message is only on
@@ -4227,6 +4276,9 @@ impl AppState {
                 }
                 self.sso = SsoState::default();
                 self.enter_live(&info.user_name);
+                if self.session_explicit {
+                    self.unproven_sign_in = true;
+                }
                 if !was_refreshing {
                     self.login.message = "Web sign-in complete. Live mode is active.".to_owned();
                     self.status = "Web sign-in complete. Loading Home data…".to_owned();
@@ -4367,6 +4419,8 @@ impl AppState {
             if !self.bind_account(&refresh.card.student) {
                 return;
             }
+            // A named student: this session is real.
+            self.unproven_sign_in = false;
             self.apply_card_barcode(&refresh.card.student);
         }
         self.status = format!("Home refresh: {} class(es) loaded", refresh.schedule.len());
@@ -4547,6 +4601,7 @@ impl AppState {
                     if !self.bind_account(&card.student) {
                         return;
                     }
+                    self.unproven_sign_in = false;
                     self.apply_card_barcode(&card.student);
                 }
                 // An adopted session can still pass the roles ping while its
@@ -4770,6 +4825,7 @@ impl AppState {
     /// Profile files (timetable, barcode) and the server session are left to
     /// the caller.
     fn reset_live_session(&mut self) {
+        self.unproven_sign_in = false;
         self.mc = McState::default();
         self.session = Session::default();
         self.session_bound_key = None;
@@ -8356,4 +8412,54 @@ mod tests {
         assert!(crate::storage::read_barcode_owner(&state.storage.directory).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
+    #[test]
+    fn a_new_sign_in_the_server_rejects_starts_over_instead_of_parking_on_home() {
+        let mut state = live_state();
+        state.apply_sso(SsoReply::WebSessionAdopted(
+            apprewrite_core::model::UserInfo {
+                user_name: WEB_SESSION_NAME_FALLBACK.to_owned(),
+                ..Default::default()
+            },
+        ));
+        assert!(state.session.logged_in);
+        assert!(state.unproven_sign_in);
+        // The silent refresh has already been spent.
+        state.auto_login.refresh_attempted = true;
+        state.auto_login.refresh_retry_after = None;
+        state.on_session_expired("Home refresh");
+        assert!(!state.session.logged_in, "the dead session is ended");
+        assert!(state.sso.pending, "the sign-in is opened again");
+        assert_eq!(state.dead_sign_in_resets, 1);
+        assert!(!state.unproven_sign_in);
+    }
+
+    #[test]
+    fn a_sign_in_that_loaded_the_student_is_never_started_over() {
+        let mut state = live_state();
+        state.apply_sso(SsoReply::WebSessionAdopted(
+            apprewrite_core::model::UserInfo {
+                user_name: WEB_SESSION_NAME_FALLBACK.to_owned(),
+                ..Default::default()
+            },
+        ));
+        state.unproven_sign_in = false; // a named card arrived
+        state.auto_login.refresh_attempted = true;
+        state.on_session_expired("later expiry");
+        assert!(state.session.logged_in);
+        assert_eq!(state.dead_sign_in_resets, 0);
+    }
+
+    #[test]
+    fn starting_over_stops_after_two_resets() {
+        let mut state = live_state();
+        state.dead_sign_in_resets = MAX_DEAD_SIGN_IN_RESETS;
+        state.session.logged_in = true;
+        state.unproven_sign_in = true;
+        state.auto_login.refresh_attempted = true;
+        state.on_session_expired("Home refresh");
+        assert!(!state.session.logged_in);
+        assert!(!state.sso.pending, "left at the Login screen after the limit");
+        assert_eq!(state.dead_sign_in_resets, MAX_DEAD_SIGN_IN_RESETS + 1);
+    }
+
 }
