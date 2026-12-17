@@ -437,77 +437,178 @@ fn day_chip(ui: &mut Ui, date: NaiveDate, today: NaiveDate, width: f32) {
     );
 }
 
-/// CT & Exam tab content. Loading and failures stay inside this card; the
-/// Timetable tab is unaffected.
+/// CT & Exam tab content. Loading and failures stay inside a card; the Timetable tab is
+/// unaffected. Once the list is there it is two drawers: the upcoming tests, always open, and
+/// the past ones, shut until asked for.
 fn tests_panel(ui: &mut Ui, state: &mut AppState) {
     if !state.timetable_tests_open() {
         return;
     }
     let mut retry = false;
     let ct = super::ct_color(state);
-    widgets::card(ui, |ui| {
-        ui.set_min_width(ui.available_width());
-        if state.timetable_tests_loading() {
-            ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0).color(theme::primary()));
-                ui.add_space(6.0);
-                widgets::caption(ui, "Loading CT & Exam schedules…");
-            });
-            return;
-        }
-        if let Some(error) = state.timetable_tests_error().map(str::to_owned) {
-            ui.add(
-                egui::Label::new(
-                    RichText::new(error)
-                        .font(theme::font_body(12.5))
-                        .color(theme::danger()),
-                )
-                .wrap(),
-            );
-            ui.add_space(4.0);
-            if theme::small_button(ui, "Retry") {
-                retry = true;
+    let loading = state.timetable_tests_loading();
+    let error = state.timetable_tests_error().map(str::to_owned);
+    let has_rows = state
+        .timetable_tests()
+        .is_some_and(|tests| !tests.tests.is_empty());
+    if loading || error.is_some() || !has_rows {
+        widgets::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            if loading {
+                ui.horizontal(|ui| {
+                    ui.add(egui::Spinner::new().size(14.0).color(theme::primary()));
+                    ui.add_space(6.0);
+                    widgets::caption(ui, "Loading CT & Exam schedules…");
+                });
+                return;
             }
-            return;
-        }
-        let Some(tests) = state.timetable_tests() else {
-            widgets::caption(ui, "No CT or exam schedule loaded yet.");
-            return;
-        };
-        if tests.is_empty() {
-            widgets::body(ui, "No CT or exam classes yet.");
-        } else {
-            tests_rows(ui, &tests.tests, ct);
-        }
-        // Release notes stay inline and never split the unified list.
+            if let Some(error) = error {
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(error)
+                            .font(theme::font_body(12.5))
+                            .color(theme::danger()),
+                    )
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                if theme::small_button(ui, "Retry") {
+                    retry = true;
+                }
+                return;
+            }
+            match state.timetable_tests() {
+                None => widgets::caption(ui, "No CT or exam schedule loaded yet."),
+                Some(tests) => {
+                    widgets::body(ui, "No CT or exam classes yet.");
+                    // Release notes stay inline and never split the unified list.
+                    for note in tests.unreleased() {
+                        ui.add_space(2.0);
+                        widgets::caption(ui, note);
+                    }
+                }
+            }
+        });
+    } else if let Some(tests) = state.timetable_tests() {
+        tests_drawers(ui, &tests.tests, ct);
         for note in tests.unreleased() {
-            ui.add_space(2.0);
+            ui.add_space(6.0);
             widgets::caption(ui, note);
         }
-    });
+    }
     if retry {
         state.retry_timetable_tests();
     }
 }
 
-fn tests_rows(ui: &mut Ui, rows: &[UiClass], ct: Color32) {
+/// Has this test finished? One still in progress has not.
+fn test_finished(row: &UiClass, today: NaiveDate, now_minutes: u32) -> bool {
+    row.date < today
+        || (row.date == today
+            && clock_minutes(&row.end)
+                .or_else(|| clock_minutes(&row.start))
+                .is_some_and(|end| end <= now_minutes))
+}
+
+/// The tests split into the ones still to come (soonest first) and the ones already done (most
+/// recent first).
+fn split_tests(
+    rows: &[UiClass],
+    today: NaiveDate,
+    now_minutes: u32,
+) -> (Vec<&UiClass>, Vec<&UiClass>) {
+    let (mut past, mut upcoming): (Vec<&UiClass>, Vec<&UiClass>) = rows
+        .iter()
+        .partition(|row| test_finished(row, today, now_minutes));
+    upcoming.sort_by(|a, b| a.date.cmp(&b.date).then_with(|| a.start.cmp(&b.start)));
+    past.sort_by(|a, b| b.date.cmp(&a.date).then_with(|| b.start.cmp(&a.start)));
+    (upcoming, past)
+}
+
+fn tests_drawers(ui: &mut Ui, rows: &[UiClass], ct: Color32) {
     let now = Local::now();
-    let next = next_upcoming(rows, now.date_naive(), now.hour() * 60 + now.minute());
-    if next.is_some() {
+    let (upcoming, past) = split_tests(rows, now.date_naive(), now.hour() * 60 + now.minute());
+    if !upcoming.is_empty() {
         // The highlight moves on when the test ends.
         ui.ctx().request_repaint_after(std::time::Duration::from_secs(30));
     }
-    for (index, class) in rows.iter().enumerate() {
-        if index > 0 {
-            ui.add_space(14.0);
+
+    // Upcoming: always open.
+    drawer_header(ui, "Upcoming CTs and Exams", upcoming.len(), None);
+    ui.add_space(6.0);
+    widgets::card(ui, |ui| {
+        ui.set_min_width(ui.available_width());
+        if upcoming.is_empty() {
+            widgets::body(ui, "Nothing coming up.");
         }
-        // The test coming up next is set in the student's CT colour, in line with the others.
-        test_row(ui, class, (next == Some(index)).then_some(ct));
+        for (index, class) in upcoming.iter().enumerate() {
+            if index > 0 {
+                ui.add_space(14.0);
+            }
+            // The test coming up next is set in the student's CT colour, in line with the others.
+            test_row(ui, class, (index == 0).then_some(ct));
+        }
+    });
+
+    // Past: at the bottom, shut until opened.
+    if past.is_empty() {
+        return;
     }
+    ui.add_space(18.0);
+    let open_id = ui.make_persistent_id("past_tests_drawer_open");
+    let mut open = ui.data(|data| data.get_temp::<bool>(open_id)).unwrap_or(false);
+    if drawer_header(ui, "Past CTs and Exams", past.len(), Some(open)) {
+        open = !open;
+        ui.data_mut(|data| data.insert_temp(open_id, open));
+        apprewrite_platform::haptic(apprewrite_platform::Haptic::Selection);
+    }
+    if open {
+        ui.add_space(6.0);
+        widgets::card(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            for (index, class) in past.iter().enumerate() {
+                if index > 0 {
+                    ui.add_space(14.0);
+                }
+                test_row(ui, class, None);
+            }
+        });
+    }
+}
+
+/// The title line of a drawer: its name, how many tests it holds and, for a drawer that can be
+/// shut, a chevron showing whether it is open. Returns true when a shuttable one is tapped.
+fn drawer_header(ui: &mut Ui, title: &str, count: usize, open: Option<bool>) -> bool {
+    let sense = if open.is_some() { egui::Sense::click() } else { egui::Sense::hover() };
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(ui.available_width(), theme::TOUCH - 8.0), sense);
+    let painter = ui.painter();
+    let title = painter.layout_no_wrap(title.to_owned(), theme::font_bold(16.5), theme::text_strong());
+    let count_text = painter.layout_no_wrap(count.to_string(), theme::font_semi(14.0), theme::muted());
+    let title_pos = egui::pos2(rect.left() + 2.0, rect.center().y - title.size().y / 2.0);
+    let count_pos = egui::pos2(
+        title_pos.x + title.size().x + 8.0,
+        rect.center().y - count_text.size().y / 2.0,
+    );
+    painter.galley(title_pos, title, theme::text_strong());
+    painter.galley(count_pos, count_text, theme::muted());
+    if let Some(open) = open {
+        let symbol = if open { "chevron.down" } else { "chevron.right" };
+        if let Some(texture) = widgets::sf_symbol(ui.ctx(), symbol, 15.0, widgets::SYMBOL_SEMIBOLD) {
+            widgets::paint_symbol(
+                ui.painter(),
+                &texture,
+                egui::pos2(rect.right() - 14.0, rect.center().y),
+                theme::muted(),
+            );
+        }
+    }
+    open.is_some() && response.clicked()
 }
 
 /// The index of the test that comes next: the first one (by date and start) that has not
 /// finished yet. One still in progress counts.
+#[cfg(test)]
 fn next_upcoming(rows: &[UiClass], today: NaiveDate, now_minutes: u32) -> Option<usize> {
     rows.iter()
         .enumerate()
@@ -1627,6 +1728,30 @@ mod tests {
         row.end = "17:30".to_owned();
         row.kind = kind;
         row
+    }
+
+    #[test]
+    fn tests_split_into_upcoming_soonest_first_and_past_latest_first() {
+        let today = date(2026, 12, 17);
+        let rows = vec![
+            ct_row(date(2026, 12, 10), "Old CT", "16:00", ClassKind::CommonTest),
+            ct_row(date(2026, 12, 21), "Later", "09:00", ClassKind::Exam),
+            ct_row(today, "Done today", "09:00", ClassKind::CommonTest),
+            ct_row(date(2026, 12, 3), "Older CT", "16:00", ClassKind::CommonTest),
+            ct_row(today, "Tonight", "16:00", ClassKind::CommonTest),
+            ct_row(date(2026, 12, 18), "Tomorrow", "09:00", ClassKind::CommonTest),
+        ];
+        // 17:00 on the 17th: "Done today" ended at 17:30 too, so nothing today is over yet.
+        let (upcoming, past) = split_tests(&rows, today, 17 * 60);
+        let names = |list: &[&UiClass]| list.iter().map(|row| row.subject.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&upcoming), ["Done today", "Tonight", "Tomorrow", "Later"]);
+        assert_eq!(names(&past), ["Old CT", "Older CT"]);
+        // After 17:30 both of today's are finished; the most recent past test comes first.
+        let (upcoming, past) = split_tests(&rows, today, 17 * 60 + 31);
+        assert_eq!(names(&upcoming), ["Tomorrow", "Later"]);
+        assert_eq!(names(&past), ["Tonight", "Done today", "Old CT", "Older CT"]);
+        // Every test is in exactly one drawer.
+        assert_eq!(upcoming.len() + past.len(), rows.len());
     }
 
     #[test]

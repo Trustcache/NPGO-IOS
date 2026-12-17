@@ -650,14 +650,14 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
                 ? [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic Strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max"))]
                 : [])
         ),
-        SettingsSection(id: "security", header: "Security", footer: "Ask for Face ID (or your passcode) every time you open NP GO.", rows: [
-            SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Face ID")),
+        SettingsSection(id: "security", header: "Security", footer: "Ask for biometrics (or your passcode) every time you open NP Stop!", rows: [
+            SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Biometrics")),
         ]),
         SettingsSection(id: "developer", header: nil, footer: nil, rows: [
             SettingsRow(id: "developer", kind: .page(title: "Developer", action: "developer")),
         ]),
         SettingsSection(id: "about", header: "About", footer: nil, rows: [
-            SettingsRow(id: "about", kind: .info(title: "NP GO", detail: "Version \(values.string("version"))")),
+            SettingsRow(id: "about", kind: .info(title: "NP Stop!", detail: "Version \(values.string("version"))")),
         ]),
     ]
 }

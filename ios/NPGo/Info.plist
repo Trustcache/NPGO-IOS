@@ -5,11 +5,11 @@
 	<key>CFBundleDevelopmentRegion</key>
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
-	<string>NPGo Rust</string>
+	<string>NP Stop!</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
-	<string>com.apprewrite.npgo</string>
+	<string>com.naptime.npstop</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>4.0.13</string>
+	<string>4.0.14</string>
 	<key>CFBundleVersion</key>
-	<string>17039373</string>
+	<string>17039374</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSSupportsLiveActivities</key>
@@ -27,16 +27,16 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSFaceIDUsageDescription</key>
-	<string>NP GO uses Face ID to unlock the app when the Face ID lock is on.</string>
+	<string>NP Stop! uses biometrics (Face ID or Touch ID) to unlock the app when the lock is on.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>NP GO shows where you are on the campus map.</string>
+	<string>NP Stop! shows where you are on the campus map.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>NPGo uses the camera to scan classroom attendance QR codes.</string>
+	<string>NP Stop! uses the camera to scan classroom attendance QR codes.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
 			<key>CFBundleURLName</key>
-			<string>com.apprewrite.npgo</string>
+			<string>com.naptime.npstop</string>
 			<key>CFBundleURLSchemes</key>
 			<array>
 				<string>com.apprewrite.npgo</string>

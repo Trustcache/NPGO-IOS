@@ -814,9 +814,8 @@ impl NpgoApp {
     /// before the network call, so an offline launch does not retry on every
     /// frame or every relaunch the same day.
     fn poll_update(&mut self) {
-        // The in-app updater downloads Android packages; iOS builds are reinstalled by
-        // sideloading, so it never checks or pops a prompt there.
-        if cfg!(target_os = "ios") {
+        // See `updater::IN_APP_UPDATES`: no check and no prompt on the phone builds.
+        if !updater::IN_APP_UPDATES {
             return;
         }
         if self.updater.poll() {
@@ -911,7 +910,7 @@ impl NpgoApp {
                     ui.add_space(3.0);
                     widgets::caption(
                         ui,
-                        &format!("NPGo {} is the newest version.", env!("CARGO_PKG_VERSION")),
+                        &format!("NP Stop! {} is the newest version.", env!("CARGO_PKG_VERSION")),
                     );
                 }
                 updater::Phase::Available(info) => {
@@ -940,7 +939,7 @@ impl NpgoApp {
                     ui.add_space(3.0);
                     ui.label(
                         egui::RichText::new(format!(
-                            "Android needs permission before it can install version {}. Allow NPGo on the next screen, then come back and tap Try again.",
+                            "Android needs permission before it can install version {}. Allow NP Stop! on the next screen, then come back and tap Try again.",
                             info.version_name
                         ))
                         .font(theme::font_body(12.5))
@@ -1337,7 +1336,9 @@ impl eframe::App for NpgoApp {
             panel_frame.stroke = egui::Stroke::new(1.0, theme::glass_rim());
         }
         let safe_bottom = f32::from(self.safe_area.bottom);
-        if native_nav {
+        // The Material bar below the page already clears the gesture area itself.
+        let material_bar = theme::material() && !wide && !native_nav;
+        if native_nav || material_bar {
             panel_frame.inner_margin.bottom = 0;
             backdrop_frame.inner_margin.bottom = 0;
         }
@@ -1397,6 +1398,23 @@ impl eframe::App for NpgoApp {
             );
             self.paint_backdrop(&mut backdrop_ui, behind, backdrop_frame, darkness, cover);
         }
+        // Material 3 (Android): the navigation bar is a flat panel across the whole screen, down to
+        // the bottom edge, with the gesture area kept clear below the tabs. The page takes the rest.
+        if material_bar {
+            let pad = safe_bottom.round().clamp(0.0, 80.0) as i8;
+            egui::Panel::bottom("apprewrite_material_nav")
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::surface())
+                        .inner_margin(egui::Margin { left: 0, right: 0, top: 0, bottom: pad.saturating_add(6) }),
+                )
+                .show(ui, |ui| {
+                    if let Some(action) = widgets::nav(ui, self.state.screen(), unread) {
+                        nav_action = Some(action);
+                    }
+                });
+        }
         egui::CentralPanel::default()
             .frame(panel_frame)
             .show(ui, |ui| {
@@ -1439,6 +1457,10 @@ impl eframe::App for NpgoApp {
                     });
                     self.nav_clearance = lift + NATIVE_NAV_HEIGHT + NATIVE_NAV_CONTENT_GAP;
                     pull_refresh = self.show_scroll_body(ui, &scroll_id, None);
+                } else if !wide && theme::material() {
+                    // The Material bar is a bottom panel of the whole screen (see above).
+                    ui.set_max_width(content_width);
+                    pull_refresh = self.show_scroll_body(ui, &scroll_id, None);
                 } else if !wide {
                     ui.set_max_width(content_width);
                     // A real bottom panel owns the split: the scroll area
@@ -1446,21 +1468,14 @@ impl eframe::App for NpgoApp {
                     // keeps its own full-width interaction surface.
                     egui::Panel::bottom("apprewrite_mobile_nav")
                         .show_separator_line(false)
-                        .frame(
-                            egui::Frame::new()
-                                .fill(if theme::material() {
-                                    theme::surface()
-                                } else {
-                                    theme::background()
-                                })
-                                .inner_margin(if theme::material() {
-                                    // Material: the bar is flat and runs to the edges and the
-                                    // bottom of the screen; it brings its own top padding.
-                                    egui::Margin { left: 0, right: 0, top: 0, bottom: 10 }
-                                } else {
-                                    egui::Margin { left: 0, right: 0, top: 8, bottom: 16 }
-                                }),
-                        )
+                        .frame(egui::Frame::new().fill(theme::background()).inner_margin(
+                            egui::Margin {
+                                left: 0,
+                                right: 0,
+                                top: 8,
+                                bottom: 16,
+                            },
+                        ))
                         .show(ui, |ui| {
                             if let Some(action) = widgets::nav(ui, self.state.screen(), unread) {
                                 nav_action = Some(action);

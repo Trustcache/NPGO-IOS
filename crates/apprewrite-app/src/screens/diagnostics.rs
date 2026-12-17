@@ -101,7 +101,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
             "APKM SHA-256",
             "f10e441c1178a561148512d62a64fe36304f5666a93f8908beef9051e064370a",
         );
-        fact(ui, "Port package", "com.apprewrite.npgo");
+        fact(ui, "Port package", "com.naptime.npstop");
         fact(
             ui,
             "Displayed data",

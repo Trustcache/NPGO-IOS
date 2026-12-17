@@ -48,7 +48,7 @@ fn brand_hero(ui: &mut egui::Ui, state: &AppState) {
                     ui.set_max_width(text_width);
                     ui.add(
                         egui::Label::new(
-                            RichText::new("NPGo Rust")
+                            RichText::new("NP Stop!")
                                 .font(theme::font_bold(28.0))
                                 .color(theme::on_primary()),
                         )

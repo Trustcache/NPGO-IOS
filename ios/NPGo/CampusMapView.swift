@@ -638,7 +638,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         case .denied, .restricted:
             let alert = UIAlertController(
                 title: "Location is off",
-                message: "Allow location for NP GO in Settings to see where you are on the campus map.",
+                message: "Allow location for NP Stop! in Settings to see where you are on the campus map.",
                 preferredStyle: .alert
             )
             alert.addAction(UIAlertAction(title: "Not now", style: .cancel))

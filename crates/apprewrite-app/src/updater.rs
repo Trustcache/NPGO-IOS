@@ -16,6 +16,11 @@ use sha2::{Digest, Sha256};
 
 use apprewrite_platform as platform;
 
+/// Whether the app updates itself. Neither mobile build does: iOS is reinstalled by sideloading,
+/// and NP Stop! for Android is its own app (its own version line and key), so it must not offer the
+/// original NPGo APKs this manifest points at.
+pub const IN_APP_UPDATES: bool = !cfg!(any(target_os = "ios", target_os = "android"));
+
 /// Public update manifest served from the R2 custom domain.
 pub const MANIFEST_URL: &str = "https://npgo.araara.cc/manifest.json";
 /// Only release APKs on this host may be downloaded. The manifest is expected
@@ -195,7 +200,7 @@ impl Updater {
         };
         if !platform::can_install_packages() {
             self.phase = Phase::Failed(
-                "Allow NPGo to install unknown apps in Settings, then tap Try again.".to_owned(),
+                "Allow NP Stop! to install unknown apps in Settings, then tap Try again.".to_owned(),
             );
             return;
         }

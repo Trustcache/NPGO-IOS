@@ -129,7 +129,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.label(
-                    egui::RichText::new("NP GO")
+                    egui::RichText::new("NP Stop!")
                         .font(theme::font_semi(14.0))
                         .color(theme::text_strong()),
                 );
@@ -144,7 +144,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
                 );
                 let _ = &version;
             });
-            if !cfg!(target_os = "ios") {
+            if crate::updater::IN_APP_UPDATES {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     check_updates = theme::small_button(ui, "Check for updates");
                 });

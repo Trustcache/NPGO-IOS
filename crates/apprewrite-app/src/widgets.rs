@@ -2040,7 +2040,10 @@ fn header_bell_row(
     let total = ui.available_width().max(theme::TOUCH);
     let left = if can_back { theme::TOUCH + 8.0 } else { 0.0 };
     let maps_room = if maps { MAPS_PILL_WIDTH + 8.0 } else { 0.0 };
-    let text_width = (total - left - theme::TOUCH - 8.0 - maps_room).max(64.0);
+    // On Home the name carries a small barcode mark; its room is kept so a long name is cut
+    // short instead of running the mark under the Maps pill.
+    let mark_room = if maps { 26.0 } else { 0.0 };
+    let text_width = (total - left - theme::TOUCH - 8.0 - maps_room - mark_room).max(64.0);
     let title_galley = single_line(
         ui.painter(),
         title,
@@ -3299,23 +3302,15 @@ fn nav_material(ui: &mut egui::Ui, active: &Screen, unread: usize) -> Option<Nav
         ("doc.text", "Library", Screen::Library),
         ("ellipsis", "More", Screen::More),
     ];
-    // The bar runs edge to edge: it is painted and laid out over the page's side margins.
-    let screen = ui.ctx().content_rect();
+    // The bar owns the whole width it is given (the app places it in a bottom panel that spans
+    // the screen), so the tabs divide it evenly.
     let (row, _) = ui.allocate_exact_size(
         Vec2::new(ui.available_width(), 6.0 + MATERIAL_NAV_HEIGHT),
         Sense::hover(),
     );
-    let full = Rect::from_min_max(
-        egui::pos2(screen.left(), row.top()),
-        egui::pos2(screen.right(), screen.bottom().max(row.bottom())),
-    );
-    let painter = ui.painter().with_clip_rect(full);
-    painter.rect_filled(full, 0.0, theme::surface());
-    painter.hline(full.x_range(), full.top(), Stroke::new(1.0, theme::divider()));
-    let tabs = Rect::from_min_max(
-        egui::pos2(full.left(), row.top() + 6.0),
-        egui::pos2(full.right(), row.bottom()),
-    );
+    ui.painter()
+        .hline(row.x_range(), row.top(), Stroke::new(1.0, theme::divider()));
+    let tabs = Rect::from_min_max(egui::pos2(row.left(), row.top() + 6.0), row.max);
     let slot = nav_slot_width(tabs.width());
     let mut next = None;
     ui.scope_builder(
@@ -3323,14 +3318,14 @@ fn nav_material(ui: &mut egui::Ui, active: &Screen, unread: usize) -> Option<Nav
             .max_rect(tabs)
             .layout(Layout::left_to_right(Align::Min)),
         |ui| {
-            ui.set_clip_rect(full);
             ui.spacing_mut().item_spacing.x = 0.0;
             for (symbol, label, screen) in TABS {
                 let selected = screen == *active
                     || (screen == Screen::Modules && matches!(active, Screen::ModuleClasses(_)));
                 let badge = if screen == Screen::More { unread } else { 0 };
-                let hint = screen == Screen::Modules;
-                match material_tab(ui, symbol, label, slot, selected, badge, hint) {
+                // Holding the Modules tab opens the scanner.
+                let holds_scan = screen == Screen::Modules;
+                match material_tab(ui, symbol, label, slot, selected, badge, holds_scan) {
                     TabTouch::Tap => next = Some(NavAction::Screen(screen)),
                     TabTouch::Hold => apprewrite_platform::request_scan(),
                     TabTouch::None => {}
@@ -3426,9 +3421,6 @@ fn material_tab(
         ui.painter().circle_filled(center, r, theme::danger());
         ui.painter().galley(center - galley.size() / 2.0, galley, on_badge);
     }
-    if scan_hint {
-        paint_scan_mark(ui.painter(), icon_center + Vec2::new(9.0, 7.5), icon_color, selected);
-    }
     let label_color = if selected { theme::text() } else { theme::muted() };
     let font = if selected { theme::font_bold(11.5) } else { theme::font_semi(11.5) };
     let galley = ui.painter().layout_no_wrap(label.to_owned(), font, label_color);
@@ -3440,21 +3432,6 @@ fn material_tab(
             label_color,
         );
     touch
-}
-
-/// The small scan mark on the Modules icon: four corners round a dot, on a patch of the bar's
-/// own colour so it reads on top of the icon. It tells a person that holding the tab scans.
-fn paint_scan_mark(painter: &egui::Painter, center: egui::Pos2, color: Color32, selected: bool) {
-    let patch = if selected { theme::primary_tint_deep() } else { theme::surface() };
-    painter.circle_filled(center, 6.2, patch);
-    let stroke = Stroke::new(1.3, color);
-    let (a, b) = (4.0, 2.0);
-    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-        let corner = center + Vec2::new(sx * a, sy * a);
-        painter.line_segment([corner, corner + Vec2::new(-sx * b, 0.0)], stroke);
-        painter.line_segment([corner, corner + Vec2::new(0.0, -sy * b)], stroke);
-    }
-    painter.circle_filled(center, 1.1, color);
 }
 
 fn nav_item(

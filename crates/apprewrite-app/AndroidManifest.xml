@@ -2,19 +2,23 @@
 <!--
   Complete Android manifest for the cargo-apk2 release build.
 
-  cargo-apk2 1.5 / ndk-build2 1.5 cannot emit a <receiver>, and the IPL lesson
+  cargo-apk2 1.5 / ndk-build2 cannot emit a <receiver>, and the IPL lesson
   reminders need a manifest-declared BroadcastReceiver so an AlarmManager alarm
   can still post when the app process is gone. `manifest_override` therefore
   points here. Keep this file in sync with the metadata tables in Cargo.toml
   (package, sdk versions, activities, permissions and queries); the metadata is
-  still used for package/build targets/Java sources/signing. versionCode and
-  versionName are the values cargo-apk2 derives from the workspace version
-  4.0.13 (4.0.13 -> 17039373) and must be bumped with it.
+  still used for package/build targets/Java sources/signing.
+
+  NP Stop! for Android is its own app: applicationId com.naptime.npstop, with a
+  version line of its own (2.0.0 -> versionCode 200000 = major*100000 +
+  minor*1000 + patch). It does NOT follow the workspace/iOS version. The Java
+  classes keep their package (com.apprewrite.npgo), so every component name
+  below is fully qualified; the URL scheme also stays, as the sign-in uses it.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.apprewrite.npgo"
-    android:versionCode="17039373"
-    android:versionName="4.0.13">
+    package="com.naptime.npstop"
+    android:versionCode="200000"
+    android:versionName="2.0.0">
 
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
 
@@ -56,15 +60,15 @@
         android:debuggable="false"
         android:hasCode="true"
         android:icon="@mipmap/ic_launcher"
-        android:label="NPGo Rust"
+        android:label="NP Stop!"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:usesCleartextTraffic="false">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.apprewrite.npgo.MainActivity"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:exported="true"
-            android:label="NPGo Rust"
+            android:label="NP Stop!"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.NPGo.Launch">
@@ -108,7 +112,7 @@
         </activity>
 
         <activity
-            android:name=".SsoActivity"
+            android:name="com.apprewrite.npgo.SsoActivity"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:exported="false"
             android:hardwareAccelerated="false"
@@ -116,7 +120,7 @@
             android:theme="@android:style/Theme.Material.Light.NoActionBar" />
 
         <activity
-            android:name=".QrScanActivity"
+            android:name="com.apprewrite.npgo.QrScanActivity"
             android:configChanges="orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode"
             android:exported="false"
             android:label="Scan attendance QR" />
@@ -124,13 +128,13 @@
         <!-- AlarmManager target for IPL lesson reminders. Not exported: the
              alarm is an explicit broadcast from this app/system only. -->
         <receiver
-            android:name=".IplReminderReceiver"
+            android:name="com.apprewrite.npgo.IplReminderReceiver"
             android:exported="false" />
 
         <!-- PackageInstaller result for in-app updates. Not exported: the
              PendingIntent is an explicit broadcast from this app. -->
         <receiver
-            android:name=".InstallResultReceiver"
+            android:name="com.apprewrite.npgo.InstallResultReceiver"
             android:exported="false" />
     </application>
 </manifest>

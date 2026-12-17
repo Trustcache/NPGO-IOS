@@ -15,9 +15,16 @@ use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 use serde_json::json;
 
+/// NP Stop! for Android is its own app with its own version line (the manifest's versionName is
+/// 2.0.0); the Cargo version belongs to the iOS app.
+pub const ANDROID_DISPLAY_VERSION: &str = "2.0";
+
 /// The app version as people read it: `3.9.0` is shown as `3.9` and `3.9.5` as `3.95`. A patch on
-/// a `.0` minor keeps its dots (`4.0.13`), since `4.01` would read as a different release.
+/// a `.0` minor keeps its dots (`4.0.14`), since `4.01` would read as a different release.
 pub fn display_version() -> &'static str {
+    if cfg!(target_os = "android") {
+        return ANDROID_DISPLAY_VERSION;
+    }
     static SHOWN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     SHOWN.get_or_init(|| readable_version(env!("CARGO_PKG_VERSION")))
 }
@@ -400,7 +407,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.0.13");
+        assert_eq!(display_version(), "4.0.14");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");

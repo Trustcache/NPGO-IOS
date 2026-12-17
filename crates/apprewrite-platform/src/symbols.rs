@@ -185,6 +185,8 @@ fn ops_for(name: &str) -> Option<Vec<Op>> {
         }
         "chevron.left" => vec![add(line(&[(15.0, 5.0), (8.0, 12.0), (15.0, 19.0)]))],
         "chevron.right" => vec![add(line(&[(9.0, 5.0), (16.0, 12.0), (9.0, 19.0)]))],
+        "chevron.down" => vec![add(line(&[(5.0, 9.0), (12.0, 16.0), (19.0, 9.0)]))],
+        "chevron.up" => vec![add(line(&[(5.0, 15.0), (12.0, 8.0), (19.0, 15.0)]))],
         "xmark" => vec![
             add(line(&[(6.0, 6.0), (18.0, 18.0)])),
             add(line(&[(18.0, 6.0), (6.0, 18.0)])),
@@ -426,7 +428,7 @@ mod tests {
 
     const NAMES: &[&str] = &[
         "house", "calendar", "square.grid.2x2", "checklist", "bell", "bell.slash", "ellipsis",
-        "qrcode.viewfinder", "arrow.clockwise", "chevron.left", "chevron.right", "xmark", "doc.text",
+        "qrcode.viewfinder", "arrow.clockwise", "chevron.left", "chevron.right", "chevron.down", "xmark", "doc.text",
         "creditcard", "creditcard.fill", "info.circle", "info.circle.fill", "person", "lock",
         "gearshape", "gearshape.fill", "link", "dollarsign.circle.fill", "text.book.closed.fill",
         "graduationcap.fill", "stethoscope", "star.fill", "snowflake", "map", "map.fill",

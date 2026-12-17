@@ -7,7 +7,7 @@ import Foundation
 /// ("group.<team>.<name>"), so the real group is looked up rather than assumed: first the
 /// names the tool recorded in Info.plist (`ALTAppGroups`), then the original one.
 enum NPGoShared {
-    static let defaultGroup = "group.com.apprewrite.npgo"
+    static let defaultGroup = "group.com.naptime.npstop"
     static let fileName = "widget.json"
     /// Opens the attendance scanner in the app.
     static let scanURL = URL(string: "com.apprewrite.npgo://scan")!

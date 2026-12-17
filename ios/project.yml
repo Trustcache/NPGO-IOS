@@ -1,6 +1,6 @@
 name: NPGo
 options:
-  bundleIdPrefix: com.apprewrite
+  bundleIdPrefix: com.naptime
   deploymentTarget:
     iOS: "15.0"
 settings:
@@ -26,7 +26,7 @@ targets:
     settings:
       base:
         CODE_SIGN_ENTITLEMENTS: NPGo/NPGo.entitlements
-        PRODUCT_BUNDLE_IDENTIFIER: com.apprewrite.npgo
+        PRODUCT_BUNDLE_IDENTIFIER: com.naptime.npstop
         PRODUCT_NAME: NPGo
         INFOPLIST_FILE: NPGo/Info.plist
         SWIFT_OBJC_BRIDGING_HEADER: NPGo/npgo_bridge.h
@@ -100,7 +100,7 @@ targets:
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.apprewrite.npgo.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: com.naptime.npstop.widgets
         PRODUCT_NAME: NPGoWidgets
         INFOPLIST_FILE: Widgets/Info.plist
         CODE_SIGN_ENTITLEMENTS: Widgets/NPGoWidgets.entitlements

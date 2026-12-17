@@ -55,7 +55,7 @@ log = "0.4"
 winit = { version = "0.30", features = ["android-native-activity"] }
 
 [package.metadata.android]
-package = "com.apprewrite.npgo"
+package = "com.naptime.npstop"
 build_targets = ["aarch64-linux-android"]
 # Java activity that receives the SSO deep link and calls into the native lib.
 java_sources = "src/java"
@@ -83,16 +83,16 @@ keystore_password = "android"
 
 [package.metadata.android.application]
 has_code = true
-label = "NPGo Rust"
+label = "NP Stop!"
 debuggable = false
 uses_cleartext_traffic = false
 
 [[package.metadata.android.application.activity]]
-name = ".MainActivity"
+name = "com.apprewrite.npgo.MainActivity"
 exported = true
 # Deep links must be delivered to the existing task so onNewIntent fires.
 launch_mode = "singleTask"
-label = "NPGo Rust"
+label = "NP Stop!"
 config_changes = "orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode"
 
 [[package.metadata.android.application.activity.meta_data]]
@@ -135,7 +135,7 @@ path_prefix = "/NPGo/AttendanceRedirect_Login"
 # In-app WebView sign-in activity. Explicit-only launch from open_sso: not
 # exported, no intent filters, default launch mode, default task stack.
 [[package.metadata.android.application.activity]]
-name = ".SsoActivity"
+name = "com.apprewrite.npgo.SsoActivity"
 exported = false
 label = "Sign in"
 
@@ -144,7 +144,7 @@ label = "Sign in"
 # Rotation keeps the open camera and session (configChanges); every exit path
 # (scan, Cancel, denial, camera failure) finishes the activity.
 [[package.metadata.android.application.activity]]
-name = ".QrScanActivity"
+name = "com.apprewrite.npgo.QrScanActivity"
 exported = false
 label = "Scan attendance QR"
 config_changes = "orientation|keyboardHidden|screenSize|smallestScreenSize|screenLayout|uiMode"

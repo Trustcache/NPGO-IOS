@@ -67,7 +67,7 @@ final class AppLock: NSObject {
                 appLockEmit("face_id", "0")
                 return
             }
-            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Turn on Face ID lock") { ok, _ in
+            context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Turn on the biometric lock") { ok, _ in
                 DispatchQueue.main.async {
                     if ok {
                         self.enabled = true
@@ -147,7 +147,7 @@ final class AppLock: NSObject {
             return
         }
         evaluating = true
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock NP GO") { [weak self] ok, _ in
+        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock NP Stop!") { [weak self] ok, _ in
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.evaluating = false
@@ -179,7 +179,7 @@ private final class LockCoverView: UIView {
         icon.tintColor = .label
         icon.contentMode = .scaleAspectFit
 
-        title.text = "NP GO is locked"
+        title.text = "NP Stop! is locked"
         title.font = UIFont.systemFont(ofSize: 20, weight: .semibold)
         title.textColor = .label
         title.textAlignment = .center

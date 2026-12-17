@@ -6,7 +6,9 @@
 //! filters captured SSO in testing. Normal sign-in uses the in-app WebView.
 
 /// This port's own package. Opening the URL in ourselves would loop.
-pub const SELF_PACKAGE: &str = "com.apprewrite.npgo";
+pub const SELF_PACKAGE: &str = "com.naptime.npstop";
+/// This port's package before it became NP Stop!; an old install is no browser either.
+pub const LEGACY_SELF_PACKAGE: &str = "com.apprewrite.npgo";
 /// The shipped NPGo app. Its generic VIEW filters make it ineligible.
 pub const NPGO_PACKAGE: &str = "sg.edu.np.npgo";
 
@@ -42,7 +44,7 @@ pub enum BrowserTarget<'a> {
 }
 
 fn is_excluded(package: &str) -> bool {
-    package == SELF_PACKAGE || package == NPGO_PACKAGE
+    package == SELF_PACKAGE || package == LEGACY_SELF_PACKAGE || package == NPGO_PACKAGE
 }
 
 /// Choose a package for the external URL.
