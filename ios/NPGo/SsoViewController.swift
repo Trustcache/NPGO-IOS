@@ -53,6 +53,15 @@ private enum SsoScripts {
     })()
     """
 
+    /// The school's own error page ("System Message"), served instead of the sign-in when the site
+    /// dislikes what the browser sends, which is what a leftover cookie from an earlier sign-in does.
+    static let siteErrorScript = """
+    (function(){
+      var t = document.body && document.body.innerText ? document.body.innerText : '';
+      return t.indexOf('The system was unable to complete your request') >= 0;
+    })()
+    """
+
     static let autoClickScript = """
     (function(){
       var t = 'login with email';
@@ -159,6 +168,42 @@ private func clearNpgoAuthCookiesAsync(_ completion: @escaping () -> Void) {
     CookieJarCache.shared.whenSettled(completion)
 }
 
+/// Remove everything the NPGo site has stored in the web view: every cookie of its domain, plus its
+/// local storage and caches. A leftover from an earlier sign-in (a stale session or token cookie)
+/// makes the school's server answer with its "System Message" error page instead of the sign-in,
+/// which is why signing in used to work reliably only on a fresh install. Microsoft's cookies stay,
+/// so the Microsoft step is still quick.
+private func clearAllNpgoSiteDataAsync(_ completion: @escaping () -> Void) {
+    CookieJarCache.shared.mutate { store, done in
+        store.getAllCookies { cookies in
+            let targets = cookies.filter { c in
+                let d = c.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                return d == SsoScripts.siteHost || SsoScripts.siteHost.hasSuffix("." + d)
+            }
+            let group = DispatchGroup()
+            for c in targets {
+                group.enter()
+                store.delete(c) { group.leave() }
+            }
+            group.notify(queue: .main) {
+                // Storage and caches (cookies were handled above and must not be touched again
+                // once the page has started loading).
+                let dataStore = WKWebsiteDataStore.default()
+                let types = WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeCookies])
+                dataStore.fetchDataRecords(ofTypes: types) { records in
+                    let mine = records.filter { $0.displayName.lowercased().contains("np.edu.sg") }
+                    guard !mine.isEmpty else {
+                        done()
+                        return
+                    }
+                    dataStore.removeData(ofTypes: types, for: mine) { done() }
+                }
+            }
+        }
+    }
+    CookieJarCache.shared.whenSettled(completion)
+}
+
 // MARK: - Visible SsoViewController
 
 final class SsoViewController: UIViewController, WKNavigationDelegate {
@@ -183,6 +228,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
     private var leftSite = false
     /// The probe attempt at which the greeting first showed on the current page.
     private var greetingSeenAt: Int?
+    private var siteErrorRetries = 0
 
     init(initialUrl: String, autoLogin: Bool, silent: Bool, clearNpgo: Bool) {
         self.initialUrl = isWebUrl(initialUrl) ? initialUrl : SsoScripts.siteUrl
@@ -294,8 +340,8 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
             self.webView.load(URLRequest(url: url))
         }
 
-        if clearNpgo {
-            clearNpgoAuthCookiesAsync(startLoad)
+        if clearNpgo || !silent {
+            clearAllNpgoSiteDataAsync(startLoad)
         } else {
             // A restored Microsoft identity may still be landing in the cookie jar.
             CookieJarCache.shared.whenSettled(startLoad)
@@ -416,7 +462,48 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard let urlStr = webView.url?.absoluteString else { return }
-        tryAdoptWebSession(url: urlStr)
+        guard URL(string: urlStr)?.host?.lowercased() == SsoScripts.siteHost else {
+            tryAdoptWebSession(url: urlStr)
+            return
+        }
+        webView.evaluateJavaScript(SsoScripts.siteErrorScript) { [weak self] value, _ in
+            guard let self, !self.destroyed, !self.delivered else { return }
+            if (value as? Bool) == true {
+                self.retryAfterSiteError()
+            } else {
+                if !self.silent { self.errorLabel.isHidden = true }
+                self.tryAdoptWebSession(url: urlStr)
+            }
+        }
+    }
+
+    /// The school's site answered with its error page. Start again from a clean slate, up to three
+    /// times, instead of leaving a dead page (or a dead session) behind.
+    private func retryAfterSiteError() {
+        guard !destroyed, !delivered else { return }
+        probeGeneration += 1
+        guard siteErrorRetries < 3 else {
+            if silent {
+                closeCancelled()
+            } else {
+                errorLabel.text = "The school's site is returning an error. Close this window and try again in a minute."
+                errorLabel.isHidden = false
+            }
+            return
+        }
+        siteErrorRetries += 1
+        if !silent {
+            errorLabel.text = "The school's site returned an error. Trying again (\(siteErrorRetries)/3)…"
+            errorLabel.isHidden = false
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            guard let self, !self.destroyed, !self.delivered else { return }
+            clearAllNpgoSiteDataAsync { [weak self] in
+                guard let self, !self.destroyed, !self.delivered, let url = URL(string: self.initialUrl) else { return }
+                self.leftSite = false
+                self.webView.load(URLRequest(url: url))
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -552,6 +639,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
     private var autoClickLoop = false
     private var leftSite = false
     private var greetingSeenAt: Int?
+    private var siteErrorRetries = 0
     private var timeoutWork: DispatchWorkItem?
 
     private init(url: String) {
@@ -595,7 +683,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
         timeoutWork = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + SsoScripts.silentTimeout, execute: timeout)
 
-        clearNpgoAuthCookiesAsync { [weak self] in
+        clearAllNpgoSiteDataAsync { [weak self] in
             guard let self, !self.done, let url = URL(string: self.initialUrl) else { return }
             self.webView?.load(URLRequest(url: url))
         }
@@ -673,6 +761,43 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         guard !done, let pageUrl = webView.url?.absoluteString else { return }
+        if URL(string: pageUrl)?.host?.lowercased() == SsoScripts.siteHost {
+            let gen = pageGeneration
+            webView.evaluateJavaScript(SsoScripts.siteErrorScript) { [weak self] value, _ in
+                guard let self, !self.done, gen == self.pageGeneration else { return }
+                if (value as? Bool) == true {
+                    self.retryAfterSiteError()
+                } else {
+                    self.adoptOrWait(pageUrl: pageUrl)
+                }
+            }
+            return
+        }
+        adoptOrWait(pageUrl: pageUrl)
+    }
+
+    /// The school's site answered with its error page: start again clean, twice, then give up and
+    /// let the visible fallback (or the student) take over.
+    private func retryAfterSiteError() {
+        guard !done else { return }
+        probeGeneration += 1
+        guard siteErrorRetries < 2 else {
+            fallBack()
+            return
+        }
+        siteErrorRetries += 1
+        leftSite = false
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self, !self.done else { return }
+            clearAllNpgoSiteDataAsync { [weak self] in
+                guard let self, !self.done, let url = URL(string: self.initialUrl) else { return }
+                self.webView?.load(URLRequest(url: url))
+            }
+        }
+    }
+
+    private func adoptOrWait(pageUrl: String) {
+        guard !done else { return }
         if !isNpgoSite(pageUrl) {
             leftSite = true
             let gen = pageGeneration

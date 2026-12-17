@@ -585,9 +585,10 @@ public func npgo_ios_clear_npgo_session_cookies() -> Bool {
     // for it through `whenSettled`.
     CookieJarCache.shared.mutate { store, done in
         store.getAllCookies { all in
+            // Every cookie of the school's site, not only the session ones: a stale token left
+            // behind makes its server answer the next sign-in with an error page.
             let targets = all.filter { cookie in
                 domainMatches(cookie.domain, host: NpgoConstants.npgoHost)
-                    && NpgoConstants.authCookieNames.contains(where: { $0.caseInsensitiveCompare(cookie.name) == .orderedSame })
             }
             guard !targets.isEmpty else {
                 done()
