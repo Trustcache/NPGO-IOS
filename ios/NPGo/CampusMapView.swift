@@ -700,7 +700,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     // MARK: Downloading the campus places
 
-    /// OpenStreetMap's Overpass servers, tried in turn.
+    /// OpenStreetMap's Overpass servers, asked together.
     private static let overpassServers = [
         "https://overpass-api.de/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter",
@@ -708,45 +708,28 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
     ]
 
-    /// Everything named inside the campus outline (relation 2535118 in OpenStreetMap).
-    private static let areaQuery =
-        "[out:json][timeout:25];rel(2535118)->.np;.np out bb;.np map_to_area->.a;"
-        + "(nwr(area.a)[\"name\"];nwr(area.a)[\"ref\"][\"building\"];nwr(area.a)[\"addr:housename\"];);out center tags;"
+    /// Everything named inside the box around the campus (the same box the page searches in). A box
+    /// query is quick for the servers; the campus-outline query was slow enough to time out.
+    private static let placesQuery =
+        "[out:json][timeout:40];"
+        + "(nwr[\"name\"](1.3275,103.7670,1.3390,103.7815);nwr[\"ref\"][\"building\"](1.3275,103.7670,1.3390,103.7815);"
+        + "nwr[\"addr:housename\"](1.3275,103.7670,1.3390,103.7815););out center tags;"
 
     /// The page asks for the places; the download happens here, where no browser rules get in the
-    /// way and every server can be tried with a time limit. The page turns the answer into places.
+    /// way. All the servers are asked at once and the first answer wins, so one slow or blocked
+    /// server does not hold the others up. The page turns the answer into places.
     private func loadPlaces() {
         guard !isLoadingPlaces, places.isEmpty else { return }
         isLoadingPlaces = true
         loadFailed = false
-        fetchOverpass(CampusMapViewController.areaQuery, server: 0, lastError: "") { [weak self] result in
+        fetchOverpass(CampusMapViewController.placesQuery) { [weak self] result in
             guard let self else { return }
             switch result {
             case .failure(let reason):
                 self.finishLoad(failedWith: reason)
             case .success(let text):
-                self.ingest(text, isArea: true) { count in
-                    if count > 0 {
-                        self.finishLoad(failedWith: nil)
-                        return
-                    }
-                    // The outline could not be used as an area: everything named inside its box.
-                    self.webView.evaluateJavaScript("window.npBoxQuery && window.npBoxQuery()") { value, _ in
-                        guard let query = value as? String else {
-                            self.finishLoad(failedWith: "no places in the answer")
-                            return
-                        }
-                        self.fetchOverpass(query, server: 0, lastError: "") { second in
-                            switch second {
-                            case .failure(let reason):
-                                self.finishLoad(failedWith: reason)
-                            case .success(let more):
-                                self.ingest(more, isArea: false) { found in
-                                    self.finishLoad(failedWith: found > 0 ? nil : "no places in the answer")
-                                }
-                            }
-                        }
-                    }
+                self.ingest(text, isArea: false) { count in
+                    self.finishLoad(failedWith: count > 0 ? nil : "no places in the answer")
                 }
             }
         }
@@ -769,45 +752,51 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         }
     }
 
-    private func fetchOverpass(
-        _ query: String, server index: Int, lastError: String,
-        completion: @escaping (PlacesFetch) -> Void
-    ) {
-        let servers = CampusMapViewController.overpassServers
-        guard index < servers.count else {
-            completion(.failure(lastError.isEmpty ? "no answer" : lastError))
-            return
-        }
-        guard let url = URL(string: servers[index]) else {
-            fetchOverpass(query, server: index + 1, lastError: lastError, completion: completion)
-            return
-        }
-        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
-        request.httpMethod = "POST"
-        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-        request.setValue("NPStop-iOS (Ngee Ann campus map)", forHTTPHeaderField: "User-Agent")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
+    private func fetchOverpass(_ query: String, completion: @escaping (PlacesFetch) -> Void) {
+        let servers = CampusMapViewController.overpassServers.compactMap { URL(string: $0) }
         var allowed = CharacterSet.alphanumerics
         allowed.insert(charactersIn: "-._~")
         let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
-        request.httpBody = Data("data=\(encoded)".utf8)
-        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                var failure = lastError
-                if let error {
-                    failure = (error as NSError).code == NSURLErrorTimedOut ? "timed out" : error.localizedDescription
-                } else if let http = response as? HTTPURLResponse, http.statusCode != 200 {
-                    failure = "HTTP \(http.statusCode)"
-                } else if let data, let text = String(data: data, encoding: .utf8), text.contains("\"elements\"") {
-                    completion(.success(text))
-                    return
-                } else {
-                    failure = "unreadable answer"
+        var remaining = servers.count
+        var finished = false
+        var lastError = "no answer"
+        var tasks: [URLSessionDataTask] = []
+        if servers.isEmpty {
+            completion(.failure(lastError))
+            return
+        }
+        for url in servers {
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 60)
+            request.httpMethod = "POST"
+            request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+            request.setValue("NPStop-iOS (Ngee Ann campus map)", forHTTPHeaderField: "User-Agent")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.httpBody = Data("data=\(encoded)".utf8)
+            let task = URLSession.shared.dataTask(with: request) { data, response, error in
+                DispatchQueue.main.async {
+                    if finished { return }
+                    if let error {
+                        lastError = (error as NSError).code == NSURLErrorTimedOut ? "timed out" : error.localizedDescription
+                    } else if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                        lastError = "HTTP \(http.statusCode)"
+                    } else if let data, let text = String(data: data, encoding: .utf8), text.contains("\"elements\"") {
+                        finished = true
+                        tasks.forEach { $0.cancel() }
+                        completion(.success(text))
+                        return
+                    } else {
+                        lastError = "unreadable answer"
+                    }
+                    remaining -= 1
+                    if remaining == 0 {
+                        finished = true
+                        completion(.failure(lastError))
+                    }
                 }
-                self.fetchOverpass(query, server: index + 1, lastError: failure, completion: completion)
             }
-        }.resume()
+            tasks.append(task)
+        }
+        tasks.forEach { $0.resume() }
     }
 
     /// Hand an Overpass answer to the page; it replies with how many places it made of it.
