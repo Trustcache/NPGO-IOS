@@ -110,17 +110,17 @@ fn sign_in_card(ui: &mut egui::Ui, state: &mut AppState) {
         ui.add_space(8.0);
 
         if theme::cta(ui, "Sign in with Microsoft", true) && !state.sso_pending() {
-            state.open_web_login();
+            state.start_sign_in();
         }
         if apprewrite_platform::HAS_NATIVE_NAV {
             ui.add_space(8.0);
-            if theme::cta(ui, "Sign in another way", false) && !state.sso_pending() {
-                state.begin_sso();
+            if theme::cta(ui, "Use the school site's login page", false) && !state.sso_pending() {
+                state.open_web_login();
             }
             ui.add_space(2.0);
             widgets::caption(
                 ui,
-                "Use this if the sign-in window above shows the school's error page. It goes straight to Microsoft instead of the school site's own login page.",
+                "Only if the button above does not work: opens the NPGo site and you tap “Login with email”.",
             );
         }
 

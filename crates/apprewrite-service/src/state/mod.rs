@@ -2825,7 +2825,7 @@ impl AppState {
             "The sign-in did not finish properly. Use “Sign in with Microsoft” to try again."
                 .to_owned()
         };
-        if retry && !self.open_web_login() {
+        if retry && !self.start_sign_in() {
             message = "The sign-in did not finish properly. Use “Sign in with Microsoft” to try \
                 again."
                 .to_owned();
@@ -3548,6 +3548,18 @@ impl AppState {
         true
     }
 
+    /// The normal sign-in. On iOS the school's own Microsoft flow runs in the in-app window and
+    /// its return carries the signed-in cookies; that route works where the NPGo site's login
+    /// page answers the in-app window with the school's error page. Other platforms keep the
+    /// "Login with email" web login.
+    pub fn start_sign_in(&mut self) -> bool {
+        if apprewrite_platform::HAS_NATIVE_NAV {
+            self.begin_sso()
+        } else {
+            self.open_web_login()
+        }
+    }
+
     /// Open the in-app WebView at the NPGo site root. The user completes
     /// "Login with email"; Microsoft returns to the dashboard with an
     /// authenticated `nr2Users` cookie. No server-minted authorize URL is used.
@@ -4177,6 +4189,15 @@ impl AppState {
                 input,
             );
             return false;
+        }
+        if from_webview && query.is_empty() {
+            // The school's return leg carries no code: the session is the signed-in WebView's
+            // cookies. Exchanging an empty query for a token only ever answers "empty Token",
+            // so the cookie header is adopted directly, like a "Login with email" round trip.
+            self.log
+                .push("→ Callback without a query: adopting the WebView session".to_owned());
+            self.abort_linked_refresh();
+            return self.adopt_web_session(cookies, None);
         }
         self.abort_linked_refresh();
         self.sso.finish_dispatched = true;
@@ -8461,6 +8482,36 @@ mod tests {
         assert!(!state.session.logged_in);
         assert!(!state.sso.pending, "left at the Login screen after the limit");
         assert_eq!(state.dead_sign_in_resets, MAX_DEAD_SIGN_IN_RESETS + 1);
+    }
+
+
+    #[test]
+    fn a_return_without_a_code_adopts_the_webview_session() {
+        let mut state = live_state();
+        state.sso.pending = true;
+        let sent = state.dispatch_sso_callback(
+            "sg.edu.np.npgo://osapps.np.edu.sg/NPGo/NPGoLogin",
+            "nr2Users=abc; nr1Users=def",
+            true,
+        );
+        assert!(sent, "the cookies carry the session");
+        assert!(state.sso.web_session_dispatched, "adopted, not exchanged");
+        assert!(!state.sso.finish_dispatched, "no code exchange is attempted");
+        assert_eq!(state.session_cookies, "nr2Users=abc; nr1Users=def");
+    }
+
+    #[test]
+    fn a_return_with_a_code_still_exchanges_it() {
+        let mut state = live_state();
+        state.sso.pending = true;
+        let sent = state.dispatch_sso_callback(
+            "sg.edu.np.npgo://osapps.np.edu.sg/NPGo/NPGoLogin?code=x&state=y",
+            "nr2Users=abc",
+            true,
+        );
+        assert!(sent);
+        assert!(state.sso.finish_dispatched);
+        assert!(!state.sso.web_session_dispatched);
     }
 
 }
