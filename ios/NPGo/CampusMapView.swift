@@ -147,6 +147,12 @@ private final class CampusField: UITextField {
 }
 
 /// An end of a route: a place on the campus, or (nil) wherever the student is.
+/// The answer of one Overpass download: the text, or why no server gave one.
+private enum PlacesFetch {
+    case success(String)
+    case failure(String)
+}
+
 private struct RouteEnd {
     var place: CampusPlace?
 
@@ -765,7 +771,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     private func fetchOverpass(
         _ query: String, server index: Int, lastError: String,
-        completion: @escaping (Result<String, String>) -> Void
+        completion: @escaping (PlacesFetch) -> Void
     ) {
         let servers = CampusMapViewController.overpassServers
         guard index < servers.count else {
