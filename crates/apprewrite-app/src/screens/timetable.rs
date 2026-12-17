@@ -536,35 +536,36 @@ fn next_upcoming(rows: &[UiClass], today: NaiveDate, now_minutes: u32) -> Option
 
 /// One test. `highlight` is the CT colour when this is the one coming next.
 fn test_row(ui: &mut Ui, class: &UiClass, highlight: Option<Color32>) {
-    ui.horizontal_wrapped(|ui| {
-        ui.add(
-            egui::Label::new(
-                RichText::new(&class.subject)
-                    .font(theme::font_bold(16.5))
-                    .color(theme::text_strong()),
-            )
-            .wrap(),
-        );
-        // The place on the same line as the title: "AC CIRCUITS (BLK 68 # 01-01)".
-        if !class.location.trim().is_empty() {
+    // Title and tags share a line; a wrapped line must not grow to the touch-target height, or
+    // the gaps between the title, the tags and the date open up.
+    ui.scope(|ui| {
+        ui.spacing_mut().interact_size.y = 20.0;
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.horizontal_wrapped(|ui| {
             ui.add(
                 egui::Label::new(
-                    RichText::new(format!("({})", class.location.trim()))
-                        .font(theme::font_body(14.0))
-                        .color(theme::muted()),
+                    RichText::new(&class.subject)
+                        .font(theme::font_bold(16.5))
+                        .color(theme::text_strong()),
                 )
                 .wrap(),
             );
-        }
-        // CT and Exam keep their tag; IPL and OAL have none (ClassKind::tag returns None).
-        if let Some(tag) = class.kind.tag() {
-            let accent = highlight.unwrap_or_else(|| widgets::class_color(class.kind));
-            widgets::pill(ui, tag, accent.gamma_multiply(0.16), accent);
-        }
-        if let Some(color) = highlight {
-            widgets::pill(ui, "NEXT", color.gamma_multiply(0.16), color);
-        }
+            // "NEXT" sits in front of the kind's own tag, so it reads "NEXT CT" / "NEXT Exam".
+            if let Some(color) = highlight {
+                widgets::pill(ui, "NEXT", color.gamma_multiply(0.16), color);
+            }
+            // CT and Exam keep their tag; IPL and OAL have none (ClassKind::tag returns None).
+            if let Some(tag) = class.kind.tag() {
+                let accent = highlight.unwrap_or_else(|| widgets::class_color(class.kind));
+                widgets::pill(ui, tag, accent.gamma_multiply(0.16), accent);
+            }
+        });
     });
+    // The place sits under the title.
+    if !class.location.trim().is_empty() {
+        ui.add_space(2.0);
+        test_detail(ui, class.location.trim(), theme::muted(), theme::font_body(14.0));
+    }
     let time = if class.end.trim().is_empty() {
         class.start.clone()
     } else {

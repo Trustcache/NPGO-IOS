@@ -599,6 +599,9 @@ mod tests {
             // The week after is an ordinary week.
             lesson(day(21), "09:00"),
         ];
+        // A stray lesson the board itself tags as a CT goes too when the list does not name it.
+        let mut classes = classes;
+        classes.push(UiClass { kind: ClassKind::CommonTest, ..lesson(day(16), "13:00") });
         let held = crate::screens::without_ct_week_lessons(classes, &list);
         let starts: Vec<(u32, &str)> = held.iter().map(|c| (c.date.day(), c.start.as_str())).collect();
         assert_eq!(starts, vec![(17, "16:00"), (15, "10:00"), (21, "09:00")]);

@@ -126,7 +126,9 @@ pub(crate) fn without_ct_week_lessons(
     classes
         .into_iter()
         .filter(|class| {
-            !matches!(class.kind, ClassKind::Ipl | ClassKind::Oal)
+            // The school's board may tag its stray lessons of a CT week as tests too, so any
+            // row of those kinds goes unless the student's own CT list names it.
+            !matches!(class.kind, ClassKind::Ipl | ClassKind::Oal | ClassKind::CommonTest)
                 || !ct_weeks.contains(&monday_of(class.date))
                 || timetable_month::is_listed_ct(class, list)
         })
