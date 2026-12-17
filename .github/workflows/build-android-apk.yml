@@ -1,8 +1,7 @@
 name: Build Android APK
 
+# Run by hand from the Actions tab ("Run workflow"). Pushes build the iOS app only.
 on:
-  push:
-    branches: [ main, master ]
   workflow_dispatch:
 
 jobs:

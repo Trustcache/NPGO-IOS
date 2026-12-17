@@ -24,9 +24,14 @@ private enum SsoScripts {
     static let originalCallbackPrefix = "sg.edu.np.npgo://"
     // Polled twice as often as before, over the same four seconds: the session is noticed as soon
     // as it exists instead of up to half a second later.
-    static let authProbeAttempts = 16
+    // A session is adopted the moment the signed-in greeting shows. Without one (the page may
+    // never render it) the wait is long, 8 s, because the school's sign-in passes through an
+    // interstitial page ("ngee ann polytechnic") on the NPGo site that already carries the
+    // session cookie but is not the signed-in dashboard; the 12 s budget is then spent. Adopting
+    // earlier is what handed the app a session that could not load anything.
+    static let authProbeAttempts = 48
     static let authProbeDelay: TimeInterval = 0.25
-    static let authProbeSettleAttempts = 4
+    static let authProbeSettleAttempts = 32
     static let silentTimeout: TimeInterval = 30.0
 
     static let nameScript = """
@@ -470,7 +475,8 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
                 }
                 // No greeting yet. Only a session that has been through Microsoft is taken without
                 // one; an anonymous cookie on a page that is still starting up is not a sign-in.
-                if hasCookie && self.leftSite && attempt >= SsoScripts.authProbeSettleAttempts {
+                if hasCookie && self.leftSite && !self.webView.isLoading
+                    && attempt >= SsoScripts.authProbeSettleAttempts {
                     self.delivered = true
                     self.handoff(cookies: cookies, url: currentUrl, name: nil)
                     return
@@ -698,7 +704,11 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
             fetchNpgoCookiesAsync { [weak self] cookies in
                 guard let self, !self.done, generation == self.probeGeneration else { return }
                 let fresh = cookies.contains("nr2Users")
-                let proven = fresh && (self.leftSite || probe.name != nil)
+                // The greeting proves a signed-in dashboard. Without it, a page that has been through
+                // Microsoft is trusted only once it has stayed put for 6 s: the sign-in's interstitial
+                // page already carries the cookie and must not be mistaken for the dashboard.
+                let proven = fresh && (probe.name != nil
+                    || (self.leftSite && attempt >= 30 && !webView.isLoading))
                 if urlIsLogin || probe.loginPrompt {
                     self.autoClickLogin()
                     return
