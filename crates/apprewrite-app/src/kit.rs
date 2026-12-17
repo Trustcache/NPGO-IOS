@@ -115,7 +115,7 @@ pub fn group<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
                     sw: below,
                     se: below,
                 },
-                theme::primary_tint(),
+                theme::pressed_fill(),
             ),
         );
     }
@@ -132,7 +132,7 @@ fn press_highlight(ui: &mut Ui, rect: Rect) {
         ui.data_mut(|data| data.insert_temp(rows_id, (rect.top(), rect.bottom())));
     } else {
         ui.painter()
-            .rect_filled(rect.expand2(Vec2::new(16.0, 0.0)), 0.0, theme::primary_tint());
+            .rect_filled(rect.expand2(Vec2::new(16.0, 0.0)), 0.0, theme::pressed_fill());
     }
 }
 

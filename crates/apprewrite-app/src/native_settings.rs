@@ -19,6 +19,22 @@ use serde_json::json;
 /// 2.0.0); the Cargo version belongs to the iOS app.
 pub const ANDROID_DISPLAY_VERSION: &str = "2.0";
 
+/// Where the Campus Map should take the student when it opens ("BLK 68 # 01-01", from a class's
+/// Location row). The native map reads it from the snapshot, routes there from the student's own
+/// position, and reports it taken (`apply_event("map_destination", "")`) so opening the map
+/// later starts clean.
+static MAP_DESTINATION: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+pub fn set_map_destination(location: &str) {
+    if let Ok(mut slot) = MAP_DESTINATION.lock() {
+        *slot = location.trim().to_owned();
+    }
+}
+
+pub fn map_destination() -> String {
+    MAP_DESTINATION.lock().map(|slot| slot.clone()).unwrap_or_default()
+}
+
 /// The app version as people read it: `3.9.0` is shown as `3.9` and `3.9.5` as `3.95`. A patch on
 /// a `.0` minor keeps its dots (`4.0.16`), since `4.01` would read as a different release.
 pub fn display_version() -> &'static str {
@@ -147,6 +163,7 @@ pub fn snapshot(state: &AppState) -> String {
         "haptics": state.haptics(),
         "haptic_strength": state.haptic_strength(),
         "nickname": state.nickname(),
+        "map_destination": map_destination(),
         "has_profile_picture": state.profile_picture().is_some(),
         "nickname_max": apprewrite_service::state::NICKNAME_MAX_CHARS,
         "haptic_strength_min": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.0,
@@ -181,6 +198,12 @@ fn parse_hex_rgb(value: &str) -> Option<u32> {
 /// ignored, so a newer Swift side can never wedge an older Rust side.
 pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
     match key {
+        "map_destination" => {
+            // Only ever a clear: the destination was handed to the map.
+            if value.is_empty() {
+                set_map_destination("");
+            }
+        }
         "theme_choice" => {
             if let Ok(index) = value.parse::<usize>() {
                 state.set_theme(ThemeChoice::from_index(index));
@@ -407,7 +430,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.0.16");
+        assert_eq!(display_version(), "4.2");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -677,4 +700,20 @@ mod tests {
         native.sync(&mut state, &egui::Context::default());
         assert_eq!(state.screen(), &Screen::Settings);
     }
+
+    #[test]
+    fn a_class_location_reaches_the_map_once() {
+        let mut state = AppState::new(None);
+        set_map_destination("  BLK 68 # 01-01 ");
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["map_destination"], "BLK 68 # 01-01");
+        // The native map reports it taken; the next snapshot starts clean.
+        apply_event(&mut state, "map_destination", "");
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["map_destination"], "");
+        // A non-empty event is never a way to set one from outside.
+        apply_event(&mut state, "map_destination", "BLK 1");
+        assert_eq!(map_destination(), "");
+    }
+
 }

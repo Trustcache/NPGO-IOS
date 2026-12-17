@@ -498,6 +498,17 @@ pub fn glass_fill() -> Color32 {
     }
 }
 
+/// The fill of a row or button while a finger is on it: a step lighter than the page in the dark
+/// themes (a deeper tint of the theme's own colour, not the near-black canvas tone) and a soft tint
+/// in the light ones, so the press shows and still belongs to the theme.
+pub fn pressed_fill() -> Color32 {
+    if is_dark() {
+        primary_tint_deep()
+    } else {
+        primary_tint()
+    }
+}
+
 /// The thin bright rim that gives glass its edge. Material has the quiet outline colour.
 pub fn glass_rim() -> Color32 {
     if material() {

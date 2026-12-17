@@ -254,6 +254,12 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         let info: InfoPageViewController? = wantsInfo ? InfoPageViewController(screen: screen, values: values) : nil
         let settings: SettingsViewController? = (wantsMap || wantsInfo) ? nil : SettingsViewController(values: values)
         let map: CampusMapViewController? = wantsMap ? CampusMapViewController() : nil
+        // A class's Location row sends the map straight to that place; the destination is used once.
+        let destination = values.string("map_destination")
+        if wantsMap, !destination.isEmpty {
+            map?.pendingDestination = destination
+            nativeSettingsEmit("map_destination", "")
+        }
         settingsController = settings
         mapController = map
         infoController = info

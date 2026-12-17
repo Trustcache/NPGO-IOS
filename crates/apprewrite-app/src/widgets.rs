@@ -1107,7 +1107,7 @@ pub fn sheet_pill(ui: &mut egui::Ui, key: &str, rect: Rect, label: &str, promine
         )
     } else {
         (
-            if pressed { theme::primary_tint() } else { theme::glass_fill() },
+            if pressed { theme::pressed_fill() } else { theme::glass_fill() },
             theme::primary_text(),
         )
     };
@@ -1778,7 +1778,7 @@ pub fn glass_button_labelled(
         rect,
         corner,
         if response.hovered() || response.is_pointer_button_down_on() {
-            theme::primary_tint()
+            theme::pressed_fill()
         } else {
             theme::glass_fill()
         },
@@ -1818,7 +1818,7 @@ pub fn glass_chip_at(
         rect,
         corner,
         if response.hovered() || response.is_pointer_button_down_on() {
-            theme::primary_tint()
+            theme::pressed_fill()
         } else {
             theme::glass_fill()
         },
@@ -2161,7 +2161,7 @@ fn maps_pill(ui: &mut egui::Ui, rect: Rect) -> bool {
         rect,
         corner,
         if response.hovered() || response.is_pointer_button_down_on() {
-            theme::primary_tint()
+            theme::pressed_fill()
         } else {
             theme::glass_fill()
         },
@@ -2212,7 +2212,7 @@ pub fn scan_button(ui: &mut egui::Ui, rect: Rect) -> bool {
         rect,
         corner,
         if response.hovered() || response.is_pointer_button_down_on() {
-            theme::primary_tint()
+            theme::pressed_fill()
         } else {
             theme::glass_fill()
         },

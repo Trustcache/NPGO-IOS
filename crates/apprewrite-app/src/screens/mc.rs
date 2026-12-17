@@ -12,7 +12,7 @@ use crate::widgets::{self, HeaderAction};
 pub fn list(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     if widgets::header(
         ui,
-        "Medical certificates",
+        "Medical Certificates",
         "View or submit a medical certificate",
         true,
         false,
@@ -318,7 +318,7 @@ fn download_button(ui: &mut Ui, loading: bool, saving: bool) -> bool {
 pub fn detail(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     if widgets::header(
         ui,
-        "Medical certificate details",
+        "Medical Certificate Details",
         "Private record and attachment",
         true,
         false,

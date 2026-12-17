@@ -82,7 +82,7 @@ pub fn ui(
         symbol: "cross.case.fill",
         fallback: Icon::Document,
         tint: Color32::from_rgb(255, 149, 0),
-        title: "Medical certificates",
+        title: "Medical Certificates",
         badge: 0,
         target: Screen::McList,
     }];

@@ -584,14 +584,26 @@ fn drawer_header(ui: &mut Ui, title: &str, count: usize, open: Option<bool>) -> 
         ui.allocate_exact_size(Vec2::new(ui.available_width(), theme::TOUCH - 8.0), sense);
     let painter = ui.painter();
     let title = painter.layout_no_wrap(title.to_owned(), theme::font_bold(16.5), theme::text_strong());
-    let count_text = painter.layout_no_wrap(count.to_string(), theme::font_semi(14.0), theme::muted());
+    // The count is a small badge of its own, so it reads as "this many in here".
+    let pill_fill = theme::primary_tint_deep();
+    let count_text = painter.layout_no_wrap(
+        count.to_string(),
+        theme::font_bold(16.0),
+        theme::text_on(pill_fill),
+    );
     let title_pos = egui::pos2(rect.left() + 2.0, rect.center().y - title.size().y / 2.0);
-    let count_pos = egui::pos2(
-        title_pos.x + title.size().x + 8.0,
-        rect.center().y - count_text.size().y / 2.0,
+    let pill_size = Vec2::new((count_text.size().x + 18.0).max(30.0), 28.0);
+    let pill = Rect::from_min_size(
+        egui::pos2(title_pos.x + title.size().x + 10.0, rect.center().y - pill_size.y / 2.0),
+        pill_size,
     );
     painter.galley(title_pos, title, theme::text_strong());
-    painter.galley(count_pos, count_text, theme::muted());
+    painter.rect_filled(pill, CornerRadius::same(theme::RADIUS_PILL), pill_fill);
+    painter.galley(
+        pill.center() - count_text.size() / 2.0,
+        count_text,
+        theme::text_on(pill_fill),
+    );
     if let Some(open) = open {
         let symbol = if open { "chevron.down" } else { "chevron.right" };
         if let Some(texture) = widgets::sf_symbol(ui.ctx(), symbol, 15.0, widgets::SYMBOL_SEMIBOLD) {
@@ -1169,6 +1181,7 @@ pub(super) fn detail_modal(ui: &mut Ui, state: &mut AppState) {
     let can_delete = state.can_delete_custom(&class.key);
     let mut delete = false;
     let mut copied_email = None;
+    let mut open_map = false;
     let out = sheet::show(
         &ctx,
         Spec {
@@ -1236,7 +1249,7 @@ pub(super) fn detail_modal(ui: &mut Ui, state: &mut AppState) {
             });
             kit::section_title(ui, "Where");
             kit::group(ui, |ui| {
-                kit::row(
+                let location = kit::row(
                     ui,
                     &kit::Row {
                         glyph: None,
@@ -1249,6 +1262,13 @@ pub(super) fn detail_modal(ui: &mut Ui, state: &mut AppState) {
                         }),
                     },
                 );
+                // Tapping the place opens the Campus Map with the walk there.
+                if location.clicked()
+                    && !class.location.trim().is_empty()
+                    && apprewrite_platform::HAS_NATIVE_NAV
+                {
+                    open_map = true;
+                }
                 if !class.seat.is_empty() {
                     kit::separator(ui, 0.0);
                     kit::row(
@@ -1295,7 +1315,11 @@ pub(super) fn detail_modal(ui: &mut Ui, state: &mut AppState) {
     if copied_email.is_some() {
         state.note_teacher_email_copied();
     }
-    if delete {
+    if open_map {
+        crate::native_settings::set_map_destination(&class.location);
+        state.dismiss_overlay();
+        state.navigate(Screen::Map);
+    } else if delete {
         state.delete_custom_class(&class.key);
     } else if out.closed {
         state.dismiss_overlay();

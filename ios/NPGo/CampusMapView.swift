@@ -209,6 +209,9 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     private var activeTarget = Target.search
     private var selectedPlace: CampusPlace?
     private var routeMode = false
+    /// Where the student asked to go from a class ("BLK 68 # 01-01"). Once the campus places are
+    /// known the map opens on the walking route there from the student's own position.
+    var pendingDestination: String?
     private var routeFrom = RouteEnd(place: nil)
     private var routeTo: RouteEnd?
     private var routePending = false
@@ -674,6 +677,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
                 saveCache(body)
             }
             refreshResults()
+            startPendingDestination()
         case "error":
             if places.isEmpty {
                 loadFailed = true
@@ -860,6 +864,32 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             if kept.count == 60 { break }
         }
         return kept
+    }
+
+    /// The words that find the building in "BLK 68 # 01-01": its block ("block 68"), or the part of
+    /// the text before the level and room.
+    static func destinationQuery(_ text: String) -> String {
+        let key = campusSearchKey(text)
+        if let found = key.range(of: "block [a-z0-9]+", options: .regularExpression) {
+            return String(key[found])
+        }
+        let head = text.split(whereSeparator: { "#,".contains($0) }).first.map(String.init) ?? text
+        return head.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Open straight on the walk to the place a class is in. A place the map does not know is put
+    /// in the search field instead.
+    private func startPendingDestination() {
+        guard let text = pendingDestination, !places.isEmpty, !routeMode else { return }
+        pendingDestination = nil
+        let query = CampusMapViewController.destinationQuery(text)
+        if let place = matches(for: query).first {
+            selectedPlace = place
+            searchField.text = place.name
+            enterRoute(to: place)
+        } else {
+            searchField.text = query
+        }
     }
 
     /// A match was tapped: the place to look at, or an end of the route (nil is "My location").
