@@ -2940,7 +2940,10 @@ pub fn barcode_popout(ctx: &egui::Context, cache: &mut BarcodeCache) {
                 .color(theme::text_strong()),
         );
         ui.add_space(12.0);
-        if !barcode_card(ui, cache, false, "") {
+        // `barcode_card` returns whether it was tapped, not whether it drew, so ask the cache.
+        if cache.has_image() {
+            barcode_card(ui, cache, false, "");
+        } else {
             ui.label(
                 RichText::new("The barcode has not loaded yet. Open the app online once to fetch it.")
                     .font(theme::font_body(14.0))
