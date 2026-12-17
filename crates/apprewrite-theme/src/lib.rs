@@ -474,8 +474,23 @@ pub const TOUCH: f32 = 48.0;
 /// Corner radius for large glass surfaces.
 pub const RADIUS_GLASS_CARD: u8 = 28;
 
+/// Whether the Material 3 look is in use: flat tonal surfaces, outlined cards, pill controls.
+/// Android gets it; iOS keeps Liquid Glass.
+pub fn material() -> bool {
+    cfg!(target_os = "android")
+}
+
+/// Corner radius of cards and grouped lists: 28 for glass, 16 for Material.
+pub fn card_radius() -> u8 {
+    if material() { 16 } else { RADIUS_GLASS_CARD }
+}
+
 /// A translucent surface tint: lighter than the page in dark mode, frosted white in light.
+/// Material uses the opaque surface colour instead, so a card is a flat tonal sheet.
 pub fn glass_fill() -> Color32 {
+    if material() {
+        return surface();
+    }
     if is_dark() {
         Color32::from_white_alpha(18)
     } else {
@@ -483,8 +498,11 @@ pub fn glass_fill() -> Color32 {
     }
 }
 
-/// The thin bright rim that gives glass its edge.
+/// The thin bright rim that gives glass its edge. Material has the quiet outline colour.
 pub fn glass_rim() -> Color32 {
+    if material() {
+        return divider();
+    }
     if is_dark() {
         Color32::from_white_alpha(40)
     } else {
@@ -881,13 +899,17 @@ fn shadow(dark: bool) -> Shadow {
 }
 
 pub fn soft_shadow() -> Shadow {
+    if material() {
+        // Material cards are flat: the outline and the tonal fill separate them from the page.
+        return Shadow { offset: [0, 0], blur: 0, spread: 0, color: Color32::TRANSPARENT };
+    }
     shadow(is_dark())
 }
 
 pub fn card() -> egui::Frame {
     egui::Frame::new()
         .fill(glass_fill())
-        .corner_radius(CornerRadius::same(RADIUS_GLASS_CARD))
+        .corner_radius(CornerRadius::same(card_radius()))
         .stroke(Stroke::new(1.0, glass_rim()))
         .shadow(soft_shadow())
         .inner_margin(egui::Margin::symmetric(18, 16))
@@ -897,8 +919,12 @@ pub fn card() -> egui::Frame {
 pub fn hero_frame() -> egui::Frame {
     egui::Frame::new()
         .fill(primary())
-        .corner_radius(CornerRadius::same(RADIUS_GLASS_CARD))
-        .stroke(Stroke::new(1.0, Color32::from_white_alpha(56)))
+        .corner_radius(CornerRadius::same(if material() { 24 } else { RADIUS_GLASS_CARD }))
+        .stroke(if material() {
+            Stroke::NONE
+        } else {
+            Stroke::new(1.0, Color32::from_white_alpha(56))
+        })
         .inner_margin(egui::Margin::symmetric(18, 16))
 }
 
@@ -928,12 +954,23 @@ fn action_button(
             palette.primary_action_text(true),
             palette.primary,
         )
+    } else if material() {
+        // Tonal button: a tinted pill with no outline.
+        (
+            palette.primary_tint_deep,
+            palette.primary_tint,
+            text_on(palette.primary_tint_deep),
+            text_on(palette.primary_tint),
+            palette.primary_tint_deep,
+        )
     } else {
         let text = palette.secondary_action_text();
         (glass_fill(), glass_fill(), text, text, glass_rim())
     };
-    // Glass buttons are pills with a bright rim, primary ones included.
-    let border = if primary {
+    // Glass buttons are pills with a bright rim, primary ones included. Material ones have no rim.
+    let border = if material() {
+        fill
+    } else if primary {
         Color32::from_white_alpha(70)
     } else {
         border

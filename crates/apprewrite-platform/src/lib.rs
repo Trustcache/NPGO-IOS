@@ -26,6 +26,7 @@ pub struct PlannedReminder {
 pub mod browser;
 pub mod qr_guide;
 pub mod scan;
+pub mod symbols;
 
 pub fn payload_json(reminders: &[PlannedReminder]) -> String {
     serde_json::to_string(reminders).unwrap_or_else(|_| "[]".to_owned())
@@ -567,15 +568,20 @@ pub fn system_font() -> Option<Vec<u8>> {
     None
 }
 
-/// Only iOS draws SF Symbols.
+/// Only iOS draws SF Symbols. Android draws the same names itself (see [`symbols`]); the host
+/// build keeps none, so its tests see a screen without icons.
 #[cfg(not(target_os = "ios"))]
 pub fn render_symbol(
-    _name: &str,
-    _point_size: f32,
-    _weight: u8,
-    _scale: f32,
+    name: &str,
+    point_size: f32,
+    weight: u8,
+    scale: f32,
 ) -> Option<SymbolBitmap> {
-    None
+    if cfg!(target_os = "android") {
+        symbols::render(name, point_size, weight, scale)
+    } else {
+        None
+    }
 }
 
 /// No native glass off iOS.

@@ -1926,7 +1926,7 @@ pub fn card_look() -> (Color32, Stroke, u8) {
     (
         theme::glass_fill(),
         Stroke::new(1.0, theme::glass_rim()),
-        theme::RADIUS_GLASS_CARD,
+        theme::card_radius(),
     )
 }
 
@@ -3254,6 +3254,9 @@ pub fn nav(ui: &mut egui::Ui, active: &Screen, unread: usize) -> Option<NavActio
         (Icon::More, "More", Screen::More),
     ];
     let wide = ui.available_width() >= 760.0;
+    if theme::material() && !wide {
+        return nav_material(ui, active, unread);
+    }
     let mut next = None;
     let frame = egui::Frame::new()
         .fill(theme::surface())
@@ -3277,6 +3280,181 @@ pub fn nav(ui: &mut egui::Ui, active: &Screen, unread: usize) -> Option<NavActio
         });
     });
     next
+}
+
+/// How long a finger rests on the Modules tab before the scanner opens.
+const SCAN_HOLD_SECONDS: f64 = 0.5;
+/// How far the finger may drift while it holds.
+const SCAN_HOLD_SLOP: f32 = 12.0;
+/// Height of the Material bottom bar's tab row (the pill, icon and label).
+const MATERIAL_NAV_HEIGHT: f32 = 68.0;
+
+/// Material 3 navigation bar: a flat full-width bar, each tab an icon in a pill that fills when
+/// the tab is selected, with its label under it. Holding the Modules tab opens the QR scanner.
+fn nav_material(ui: &mut egui::Ui, active: &Screen, unread: usize) -> Option<NavAction> {
+    const TABS: [(&str, &str, Screen); 5] = [
+        ("house", "Home", Screen::Home),
+        ("calendar", "Timetable", Screen::Timetable),
+        ("checklist", "Modules", Screen::Modules),
+        ("doc.text", "Library", Screen::Library),
+        ("ellipsis", "More", Screen::More),
+    ];
+    // The bar runs edge to edge: it is painted and laid out over the page's side margins.
+    let screen = ui.ctx().content_rect();
+    let (row, _) = ui.allocate_exact_size(
+        Vec2::new(ui.available_width(), 6.0 + MATERIAL_NAV_HEIGHT),
+        Sense::hover(),
+    );
+    let full = Rect::from_min_max(
+        egui::pos2(screen.left(), row.top()),
+        egui::pos2(screen.right(), screen.bottom().max(row.bottom())),
+    );
+    let painter = ui.painter().with_clip_rect(full);
+    painter.rect_filled(full, 0.0, theme::surface());
+    painter.hline(full.x_range(), full.top(), Stroke::new(1.0, theme::divider()));
+    let tabs = Rect::from_min_max(
+        egui::pos2(full.left(), row.top() + 6.0),
+        egui::pos2(full.right(), row.bottom()),
+    );
+    let slot = nav_slot_width(tabs.width());
+    let mut next = None;
+    ui.scope_builder(
+        egui::UiBuilder::new()
+            .max_rect(tabs)
+            .layout(Layout::left_to_right(Align::Min)),
+        |ui| {
+            ui.set_clip_rect(full);
+            ui.spacing_mut().item_spacing.x = 0.0;
+            for (symbol, label, screen) in TABS {
+                let selected = screen == *active
+                    || (screen == Screen::Modules && matches!(active, Screen::ModuleClasses(_)));
+                let badge = if screen == Screen::More { unread } else { 0 };
+                let hint = screen == Screen::Modules;
+                match material_tab(ui, symbol, label, slot, selected, badge, hint) {
+                    TabTouch::Tap => next = Some(NavAction::Screen(screen)),
+                    TabTouch::Hold => apprewrite_platform::request_scan(),
+                    TabTouch::None => {}
+                }
+            }
+        },
+    );
+    next
+}
+
+enum TabTouch {
+    None,
+    Tap,
+    Hold,
+}
+
+/// A press that has rested on one spot long enough, as far as the clock says.
+fn hold_elapsed(now: f64, pressed_at: Option<f64>) -> Option<f64> {
+    pressed_at.map(|start| (now - start).max(0.0))
+}
+
+fn material_tab(
+    ui: &mut egui::Ui,
+    symbol: &str,
+    label: &str,
+    width: f32,
+    selected: bool,
+    badge: usize,
+    scan_hint: bool,
+) -> TabTouch {
+    let (rect, response) =
+        ui.allocate_exact_size(Vec2::new(width, MATERIAL_NAV_HEIGHT), Sense::click());
+    let held = response.is_pointer_button_down_on();
+    let fired_id = response.id.with("scan_hold_fired");
+    let fired_before = ui.data(|data| data.get_temp::<bool>(fired_id)).unwrap_or(false);
+    let mut touch = TabTouch::None;
+    if scan_hint && held {
+        let (now, pressed_at, origin, pos) = ui.input(|input| {
+            (
+                input.time,
+                input.pointer.press_start_time(),
+                input.pointer.press_origin(),
+                input.pointer.interact_pos(),
+            )
+        });
+        let drifted = matches!((origin, pos), (Some(a), Some(b)) if a.distance(b) > SCAN_HOLD_SLOP);
+        if let Some(elapsed) = hold_elapsed(now, pressed_at) {
+            if elapsed >= SCAN_HOLD_SECONDS && !fired_before && !drifted {
+                ui.data_mut(|data| data.insert_temp(fired_id, true));
+                apprewrite_platform::haptic(apprewrite_platform::Haptic::Light);
+                touch = TabTouch::Hold;
+            } else if elapsed < SCAN_HOLD_SECONDS && !drifted {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_secs_f64(SCAN_HOLD_SECONDS - elapsed + 0.01));
+            }
+        }
+    }
+    if !held && fired_before {
+        ui.data_mut(|data| data.remove::<bool>(fired_id));
+    }
+    if response.clicked() && !fired_before && !matches!(touch, TabTouch::Hold) {
+        touch = TabTouch::Tap;
+    }
+
+    // The indicator pill: 56 x 30 around the icon, filled when selected, a faint tint while pressed.
+    let pill = Rect::from_center_size(
+        egui::pos2(rect.center().x, rect.top() + 18.0),
+        Vec2::new(56.0, 30.0),
+    );
+    let radius = CornerRadius::same(theme::RADIUS_PILL);
+    if selected {
+        ui.painter().rect_filled(pill, radius, theme::primary_tint_deep());
+    } else if held || response.hovered() {
+        ui.painter().rect_filled(pill, radius, theme::primary_tint());
+    }
+    let icon_color = if selected {
+        theme::text_on(theme::primary_tint_deep())
+    } else {
+        theme::muted()
+    };
+    let icon_center = pill.center();
+    if let Some(texture) = sf_symbol(ui.ctx(), symbol, 17.0, SYMBOL_SEMIBOLD) {
+        paint_symbol(ui.painter(), &texture, icon_center, icon_color);
+    }
+    if badge > 0 {
+        let text = if badge > 9 { "9+".to_owned() } else { badge.to_string() };
+        let on_badge = theme::text_on(theme::danger());
+        let galley = ui
+            .painter()
+            .layout_no_wrap(text, FontId::new(9.5, FontFamily::Proportional), on_badge);
+        let center = egui::pos2(icon_center.x + 10.0, pill.top() + 3.0);
+        let r = (galley.size().x / 2.0 + 4.0).max(7.0);
+        ui.painter().circle_filled(center, r, theme::danger());
+        ui.painter().galley(center - galley.size() / 2.0, galley, on_badge);
+    }
+    if scan_hint {
+        paint_scan_mark(ui.painter(), icon_center + Vec2::new(9.0, 7.5), icon_color, selected);
+    }
+    let label_color = if selected { theme::text() } else { theme::muted() };
+    let font = if selected { theme::font_bold(11.5) } else { theme::font_semi(11.5) };
+    let galley = ui.painter().layout_no_wrap(label.to_owned(), font, label_color);
+    ui.painter()
+        .with_clip_rect(rect.shrink2(Vec2::new(2.0, 0.0)))
+        .galley(
+            egui::pos2(rect.center().x - galley.size().x / 2.0, pill.bottom() + 5.0),
+            galley,
+            label_color,
+        );
+    touch
+}
+
+/// The small scan mark on the Modules icon: four corners round a dot, on a patch of the bar's
+/// own colour so it reads on top of the icon. It tells a person that holding the tab scans.
+fn paint_scan_mark(painter: &egui::Painter, center: egui::Pos2, color: Color32, selected: bool) {
+    let patch = if selected { theme::primary_tint_deep() } else { theme::surface() };
+    painter.circle_filled(center, 6.2, patch);
+    let stroke = Stroke::new(1.3, color);
+    let (a, b) = (4.0, 2.0);
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let corner = center + Vec2::new(sx * a, sy * a);
+        painter.line_segment([corner, corner + Vec2::new(-sx * b, 0.0)], stroke);
+        painter.line_segment([corner, corner + Vec2::new(0.0, -sy * b)], stroke);
+    }
+    painter.circle_filled(center, 1.1, color);
 }
 
 fn nav_item(
@@ -3704,6 +3882,57 @@ mod tests {
         assert!(pull.origin.is_none());
         assert_eq!(pull.distance, 0.0);
         assert!(pull.settle.is_none());
+    }
+
+    #[test]
+    fn material_nav_taps_switch_tabs_and_a_hold_is_not_a_tap() {
+        let ctx = egui::Context::default();
+        theme::install(&ctx);
+        let size = Vec2::new(360.0, 120.0);
+        let raw = |events: Vec<egui::Event>, time: f64| egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        let run = |events: Vec<egui::Event>, time: f64| -> Option<NavAction> {
+            let mut action = None;
+            let mut output = ctx.run_ui(raw(events, time), |ui| {
+                action = nav_material(ui, &Screen::Timetable, 0);
+            });
+            output.textures_delta.clear();
+            action
+        };
+        // Slot 0 (Home) spans x 0..72; its tab row starts a little below the top.
+        let home = egui::pos2(36.0, 30.0);
+        run(vec![], 0.0);
+        run(vec![egui::Event::PointerMoved(home)], 0.05);
+        run(
+            vec![egui::Event::PointerButton {
+                pos: home,
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            0.1,
+        );
+        let tapped = run(
+            vec![egui::Event::PointerButton {
+                pos: home,
+                button: egui::PointerButton::Primary,
+                pressed: false,
+                modifiers: Default::default(),
+            }],
+            0.15,
+        );
+        assert_eq!(tapped, Some(NavAction::Screen(Screen::Home)));
+    }
+
+    #[test]
+    fn hold_clock_counts_from_the_press() {
+        assert_eq!(hold_elapsed(5.0, None), None);
+        assert_eq!(hold_elapsed(5.6, Some(5.0)).map(|s| (s * 10.0).round()), Some(6.0));
+        assert_eq!(hold_elapsed(4.0, Some(5.0)), Some(0.0));
     }
 
     #[test]

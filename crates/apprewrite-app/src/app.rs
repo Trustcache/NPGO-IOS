@@ -1446,14 +1446,21 @@ impl eframe::App for NpgoApp {
                     // keeps its own full-width interaction surface.
                     egui::Panel::bottom("apprewrite_mobile_nav")
                         .show_separator_line(false)
-                        .frame(egui::Frame::new().fill(theme::background()).inner_margin(
-                            egui::Margin {
-                                left: 0,
-                                right: 0,
-                                top: 8,
-                                bottom: 16,
-                            },
-                        ))
+                        .frame(
+                            egui::Frame::new()
+                                .fill(if theme::material() {
+                                    theme::surface()
+                                } else {
+                                    theme::background()
+                                })
+                                .inner_margin(if theme::material() {
+                                    // Material: the bar is flat and runs to the edges and the
+                                    // bottom of the screen; it brings its own top padding.
+                                    egui::Margin { left: 0, right: 0, top: 0, bottom: 10 }
+                                } else {
+                                    egui::Margin { left: 0, right: 0, top: 8, bottom: 16 }
+                                }),
+                        )
                         .show(ui, |ui| {
                             if let Some(action) = widgets::nav(ui, self.state.screen(), unread) {
                                 nav_action = Some(action);
