@@ -1,7 +1,6 @@
 import UIKit
 
 import WebKit
-import AuthenticationServices
 import os.log
 
 /// Errors that only mean the network is not up yet. Right after the phone is unlocked or the app
@@ -984,54 +983,6 @@ public func npgo_ios_open_sso(
             clearNpgo: clearNpgo
         )
         presenter.present(vc, animated: !silent)
-    }
-    return true
-}
-
-/// Sign in through the system browser session (Safari's engine and cookies), which the school's
-/// site accepts; the callback comes back to the app as the usual SSO callback.
-private final class BrowserSso: NSObject, ASWebAuthenticationPresentationContextProviding {
-    static let shared = BrowserSso()
-    private var session: ASWebAuthenticationSession?
-
-    func start(url: URL, scheme: String) -> Bool {
-        session?.cancel()
-        let started = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { [weak self] callback, error in
-            DispatchQueue.main.async {
-                self?.session = nil
-                if let callback {
-                    callback.absoluteString.withCString { cUri in
-                        "".withCString { cCookies in
-                            npgo_ios_on_sso_callback(cUri, cCookies)
-                        }
-                    }
-                } else {
-                    npgo_ios_on_sso_cancelled()
-                }
-            }
-        }
-        started.presentationContextProvider = self
-        started.prefersEphemeralWebBrowserSession = false
-        session = started
-        return started.start()
-    }
-
-    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        activeKeyWindow() ?? ASPresentationAnchor()
-    }
-}
-
-@_cdecl("npgo_ios_open_browser_sso")
-public func npgo_ios_open_browser_sso(
-    _ urlPtr: UnsafePointer<CChar>?,
-    _ schemePtr: UnsafePointer<CChar>?
-) -> Bool {
-    guard let urlPtr, let schemePtr, let url = URL(string: String(cString: urlPtr)) else { return false }
-    let scheme = String(cString: schemePtr)
-    DispatchQueue.main.async {
-        if !BrowserSso.shared.start(url: url, scheme: scheme) {
-            npgo_ios_on_sso_cancelled()
-        }
     }
     return true
 }

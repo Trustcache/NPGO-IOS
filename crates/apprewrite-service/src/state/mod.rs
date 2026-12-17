@@ -609,9 +609,6 @@ pub struct SsoState {
     /// Names (never values) of the WebView cookies handed to the finish or
     /// adopt leg. Kept for the Diagnostics event log on failure.
     pub cookie_names: String,
-    /// The Microsoft page opens in the system browser session (Safari) instead of the in-app
-    /// window; set by `begin_sso_in_browser`.
-    pub use_browser: bool,
 }
 
 /// Teacher lookup state for one live class. The cache keeps the outcome for
@@ -3551,19 +3548,6 @@ impl AppState {
         true
     }
 
-    /// The same server-brokered flow as `begin_sso`, but the Microsoft page opens in the system
-    /// browser session (Safari) rather than the in-app window. The school's site accepts Safari when
-    /// it refuses the in-app window, and Safari's own Microsoft sign-in is reused.
-    pub fn begin_sso_in_browser(&mut self) -> bool {
-        if !self.begin_sso() {
-            return false;
-        }
-        self.sso.use_browser = true;
-        self.log
-            .push("→ Browser sign-in (system browser session)".to_owned());
-        true
-    }
-
     /// Open the in-app WebView at the NPGo site root. The user completes
     /// "Login with email"; Microsoft returns to the dashboard with an
     /// authenticated `nr2Users` cookie. No server-minted authorize URL is used.
@@ -4246,14 +4230,10 @@ impl AppState {
                 }
                 self.log
                     .push(format!("SSO callback URL: {}", flow.callback_url));
-                let opened = if self.sso.use_browser {
-                    apprewrite_platform::open_sso_browser(&flow.authorize_url)
-                } else {
-                    apprewrite_platform::open_sso(
-                        &flow.authorize_url,
-                        self.settings.webview_rendering.as_extra(),
-                    )
-                };
+                let opened = apprewrite_platform::open_sso(
+                    &flow.authorize_url,
+                    self.settings.webview_rendering.as_extra(),
+                );
                 match opened {
                     Ok(()) => {
                         self.login.message = "Waiting for Microsoft sign-in… Complete sign-in in \

@@ -10,19 +10,6 @@ pub const SSO_PACKAGE: &str = "com.apprewrite.npgo";
 /// Original package callback scheme accepted by the existing SSO flow.
 pub const SSO_CALLBACK_PACKAGE: &str = "sg.edu.np.npgo";
 
-/// Open the Microsoft sign-in page in the system browser session (Safari on iOS), which hands
-/// the callback back to the app. Other platforms use their normal sign-in window.
-pub fn open_sso_browser(url: &str) -> Result<(), String> {
-    #[cfg(target_os = "ios")]
-    {
-        ios::open_sso_browser(url)
-    }
-    #[cfg(not(target_os = "ios"))]
-    {
-        open_sso(url, "auto")
-    }
-}
-
 /// A concrete alarm plus the notification it should post. Kept here so the
 /// platform has no dependency on the service's reminder planner.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

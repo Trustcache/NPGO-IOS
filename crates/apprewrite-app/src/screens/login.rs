@@ -114,13 +114,13 @@ fn sign_in_card(ui: &mut egui::Ui, state: &mut AppState) {
         }
         if apprewrite_platform::HAS_NATIVE_NAV {
             ui.add_space(8.0);
-            if theme::cta(ui, "Sign in with Safari", false) && !state.sso_pending() {
-                state.begin_sso_in_browser();
+            if theme::cta(ui, "Sign in another way", false) && !state.sso_pending() {
+                state.begin_sso();
             }
             ui.add_space(2.0);
             widgets::caption(
                 ui,
-                "Use this if the sign-in window above shows the school's error page.",
+                "Use this if the sign-in window above shows the school's error page. It goes straight to Microsoft instead of the school site's own login page.",
             );
         }
 
