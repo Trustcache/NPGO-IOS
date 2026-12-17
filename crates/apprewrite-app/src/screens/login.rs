@@ -112,81 +112,79 @@ fn sign_in_card(ui: &mut egui::Ui, state: &mut AppState) {
         if theme::cta(ui, "Sign in with Microsoft", true) && !state.sso_pending() {
             state.start_sign_in();
         }
-        if apprewrite_platform::HAS_NATIVE_NAV {
-            ui.add_space(8.0);
-            if theme::cta(ui, "Use the school site's login page", false) && !state.sso_pending() {
-                state.open_web_login();
-            }
-            ui.add_space(2.0);
-            widgets::caption(
-                ui,
-                "Only if the button above does not work: opens the NPGo site and you tap “Login with email”.",
-            );
-        }
 
-        ui.add_space(12.0);
-        field_label(ui, "Sign-in window rendering");
-        ui.add_space(4.0);
-        let labels: Vec<&str> = WebViewRendering::ALL
-            .iter()
-            .map(|mode| mode.label())
-            .collect();
-        if let Some(index) = widgets::segmented(ui, &labels, state.webview_rendering().index()) {
-            state.set_webview_rendering(WebViewRendering::from_index(index));
-        }
-        ui.add_space(4.0);
-        widgets::caption(
-            ui,
-            "Switch modes if the sign-in page stays black or freezes.",
-        );
-
-        if state.background_sign_in() {
+        if state.background_sign_in() || state.sso_pending() {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
                 ui.add(egui::Spinner::new().size(18.0));
                 ui.label(
-                    RichText::new(state.login_form().message.as_str())
-                        .font(theme::font_semi(13.5))
-                        .color(theme::primary_text()),
+                    RichText::new(if state.background_sign_in() {
+                        state.login_form().message.as_str()
+                    } else {
+                        "Signing in…"
+                    })
+                    .font(theme::font_semi(13.5))
+                    .color(theme::primary_text()),
                 );
             });
-        } else if state.sso_pending() {
-            ui.add_space(10.0);
-            egui::Frame::new()
-                .fill(theme::surface_alt())
-                .corner_radius(CornerRadius::same(theme::RADIUS_CONTROL))
-                .inner_margin(egui::Margin::symmetric(14, 12))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add(egui::Spinner::new().size(18.0));
-                        ui.label(
-                            RichText::new("Waiting for “Login with email”…")
-                                .font(theme::font_semi(13.5))
-                                .color(theme::primary_text()),
-                        );
-                    });
-                    ui.add_space(4.0);
-                    ui.label(
-                        RichText::new(
-                            "Finish signing in in the window. If it doesn't complete, paste \
-                             the callback below.",
-                        )
-                        .size(12.0)
-                        .color(theme::muted()),
-                    );
-                    ui.add_space(6.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut state.login_form_mut().callback_input)
-                            .hint_text("Full callback URL or bare code=x&state=y")
-                            .desired_width(f32::INFINITY)
-                            .min_size(Vec2::new(160.0, theme::TOUCH)),
-                    );
-                    if theme::cta(ui, "Complete sign-in (manual/verification)", false) {
-                        let pasted = state.login_form().callback_input.clone();
-                        state.submit_sso_callback(&pasted);
-                    }
-                });
         }
+
+        ui.add_space(10.0);
+        egui::CollapsingHeader::new(
+            RichText::new("Trouble signing in?")
+                .font(theme::font_semi(13.5))
+                .color(theme::muted()),
+        )
+        .default_open(false)
+        .show(ui, |ui| {
+            ui.add_space(4.0);
+            if apprewrite_platform::HAS_NATIVE_NAV {
+                if theme::cta(ui, "Use the school site's login page", false) && !state.sso_pending()
+                {
+                    state.open_web_login();
+                }
+                ui.add_space(2.0);
+                widgets::caption(
+                    ui,
+                    "Only if the button above does not work: opens the NPGo site and you tap \
+                     “Login with email”.",
+                );
+                ui.add_space(10.0);
+            }
+
+            field_label(ui, "Sign-in window rendering");
+            ui.add_space(4.0);
+            let labels: Vec<&str> = WebViewRendering::ALL
+                .iter()
+                .map(|mode| mode.label())
+                .collect();
+            if let Some(index) =
+                widgets::segmented(ui, &labels, state.webview_rendering().index())
+            {
+                state.set_webview_rendering(WebViewRendering::from_index(index));
+            }
+            ui.add_space(4.0);
+            widgets::caption(
+                ui,
+                "Switch modes if the sign-in page stays black or freezes.",
+            );
+
+            if state.sso_pending() && !state.background_sign_in() {
+                ui.add_space(10.0);
+                field_label(ui, "Finish by hand");
+                ui.add_space(4.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut state.login_form_mut().callback_input)
+                        .hint_text("Full callback URL or bare code=x&state=y")
+                        .desired_width(f32::INFINITY)
+                        .min_size(Vec2::new(160.0, theme::TOUCH)),
+                );
+                if theme::cta(ui, "Complete sign-in (manual/verification)", false) {
+                    let pasted = state.login_form().callback_input.clone();
+                    state.submit_sso_callback(&pasted);
+                }
+            }
+        });
     });
 }
 

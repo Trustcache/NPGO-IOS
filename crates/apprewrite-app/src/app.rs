@@ -1174,6 +1174,7 @@ impl NpgoApp {
             }
         }
         self.state.poll_web_session();
+        self.state.poll_sign_in_watchdog();
         self.state.poll_sso_callback();
         // Launch/resume: adopt a stored WebView session without a tap. The
         // state machine attempts this only once per process.

@@ -30,6 +30,46 @@ private func safariUserAgent() -> String {
         + "(KHTML, like Gecko) Version/\(version) Mobile/15E148 Safari/604.1"
 }
 
+private let savedEmailKey = "npgo.microsoftEmail"
+
+/// The Microsoft address shown on the sign-in page once it has been accepted ("Enter password"
+/// and the later steps). Typed-but-unconfirmed text is never read, so a half-typed address is
+/// never remembered.
+private let microsoftEmailScript = """
+(function () {
+  if (location.hostname.indexOf('login.microsoft') !== 0) { return ''; }
+  var el = document.querySelector('#displayName');
+  var t = el ? (el.innerText || el.textContent || '') : '';
+  return (t || '').trim().toLowerCase();
+})()
+"""
+
+private func isPlausibleEmail(_ text: String) -> Bool {
+    guard text.count <= 120, !text.contains(" "), let at = text.firstIndex(of: "@") else { return false }
+    let domain = text[text.index(after: at)...]
+    return text.distance(from: text.startIndex, to: at) >= 2 && domain.contains(".") && domain.count >= 5
+}
+
+/// Microsoft's sign-in link with the remembered address added as `login_hint`, so the email step
+/// is skipped. Only a plain GET to the authorize/saml2 endpoint is touched; the original text of
+/// the link is kept as it is (a SAML request must not be re-encoded).
+private func urlWithLoginHint(_ request: URLRequest) -> URL? {
+    guard request.httpMethod == nil || request.httpMethod == "GET",
+          let url = request.url,
+          let host = url.host?.lowercased(),
+          host == "login.microsoftonline.com" || host == "login.microsoft.com",
+          let email = UserDefaults.standard.string(forKey: savedEmailKey), isPlausibleEmail(email) else {
+        return nil
+    }
+    let lowerPath = url.path.lowercased()
+    guard lowerPath.contains("/authorize") || lowerPath.contains("/saml2") else { return nil }
+    let text = url.absoluteString
+    if text.contains("login_hint=") || text.contains("#") { return nil }
+    let encoded = email.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+    guard !encoded.isEmpty else { return nil }
+    return URL(string: text + (url.query == nil ? "?" : "&") + "login_hint=" + encoded)
+}
+
 private enum SsoScripts {
     static let siteUrl = "https://osapps.np.edu.sg/NPGo/"
     static let siteHost = "osapps.np.edu.sg"
@@ -242,6 +282,8 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
     /// The probe attempt at which the greeting first showed on the current page.
     private var greetingSeenAt: Int?
     private var siteErrorRetries = 0
+    private var finishButton: UIButton?
+    private var emailTimer: Timer?
 
     init(initialUrl: String, autoLogin: Bool, silent: Bool, clearNpgo: Bool) {
         self.initialUrl = isWebUrl(initialUrl) ? initialUrl : SsoScripts.siteUrl
@@ -295,6 +337,10 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
             finishBtn.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
             finishBtn.addTarget(self, action: #selector(onFinishTapped), for: .touchUpInside)
             finishBtn.translatesAutoresizingMaskIntoConstraints = false
+            // Before the Microsoft step there is nothing to finish: tapping it then only hands
+            // the app the site's anonymous cookie, which is a dead session.
+            finishBtn.isHidden = true
+            finishButton = finishBtn
 
             let closeBtn = UIButton(type: .system)
             closeBtn.setTitle("✕", for: .normal)
@@ -354,6 +400,19 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
             self.webView.load(URLRequest(url: url))
         }
 
+        if !silent {
+            emailTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+                guard let self, !self.destroyed else {
+                    timer.invalidate()
+                    return
+                }
+                self.webView.evaluateJavaScript(microsoftEmailScript) { value, _ in
+                    guard let text = value as? String, isPlausibleEmail(text) else { return }
+                    UserDefaults.standard.set(text, forKey: savedEmailKey)
+                }
+            }
+        }
+
         if clearNpgo || !silent {
             clearAllNpgoSiteDataAsync(startLoad)
         } else {
@@ -380,6 +439,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         super.viewDidDisappear(animated)
         if isBeingDismissed {
             destroyed = true
+            emailTimer?.invalidate()
             reportCancelledIfNeeded()
         }
     }
@@ -461,6 +521,13 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         }
         if navigationAction.targetFrame?.isMainFrame ?? true, !isNpgoSite(urlStr) {
             leftSite = true
+            finishButton?.isHidden = false
+        }
+        if !silent, navigationAction.targetFrame?.isMainFrame ?? true,
+           let hinted = urlWithLoginHint(navigationAction.request) {
+            decisionHandler(.cancel)
+            webView.load(URLRequest(url: hinted))
+            return
         }
         decisionHandler(.allow)
     }

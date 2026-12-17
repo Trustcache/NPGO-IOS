@@ -451,6 +451,8 @@ pub fn is_session_expired_error(message: &str) -> bool {
 /// How often one run of the app starts a sign-in over by itself when the session it just got turned
 /// out unusable (the third time the student is left at the Login screen to try by hand).
 const MAX_DEAD_SIGN_IN_RESETS: u8 = 2;
+/// How long a brand-new sign-in may sit on an empty Home before it is treated as dead.
+const UNPROVEN_SIGN_IN_PATIENCE: Duration = Duration::from_secs(40);
 /// User-facing state while the one automatic re-authentication round-trip runs.
 pub const SESSION_EXPIRED_REFRESHING: &str = "Session expired — refreshing…";
 /// User-facing state when no automatic refresh is available (already used, or
@@ -787,6 +789,9 @@ pub struct AppState {
     /// server rejects such a session and no refresh can rescue it, the app starts over instead of
     /// leaving the student on an empty Home that only "Sign out" gets them out of.
     unproven_sign_in: bool,
+    /// When the unproven sign-in began; a Home that never gets a named card within
+    /// `UNPROVEN_SIGN_IN_PATIENCE` is a dead session and starts over.
+    unproven_since: Option<Instant>,
     /// How many times this process has started a sign-in over for that reason.
     dead_sign_in_resets: u8,
     /// Schedule cache for the active account.
@@ -911,6 +916,7 @@ impl AppState {
             session_bound_key: None,
             session_explicit: false,
             unproven_sign_in: false,
+            unproven_since: None,
             dead_sign_in_resets: 0,
             linked: linked::LinkedState::default(),
             auto_login: AutoLoginState {
@@ -2810,6 +2816,25 @@ impl AppState {
     /// signing out by hand and trying again, sometimes several times. Instead: end the session
     /// (this also clears the NPGo cookies of the failed attempt) and open the sign-in again, up
     /// to twice; after that the Login screen explains and waits.
+    /// Per frame: a new sign-in whose Home never receives the student (a spinner that does not
+    /// end, no error either) is a dead session; start it over like a server rejection would.
+    pub fn poll_sign_in_watchdog(&mut self) {
+        self.poll_sign_in_watchdog_at(Instant::now());
+    }
+
+    fn poll_sign_in_watchdog_at(&mut self, now: Instant) {
+        if !self.unproven_sign_in || !self.session.logged_in || self.auto_login.refreshing {
+            return;
+        }
+        let Some(since) = self.unproven_since else {
+            return;
+        };
+        if now.saturating_duration_since(since) >= UNPROVEN_SIGN_IN_PATIENCE {
+            self.unproven_since = None;
+            self.abandon_unproven_sign_in("no student data after the sign-in");
+        }
+    }
+
     fn abandon_unproven_sign_in(&mut self, source: &str) {
         self.dead_sign_in_resets = self.dead_sign_in_resets.saturating_add(1);
         let retry = self.dead_sign_in_resets <= MAX_DEAD_SIGN_IN_RESETS;
@@ -4257,9 +4282,8 @@ impl AppState {
                 );
                 match opened {
                     Ok(()) => {
-                        self.login.message = "Waiting for Microsoft sign-in… Complete sign-in in \
-                            the in-app window, or paste the callback URL below."
-                            .to_owned();
+                        self.login.message =
+                            "Finish signing in in the window that opened.".to_owned();
                         self.status = "Waiting for Microsoft sign-in…".to_owned();
                     }
                     Err(err) => {
@@ -4300,6 +4324,7 @@ impl AppState {
                 self.enter_live(&info.user_name);
                 if self.session_explicit {
                     self.unproven_sign_in = true;
+                    self.unproven_since = Some(Instant::now());
                 }
                 if !was_refreshing {
                     self.login.message = "Web sign-in complete. Live mode is active.".to_owned();
@@ -8512,6 +8537,32 @@ mod tests {
         assert!(sent);
         assert!(state.sso.finish_dispatched);
         assert!(!state.sso.web_session_dispatched);
+    }
+
+
+    #[test]
+    fn a_home_that_never_loads_is_started_over_after_the_patience() {
+        let mut state = live_state();
+        let begun = Instant::now();
+        state.session.logged_in = true;
+        state.unproven_sign_in = true;
+        state.unproven_since = Some(begun);
+        state.poll_sign_in_watchdog_at(begun + Duration::from_secs(10));
+        assert!(state.session.logged_in, "still within the patience");
+        state.poll_sign_in_watchdog_at(begun + UNPROVEN_SIGN_IN_PATIENCE);
+        assert!(!state.session.logged_in, "the dead session is dropped");
+        assert_eq!(state.dead_sign_in_resets, 1);
+    }
+
+    #[test]
+    fn a_proven_sign_in_is_never_started_over_by_the_watchdog() {
+        let mut state = live_state();
+        let begun = Instant::now();
+        state.session.logged_in = true;
+        state.unproven_sign_in = false;
+        state.unproven_since = Some(begun);
+        state.poll_sign_in_watchdog_at(begun + Duration::from_secs(600));
+        assert!(state.session.logged_in);
     }
 
 }
