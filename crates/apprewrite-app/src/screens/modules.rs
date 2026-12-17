@@ -182,7 +182,7 @@ fn semester_group(ui: &mut Ui, label: &str, grade_cap: &str) {
                         fallback: widgets::Icon::Document,
                         tint: Color32::from_rgb(0, 122, 255),
                     }),
-                    title: "Grade cap",
+                    title: "Grade Cap",
                     subtitle: "",
                     trailing: Trailing::Value(grade_cap),
                 },

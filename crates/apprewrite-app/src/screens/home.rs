@@ -44,11 +44,31 @@ pub fn ui(
     state.ensure_ct_list();
     let classes = super::held_classes(state);
     let now_minutes = now.hour() * 60 + now.minute();
-    let hero = checked_in_now(&classes, today, now_minutes, state)
-        .or_else(|| next_up_class(&classes, today, now_minutes));
-    let mut today_classes: Vec<&UiClass> =
-        classes.iter().filter(|class| class.date == today).collect();
-    today_classes.sort_by_key(|class| class.start.clone());
+    // A test has its own red card and needs no scanning, so it never takes the class card.
+    let is_test: Vec<bool> = classes
+        .iter()
+        .map(|class| {
+            matches!(class.kind, ClassKind::CommonTest | ClassKind::Exam)
+                || state
+                    .timetable_tests()
+                    .is_some_and(|list| super::timetable_month::is_listed_ct(class, list))
+        })
+        .collect();
+    let lessons: Vec<UiClass> = classes
+        .iter()
+        .zip(&is_test)
+        .filter(|(_, test)| !**test)
+        .map(|(class, _)| class.clone())
+        .collect();
+    let hero = checked_in_now(&lessons, today, now_minutes, state)
+        .or_else(|| next_up_class(&lessons, today, now_minutes));
+    let mut today_classes: Vec<(&UiClass, bool)> = classes
+        .iter()
+        .zip(&is_test)
+        .filter(|(class, _)| class.date == today)
+        .map(|(class, test)| (class, *test))
+        .collect();
+    today_classes.sort_by_key(|(class, _)| class.start.clone());
     if state.home_loading() && classes.is_empty() {
         crate::loaders::loading(ui, "Loading your schedule");
         super::status(ui, state);
@@ -67,16 +87,10 @@ pub fn ui(
     // In the week of a common test or exam, the next one has a card of its own unless it is
     // already the class above.
     state.ensure_ct_list();
-    let next_test = state.timetable_tests().and_then(|list| {
-        next_test_this_week(&list.tests, today, now_minutes)
-            .filter(|test| {
-                !hero.is_some_and(|class| {
-                    (class.date == test.date && class.start.trim() == test.start.trim())
-                        || super::timetable_month::is_listed_ct(class, list)
-                })
-            })
-            .cloned()
-    });
+    let next_test = state
+        .timetable_tests()
+        .and_then(|list| next_test_this_week(&list.tests, today, now_minutes))
+        .cloned();
     if let Some(test) = next_test {
         if next_test_card(ui, &test, today, super::ct_color(state)) {
             open_class = Some(test);
@@ -97,8 +111,12 @@ pub fn ui(
             widgets::title(ui, "No classes today");
         });
     } else {
-        for class in &today_classes {
-            if timeline_row(ui, class, state.home_mark(class)) {
+        let ct = super::ct_color(state);
+        for (class, test) in &today_classes {
+            let tag = test.then(|| {
+                (if class.kind == ClassKind::Exam { "Exam" } else { "CT" }, ct)
+            });
+            if timeline_row(ui, class, state.home_mark(class), tag) {
                 open_class = Some((*class).clone());
             }
         }
@@ -451,8 +469,14 @@ fn shortened_name(name: &str) -> String {
     selected.join(" ")
 }
 
-fn timeline_row(ui: &mut egui::Ui, class: &UiClass, mark: Option<AttendanceRowKind>) -> bool {
-    let accent = mark.map(mark_color);
+/// One class of the day. `test` is the tag and colour of a CT or exam, shown in front of its place.
+fn timeline_row(
+    ui: &mut egui::Ui,
+    class: &UiClass,
+    mark: Option<AttendanceRowKind>,
+    test: Option<(&str, egui::Color32)>,
+) -> bool {
+    let accent = mark.map(mark_color).or(test.map(|(_, color)| color));
     let row = egui::Frame::new()
         .fill(accent.map_or_else(theme::surface, |accent| {
             theme::surface().lerp_to_gamma(accent, 0.14)
@@ -497,7 +521,19 @@ fn timeline_row(ui: &mut egui::Ui, class: &UiClass, mark: Option<AttendanceRowKi
                             theme::font_semi(14.0),
                             theme::text_strong(),
                         );
-                        if !class.location.trim().is_empty() {
+                        if let Some((tag, color)) = test {
+                            // "CT · BLK 68 # 01-01": the kind first, in its colour.
+                            let mut line = egui::text::LayoutJob::default();
+                            line.append(tag, 0.0, egui::TextFormat::simple(theme::font_bold(12.0), color));
+                            if !class.location.trim().is_empty() {
+                                line.append(
+                                    &format!(" · {}", class.location.trim()),
+                                    0.0,
+                                    egui::TextFormat::simple(theme::font_body(12.0), theme::muted()),
+                                );
+                            }
+                            ui.add(egui::Label::new(line).truncate());
+                        } else if !class.location.trim().is_empty() {
                             widgets::truncated_text(
                                 ui,
                                 &class.location,

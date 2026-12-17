@@ -501,20 +501,8 @@ fn tests_rows(ui: &mut Ui, rows: &[UiClass], ct: Color32) {
         if index > 0 {
             ui.add_space(14.0);
         }
-        if next == Some(index) {
-            // The test coming up next: in the student's CT colour, like the card on Home.
-            egui::Frame::new()
-                .fill(theme::surface().lerp_to_gamma(ct, 0.12))
-                .corner_radius(egui::CornerRadius::same(theme::RADIUS_CARD))
-                .stroke(egui::Stroke::new(1.0, ct.gamma_multiply(0.55)))
-                .inner_margin(egui::Margin::symmetric(12, 10))
-                .show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    test_row(ui, class, Some(ct));
-                });
-        } else {
-            test_row(ui, class, None);
-        }
+        // The test coming up next is set in the student's CT colour, in line with the others.
+        test_row(ui, class, (next == Some(index)).then_some(ct));
     }
 }
 
@@ -546,7 +534,7 @@ fn test_row(ui: &mut Ui, class: &UiClass, highlight: Option<Color32>) {
                 egui::Label::new(
                     RichText::new(&class.subject)
                         .font(theme::font_bold(16.5))
-                        .color(theme::text_strong()),
+                        .color(highlight.unwrap_or_else(theme::text_strong)),
                 )
                 .wrap(),
             );
