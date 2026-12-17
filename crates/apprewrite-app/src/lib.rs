@@ -4,6 +4,7 @@
 //! screen issues its own typed core request.
 
 pub mod academic_calendar;
+pub mod calendar_sync;
 pub mod widget_snapshot;
 pub mod app;
 pub mod class_countdown;

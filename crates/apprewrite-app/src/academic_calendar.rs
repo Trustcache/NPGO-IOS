@@ -4,10 +4,13 @@
 //! The periods are copied from NP's "Academic Calendar" page
 //! (np.edu.sg/admissions-enrolment/academic-matters/academic-calendar, as published through
 //! April 2028) and the holidays from the Ministry of Manpower's lists for 2026 and 2027. The
-//! numbers live here, in the app, so the month view works offline; a new release carries the
-//! next years.
+//! numbers live here, in the app, so the month view works offline. While the phone is online the
+//! app also reads NP's page and the Ministry's open data (see `calendar_sync`) and layers what it
+//! found over these built-in numbers, so a new year needs no new release.
 
 use chrono::{Datelike, NaiveDate, Weekday};
+use std::collections::HashMap;
+use std::sync::{OnceLock, RwLock};
 
 /// What a stretch of the academic calendar is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,20 +116,93 @@ fn date((year, month, day): (i32, u32, u32)) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(year, month, day)
 }
 
+/// One stretch of the academic calendar, both ends included.
+pub type Span = (PeriodKind, NaiveDate, NaiveDate);
+
+/// The calendar in use: the built-in numbers, with whatever the app fetched over them.
+#[derive(Clone, Default)]
+struct Data {
+    periods: Vec<Span>,
+    holidays: HashMap<NaiveDate, String>,
+}
+
+/// What the app read from NP's page and the Ministry's open data.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Fetched {
+    pub periods: Vec<Span>,
+    pub holidays: Vec<(NaiveDate, String)>,
+}
+
+fn builtin() -> Data {
+    Data {
+        periods: PERIODS
+            .iter()
+            .filter_map(|&(kind, first, last)| Some((kind, date(first)?, date(last)?)))
+            .collect(),
+        holidays: HOLIDAYS
+            .iter()
+            .filter_map(|&(when, name)| Some((date(when)?, name.to_owned())))
+            .collect(),
+    }
+}
+
+/// Lay what was fetched over `base`. Fetched periods replace every built-in one inside the
+/// stretch they cover and leave the rest; a year's fetched holidays replace the built-in ones
+/// of that year, but only when the year came with at least three (a half-read list must not
+/// wipe the full one).
+fn merge(base: Data, fetched: &Fetched) -> Data {
+    let mut data = base;
+    let first = fetched.periods.iter().map(|span| span.1).min();
+    let last = fetched.periods.iter().map(|span| span.2).max();
+    if let (Some(first), Some(last)) = (first, last) {
+        data.periods.retain(|&(_, from, to)| to < first || from > last);
+        data.periods.extend(fetched.periods.iter().copied());
+        data.periods.sort_by_key(|span| span.1);
+    }
+    let mut years: HashMap<i32, Vec<&(NaiveDate, String)>> = HashMap::new();
+    for entry in &fetched.holidays {
+        years.entry(entry.0.year()).or_default().push(entry);
+    }
+    for (year, entries) in years {
+        if entries.len() < 3 {
+            continue;
+        }
+        data.holidays.retain(|day, _| day.year() != year);
+        for (day, name) in entries {
+            data.holidays.insert(*day, name.clone());
+        }
+    }
+    data
+}
+
+fn store() -> &'static RwLock<Data> {
+    static STORE: OnceLock<RwLock<Data>> = OnceLock::new();
+    STORE.get_or_init(|| RwLock::new(builtin()))
+}
+
+fn with<R>(read: impl FnOnce(&Data) -> R) -> R {
+    let guard = store().read().unwrap_or_else(std::sync::PoisonError::into_inner);
+    read(&guard)
+}
+
+/// Use what was fetched from now on, over the built-in numbers.
+pub fn apply(fetched: &Fetched) {
+    let merged = merge(builtin(), fetched);
+    *store().write().unwrap_or_else(std::sync::PoisonError::into_inner) = merged;
+}
+
 /// The part of the academic calendar `day` falls in, if the calendar covers it.
 pub fn period_on(day: NaiveDate) -> Option<PeriodKind> {
-    PERIODS.iter().find_map(|&(kind, first, last)| {
-        let (first, last) = (date(first)?, date(last)?);
-        (first <= day && day <= last).then_some(kind)
+    with(|data| {
+        data.periods
+            .iter()
+            .find_map(|&(kind, first, last)| (first <= day && day <= last).then_some(kind))
     })
 }
 
 /// The public holiday on `day`, if any.
-pub fn public_holiday(day: NaiveDate) -> Option<&'static str> {
-    HOLIDAYS
-        .iter()
-        .find(|&&(when, _)| date(when) == Some(day))
-        .map(|&(_, name)| name)
+pub fn public_holiday(day: NaiveDate) -> Option<String> {
+    with(|data| data.holidays.get(&day).cloned())
 }
 
 /// How the day is shaded: public holidays, the break and vacations are blue, study and
@@ -165,21 +241,22 @@ pub fn is_teaching_day(day: NaiveDate) -> bool {
 /// vacation belongs to none. A student's classes change from one semester to the next, so
 /// nothing carries over between two different numbers.
 pub fn semester_of(day: NaiveDate) -> Option<usize> {
-    let mut semester = 0;
-    let mut after_vacation = true;
-    for &(kind, first, last) in PERIODS {
-        let (first, last) = (date(first)?, date(last)?);
-        if kind == Vacation {
-            after_vacation = true;
-        } else if after_vacation {
-            semester += 1;
-            after_vacation = false;
+    with(|data| {
+        let mut semester = 0;
+        let mut after_vacation = true;
+        for &(kind, first, last) in &data.periods {
+            if kind == Vacation {
+                after_vacation = true;
+            } else if after_vacation {
+                semester += 1;
+                after_vacation = false;
+            }
+            if first <= day && day <= last {
+                return (kind != Vacation).then_some(semester);
+            }
         }
-        if first <= day && day <= last {
-            return (kind != Vacation).then_some(semester);
-        }
-    }
-    None
+        None
+    })
 }
 
 /// What is special about the Monday-to-Friday of the week starting `monday`, one line per
@@ -201,7 +278,7 @@ pub fn week_notes(monday: NaiveDate) -> Vec<String> {
 
 /// The last day the calendar knows about.
 pub fn covered_until() -> Option<NaiveDate> {
-    PERIODS.last().and_then(|&(_, _, last)| date(last))
+    with(|data| data.periods.iter().map(|span| span.2).max())
 }
 
 #[cfg(test)]
@@ -247,7 +324,7 @@ mod tests {
         assert_eq!(tone(day(2027, 2, 16)), Tone::Plain, "exam weeks are not shaded");
         // A public holiday in a teaching week is blue too.
         assert_eq!(tone(day(2026, 11, 9)), Tone::Holiday);
-        assert_eq!(public_holiday(day(2026, 11, 9)), Some("Deepavali (observed)"));
+        assert_eq!(public_holiday(day(2026, 11, 9)).as_deref(), Some("Deepavali (observed)"));
     }
 
     #[test]
@@ -301,5 +378,52 @@ mod tests {
         );
         // Deepavali (observed) on Monday 9 Nov 2026 inside a teaching week.
         assert_eq!(week_notes(day(2026, 11, 9)), vec!["Mon 9 · Deepavali (observed)".to_owned()]);
+    }
+
+    #[test]
+    fn fetched_periods_extend_the_calendar_and_replace_what_they_cover() {
+        let mut fetched = Fetched::default();
+        // A new semester after the last built-in one, and a corrected week in the middle.
+        fetched.periods.push((Teaching, day(2028, 4, 17), day(2028, 6, 11)));
+        fetched.periods.push((Break, day(2028, 6, 12), day(2028, 6, 25)));
+        let merged = merge(builtin(), &fetched);
+        let kind_on = |when: NaiveDate| {
+            merged
+                .periods
+                .iter()
+                .find_map(|&(kind, first, last)| (first <= when && when <= last).then_some(kind))
+        };
+        assert_eq!(kind_on(day(2028, 5, 1)), Some(Teaching), "the new semester is known");
+        assert_eq!(kind_on(day(2028, 6, 20)), Some(Break));
+        assert_eq!(kind_on(day(2026, 12, 17)), Some(Teaching), "the built-in dates stay");
+        // The rows stay in date order.
+        assert!(merged.periods.windows(2).all(|pair| pair[0].1 < pair[1].1));
+        // A fetched stretch replaces the built-in rows inside it.
+        let mut moved = Fetched::default();
+        moved.periods.push((Break, day(2026, 12, 14), day(2027, 1, 3)));
+        let merged = merge(builtin(), &moved);
+        let holding: Vec<PeriodKind> = merged
+            .periods
+            .iter()
+            .filter(|&&(_, first, last)| first <= day(2026, 12, 17) && day(2026, 12, 17) <= last)
+            .map(|span| span.0)
+            .collect();
+        assert_eq!(holding, vec![Break]);
+    }
+
+    #[test]
+    fn a_fetched_year_of_holidays_replaces_that_year_only_when_it_is_whole() {
+        let mut fetched = Fetched::default();
+        fetched.holidays = vec![
+            (day(2028, 1, 1), "New Year's Day".to_owned()),
+            (day(2028, 8, 9), "National Day".to_owned()),
+            (day(2028, 12, 25), "Christmas Day".to_owned()),
+            // One lone 2027 entry: not a whole year, so 2027 keeps its built-in list.
+            (day(2027, 3, 3), "Made up".to_owned()),
+        ];
+        let merged = merge(builtin(), &fetched);
+        assert_eq!(merged.holidays.get(&day(2028, 8, 9)).map(String::as_str), Some("National Day"));
+        assert!(!merged.holidays.contains_key(&day(2027, 3, 3)));
+        assert!(merged.holidays.contains_key(&day(2027, 12, 25)));
     }
 }

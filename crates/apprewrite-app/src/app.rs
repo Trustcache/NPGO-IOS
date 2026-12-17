@@ -98,6 +98,8 @@ pub struct NpgoApp {
     face_id_sent: Option<bool>,
     /// When the extra "settle" frame after the last real one is due (see `settle_frame`).
     settle_at: Option<f64>,
+    /// The background read of the academic calendar has been started.
+    calendar_started: bool,
     /// The native iPhone Settings and Themes screens (iOS only).
     native_settings: crate::native_settings::NativeSettings,
     /// The widgets' data last handed to the platform, and when it was last compared.
@@ -212,6 +214,7 @@ impl NpgoApp {
             haptic_strength_sent: None,
             face_id_sent: None,
             settle_at: None,
+            calendar_started: false,
             native_settings: crate::native_settings::NativeSettings::default(),
             widget_sent: String::new(),
             widget_checked: None,
@@ -1528,6 +1531,11 @@ impl eframe::App for NpgoApp {
         }
         self.update_prompt(ui.ctx());
         self.settle_frame(ui.ctx());
+        if !self.calendar_started {
+            // Once per launch: the saved calendar at once, a fresh read if it is stale.
+            self.calendar_started = true;
+            crate::calendar_sync::start(ui.ctx().clone());
+        }
         widgets::keep_ime_while_clipped(ui.ctx());
         // A screen can start a request while it draws (autoloads, a tap), after `logic`
         // already decided whether to keep painting. Re-check so that result lands without
