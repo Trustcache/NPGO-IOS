@@ -220,6 +220,10 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     private var places: [CampusPlace] = []
     private var loadFailed = false
+    /// Why the last download failed, shown under the "could not be loaded" message.
+    private var loadDetail = ""
+    private var isLoadingPlaces = false
+    private var loadAttempts = 0
     private var pageReady = false
     private var lastLocation: CLLocation?
     private var shownBottomInset: CGFloat = -1
@@ -664,6 +668,9 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         switch type {
         case "ready":
             pageReady = true
+            if let text = pendingDestination, (searchField.text ?? "").isEmpty {
+                searchField.text = CampusMapViewController.destinationQuery(text)
+            }
             shownBottomInset = -1
             pushInsets()
             if let location = lastLocation {
@@ -678,13 +685,137 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             }
             refreshResults()
             startPendingDestination()
-        case "error":
-            if places.isEmpty {
-                loadFailed = true
-                refreshResults()
-            }
+        case "load":
+            loadPlaces()
         default:
             break
+        }
+    }
+
+    // MARK: Downloading the campus places
+
+    /// OpenStreetMap's Overpass servers, tried in turn.
+    private static let overpassServers = [
+        "https://overpass-api.de/api/interpreter",
+        "https://overpass.kumi.systems/api/interpreter",
+        "https://overpass.private.coffee/api/interpreter",
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter",
+    ]
+
+    /// Everything named inside the campus outline (relation 2535118 in OpenStreetMap).
+    private static let areaQuery =
+        "[out:json][timeout:25];rel(2535118)->.np;.np out bb;.np map_to_area->.a;"
+        + "(nwr(area.a)[\"name\"];nwr(area.a)[\"ref\"][\"building\"];nwr(area.a)[\"addr:housename\"];);out center tags;"
+
+    /// The page asks for the places; the download happens here, where no browser rules get in the
+    /// way and every server can be tried with a time limit. The page turns the answer into places.
+    private func loadPlaces() {
+        guard !isLoadingPlaces, places.isEmpty else { return }
+        isLoadingPlaces = true
+        loadFailed = false
+        fetchOverpass(CampusMapViewController.areaQuery, server: 0, lastError: "") { [weak self] result in
+            guard let self else { return }
+            switch result {
+            case .failure(let reason):
+                self.finishLoad(failedWith: reason)
+            case .success(let text):
+                self.ingest(text, isArea: true) { count in
+                    if count > 0 {
+                        self.finishLoad(failedWith: nil)
+                        return
+                    }
+                    // The outline could not be used as an area: everything named inside its box.
+                    self.webView.evaluateJavaScript("window.npBoxQuery && window.npBoxQuery()") { value, _ in
+                        guard let query = value as? String else {
+                            self.finishLoad(failedWith: "no places in the answer")
+                            return
+                        }
+                        self.fetchOverpass(query, server: 0, lastError: "") { second in
+                            switch second {
+                            case .failure(let reason):
+                                self.finishLoad(failedWith: reason)
+                            case .success(let more):
+                                self.ingest(more, isArea: false) { found in
+                                    self.finishLoad(failedWith: found > 0 ? nil : "no places in the answer")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func finishLoad(failedWith reason: String?) {
+        isLoadingPlaces = false
+        guard let reason, places.isEmpty else { return }
+        loadFailed = true
+        loadDetail = reason
+        refreshResults()
+        // One more go a little later, so a passing outage does not need the student to do anything.
+        loadAttempts += 1
+        if loadAttempts < 3 {
+            let delay = Double(loadAttempts) * 4
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.places.isEmpty else { return }
+                self.loadPlaces()
+            }
+        }
+    }
+
+    private func fetchOverpass(
+        _ query: String, server index: Int, lastError: String,
+        completion: @escaping (Result<String, String>) -> Void
+    ) {
+        let servers = CampusMapViewController.overpassServers
+        guard index < servers.count else {
+            completion(.failure(lastError.isEmpty ? "no answer" : lastError))
+            return
+        }
+        guard let url = URL(string: servers[index]) else {
+            fetchOverpass(query, server: index + 1, lastError: lastError, completion: completion)
+            return
+        }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue("NPStop-iOS (Ngee Ann campus map)", forHTTPHeaderField: "User-Agent")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        let encoded = query.addingPercentEncoding(withAllowedCharacters: allowed) ?? query
+        request.httpBody = Data("data=\(encoded)".utf8)
+        URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                var failure = lastError
+                if let error {
+                    failure = (error as NSError).code == NSURLErrorTimedOut ? "timed out" : error.localizedDescription
+                } else if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+                    failure = "HTTP \(http.statusCode)"
+                } else if let data, let text = String(data: data, encoding: .utf8), text.contains("\"elements\"") {
+                    completion(.success(text))
+                    return
+                } else {
+                    failure = "unreadable answer"
+                }
+                self.fetchOverpass(query, server: index + 1, lastError: failure, completion: completion)
+            }
+        }.resume()
+    }
+
+    /// Hand an Overpass answer to the page; it replies with how many places it made of it.
+    private func ingest(_ text: String, isArea: Bool, completion: @escaping (Int) -> Void) {
+        webView.callAsyncJavaScript(
+            "return window.npIngest(JSON.parse(text), area);",
+            arguments: ["text": text, "area": isArea],
+            in: nil, in: .page
+        ) { result in
+            if case .success(let value) = result, let count = (value as? NSNumber)?.intValue {
+                completion(count)
+            } else {
+                completion(0)
+            }
         }
     }
 
@@ -703,9 +834,10 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         if kind == .search {
             setSearching(true)
         }
-        if places.isEmpty {
+        if places.isEmpty && !isLoadingPlaces {
             loadFailed = false
-            webView.evaluateJavaScript("window.npReload && window.npReload()", completionHandler: nil)
+            loadAttempts = 0
+            loadPlaces()
         }
         showResults(true)
         refreshResults()
@@ -822,7 +954,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
                 entries.insert(nil, at: 0)
             }
         }
-        results.show(entries: entries, query: query, hasPlaces: !places.isEmpty, failed: loadFailed)
+        results.show(entries: entries, query: query, hasPlaces: !places.isEmpty, failed: loadFailed, detail: loadDetail)
         updateResultsHeight()
     }
 
@@ -1215,12 +1347,13 @@ final class CampusSearchResultsController: UITableViewController {
         tableView.reloadData()
     }
 
-    func show(entries: [CampusPlace?], query: String, hasPlaces: Bool, failed: Bool) {
+    func show(entries: [CampusPlace?], query: String, hasPlaces: Bool, failed: Bool, detail: String = "") {
         items = entries
         if !items.isEmpty {
             message.text = nil
         } else if failed {
             message.text = "The campus places could not be loaded.\nCheck your connection and try again."
+                + (detail.isEmpty ? "" : "\n(\(detail))")
         } else if !hasPlaces {
             message.text = "Loading the campus places…"
         } else {

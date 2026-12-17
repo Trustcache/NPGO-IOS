@@ -51,7 +51,6 @@
   var CENTER = [1.33312541737433, 103.772690459158];
   var NP_RELATION = 2535118;            // "Ngee Ann Polytechnic" in OpenStreetMap
   var CACHE_MAX_AGE = 14 * 24 * 3600;   // seconds before the place list is fetched again
-  var ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
   var TILES = 'https://www.onemap.gov.sg/maps/tiles/Default/{z}/{x}/{y}.png';
 
   var campusBox = DEFAULT_BOUNDS;
@@ -164,59 +163,33 @@
     });
   }
 
-  function overpass(query, index) {
-    index = index || 0;
-    return fetch(ENDPOINTS[index], {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: 'data=' + encodeURIComponent(query)
-    }).then(function (response) {
-      if (!response.ok) { throw new Error('HTTP ' + response.status); }
-      return response.json();
-    }).catch(function (error) {
-      if (index + 1 < ENDPOINTS.length) { return overpass(query, index + 1); }
-      throw error;
-    });
-  }
-
-  // Everything named inside the campus outline; if the outline cannot be used as an area, everything
-  // named inside its bounding box.
-  var AREA_QUERY =
-    '[out:json][timeout:25];' +
-    'rel(' + NP_RELATION + ')->.np;' +
-    '.np out bb;' +
-    '.np map_to_area->.a;' +
-    '(nwr(area.a)["name"];nwr(area.a)["ref"]["building"];nwr(area.a)["addr:housename"];);' +
-    'out center tags;';
-
+  // The app downloads the places natively (no browser cross-origin rules, proper identification,
+  // several servers) and hands the answer to npIngest.
   function boxQuery(b) {
     var box = '(' + b.getSouth() + ',' + b.getWest() + ',' + b.getNorth() + ',' + b.getEast() + ')';
     return '[out:json][timeout:25];(nwr["name"]' + box + ';nwr["ref"]["building"]' + box + ';);out center tags;';
   }
 
-  var loading = false;
-  function load() {
-    if (loading) { return; }
-    loading = true;
-    overpass(AREA_QUERY).then(function (data) {
-      var elements = data.elements || [];
+  window.npBoxQuery = function () { return boxQuery(campusBox); };
+
+  // data is an Overpass answer. isArea: it came from the campus-outline query, which also carries the
+  // outline's bounds. Returns how many places were found (0 means: try the bounding-box query).
+  window.npIngest = function (data, isArea) {
+    var elements = (data && data.elements) || [];
+    if (isArea) {
       for (var i = 0; i < elements.length; i++) {
         var el = elements[i];
         if (el.type === 'relation' && el.id === NP_RELATION && el.bounds) {
           setBounds([el.bounds.minlat, el.bounds.minlon, el.bounds.maxlat, el.bounds.maxlon]);
         }
       }
-      var list = toPlaces(elements);
-      if (list.length > 0) { return list; }
-      return overpass(boxQuery(campusBox)).then(function (more) { return toPlaces(more.elements || []); });
-    }).then(function (list) {
-      loading = false;
-      if (list.length > 0) { useList(list, true); } else { post({ type: 'error', message: 'No campus places found.' }); }
-    }).catch(function (error) {
-      loading = false;
-      post({ type: 'error', message: String(error && error.message || error) });
-    });
-  }
+    }
+    var list = toPlaces(elements);
+    if (list.length > 0) { useList(list, true); }
+    return list.length;
+  };
+
+  function load() { post({ type: 'load' }); }
 
   window.npReload = function () { if (places.length === 0) { load(); } };
 
@@ -326,8 +299,8 @@
     useList(cache.places, false);
   }
   var age = cached ? (Date.now() / 1000 - (cache.savedAt || 0)) : Infinity;
-  if (age > CACHE_MAX_AGE) { load(); }
   post({ type: 'ready' });
+  if (age > CACHE_MAX_AGE) { load(); }
 })();
 </script>
 </body>
