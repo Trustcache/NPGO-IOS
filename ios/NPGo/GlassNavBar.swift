@@ -218,10 +218,12 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
         view.translatesAutoresizingMaskIntoConstraints = false
         var created: [UITabBarItem] = []
         for (index, tab) in tabDefinitions.enumerated() {
+            // Modules carries a small QR mark: press and hold it to scan.
+            let marked = index == GlassNavBar.modulesIndex
             let item = UITabBarItem(
                 title: tab.title,
-                image: UIImage(systemName: tab.symbol),
-                selectedImage: UIImage(systemName: tab.selectedSymbol)
+                image: marked ? scanMarkedIcon(tab.symbol) : UIImage(systemName: tab.symbol),
+                selectedImage: marked ? scanMarkedIcon(tab.selectedSymbol) : UIImage(systemName: tab.selectedSymbol)
             )
             item.tag = index
             created.append(item)
@@ -329,4 +331,34 @@ private final class CoverView: UIView {
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
     }
+}
+
+/// A tab icon with a small QR-viewfinder mark at its top right corner, cut out of the icon so the
+/// two stay apart. Drawn as a template image, so the bar tints it like every other icon.
+private func scanMarkedIcon(_ symbol: String) -> UIImage? {
+    let size = CGSize(width: 32, height: 27)
+    let base = UIImage(systemName: symbol)?.withTintColor(.black, renderingMode: .alwaysOriginal)
+    let mark = UIImage(
+        systemName: "qrcode.viewfinder",
+        withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+    )?.withTintColor(.black, renderingMode: .alwaysOriginal)
+    guard let base, let mark else { return UIImage(systemName: symbol) }
+    let image = UIGraphicsImageRenderer(size: size).image { renderer in
+        let context = renderer.cgContext
+        base.draw(in: CGRect(x: 0, y: 3, width: 24, height: 24))
+        // Clear a rounded patch behind the mark, then draw it.
+        let patch = CGRect(x: 17.5, y: -0.5, width: 15, height: 15)
+        context.saveGState()
+        context.setBlendMode(.clear)
+        UIBezierPath(roundedRect: patch, cornerRadius: 5).fill()
+        context.restoreGState()
+        let markSize = CGSize(width: 12, height: 12)
+        mark.draw(in: CGRect(
+            x: patch.midX - markSize.width / 2,
+            y: patch.midY - markSize.height / 2,
+            width: markSize.width,
+            height: markSize.height
+        ))
+    }
+    return image.withRenderingMode(.alwaysTemplate)
 }
