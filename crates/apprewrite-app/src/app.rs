@@ -1266,7 +1266,9 @@ impl eframe::App for NpgoApp {
         // anything below reads the current screen, because finishing a swipe or a sheet pull
         // changes the screen: reading it first drew the revealed page for one frame with the
         // old page's scroll position and sheet frame (the flash seen when a swipe ended).
-        let sheet_grab_bottom = (!wide && *self.state.screen() == apprewrite_api::Screen::Notifications)
+        let sheet_grab_bottom = (!wide
+            && *self.state.screen() == apprewrite_api::Screen::Notifications
+            && !crate::native_settings::is_native_screen(self.state.screen()))
             .then(|| f32::from(self.safe_area.top) + 4.0 + 140.0);
         let (mut page_offset, page_opacity) =
             self.drive_page_motion(ui.ctx(), ui.max_rect().size(), sheet_grab_bottom);
@@ -1324,7 +1326,9 @@ impl eframe::App for NpgoApp {
         let mut backdrop_frame = panel_frame;
         // Notifications open as a sheet: rounded top corners just under the status bar, with
         // the page they came from still showing behind.
-        let sheet = !wide && *self.state.screen() == apprewrite_api::Screen::Notifications;
+        let sheet = !wide
+            && *self.state.screen() == apprewrite_api::Screen::Notifications
+            && !crate::native_settings::is_native_screen(self.state.screen());
         if sheet {
             panel_frame.outer_margin.top = self.safe_area.top.saturating_add(4);
             panel_frame.inner_margin.top = 20;

@@ -163,6 +163,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
 
     func apply(style: NativeSettingsTheme) {
         theme = style
+        NotificationsSheet.shared.applyStyle()
         guard let nav else { return }
         nav.overrideUserInterfaceStyle = style.dark ? .dark : .light
         nav.view.tintColor = style.primary
@@ -175,6 +176,12 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
 
     func open(json: String) {
         values = NativeSettingsValues(json: json)
+        // Notifications is a system sheet of its own, not a page of this stack.
+        let wanted = values.string("screen")
+        if wanted == "notifications" || wanted == "notification_detail" {
+            NotificationsSheet.shared.open(json: json)
+            return
+        }
         if nav != nil {
             if closing {
                 // Opened again before the last close finished (a quick out and in): finish that
@@ -289,6 +296,10 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     }
 
     func update(json: String) {
+        if NotificationsSheet.shared.isActive {
+            NotificationsSheet.shared.update(json: json)
+            return
+        }
         guard let nav else { return }
         values = NativeSettingsValues(json: json)
         settingsController?.apply(values: values)
@@ -309,6 +320,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
 
     /// Remove the screens at once (the app moved to another page, for example by a tab tap).
     func close() {
+        NotificationsSheet.shared.close()
         guard let nav, !closing else { return }
         // Taking the screens apart in the middle of UIKit's own transition leaves it half
         // finished (and the app deaf to touches): wait until it is over.

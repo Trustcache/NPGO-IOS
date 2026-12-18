@@ -68,6 +68,7 @@ pub fn is_native_screen(screen: &Screen) -> bool {
 fn is_native_kind(screen: &Screen) -> bool {
     matches!(screen, Screen::Settings | Screen::Colors | Screen::Map)
         || crate::native_info::is_info_screen(screen)
+        || crate::native_notifications::is_sheet_screen(screen)
 }
 
 fn rgb(color: egui::Color32) -> u32 {
@@ -117,6 +118,10 @@ pub fn page_under(state: &AppState) -> Screen {
 
 /// Everything the native screens show, as JSON. Swift never invents state: it renders this.
 pub fn snapshot(state: &AppState) -> String {
+    // Notifications is a system sheet, not a page of the Settings stack: it has its own content.
+    if crate::native_notifications::is_sheet_screen(state.screen()) {
+        return crate::native_notifications::snapshot(state);
+    }
     let current = state.color_theme();
     let themes: Vec<_> = crate::color_themes::THEMES
         .iter()
@@ -201,6 +206,9 @@ fn parse_hex_rgb(value: &str) -> Option<u32> {
 /// Apply one change reported by the native screens. Unknown keys and unparsable values are
 /// ignored, so a newer Swift side can never wedge an older Rust side.
 pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
+    if crate::native_notifications::apply_event(state, key, value) {
+        return;
+    }
     match key {
         "map_destination" => {
             // Only ever a clear: the destination was handed to the map.
@@ -392,6 +400,7 @@ impl NativeSettings {
             }
             _ => {}
         }
+        crate::native_notifications::load(state);
         let json = snapshot(state);
         if !self.open {
             apprewrite_platform::open_native_settings(&json);
@@ -434,7 +443,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.2.10");
+        assert_eq!(display_version(), "4.2.11");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");

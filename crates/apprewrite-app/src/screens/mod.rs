@@ -50,7 +50,13 @@ pub(crate) fn default_ui(
         // On iOS these are drawn by UIKit above the app (Settings, Themes, the campus map, Exam
         // results and Balance); the page they were opened from stays underneath so the swipe
         // back out of them has something to reveal.
-        Screen::Settings | Screen::Colors | Screen::Map | Screen::Exams | Screen::Balance
+        Screen::Settings
+        | Screen::Colors
+        | Screen::Map
+        | Screen::Exams
+        | Screen::Balance
+        | Screen::Notifications
+        | Screen::NotificationDetail(_)
             if crate::native_settings::is_native_screen(state.screen()) =>
         {
             // The page underneath is the one the native screen was opened from: Home when the
