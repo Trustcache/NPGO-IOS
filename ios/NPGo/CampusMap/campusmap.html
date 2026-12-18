@@ -68,7 +68,8 @@
     maxBounds: SINGAPORE.pad(0.25),
     maxBoundsViscosity: 0.6,
     zoomSnap: 0.5,
-    bounceAtZoomLimits: false
+    bounceAtZoomLimits: false,
+    doubleClickZoom: false      // replaced by the double tap below
   });
   map.attributionControl.setPrefix(false);
   L.tileLayer(TILES, {
@@ -79,6 +80,34 @@
     attribution: 'New OneMap | Map data © contributors, Singapore Land Authority'
   }).addTo(map);
   map.setView(CENTER, 17);
+
+  // Double tap: one level closer, around the tapped spot, like Apple Maps. (Done by hand: the web
+  // view does not reliably send a double click for a touch.)
+  (function () {
+    var el = map.getContainer();
+    var lastAt = 0, lastX = 0, lastY = 0, downX = 0, downY = 0, moved = false, fingers = 0;
+    el.addEventListener('touchstart', function (e) {
+      fingers = e.touches.length;
+      if (fingers === 1) { downX = e.touches[0].clientX; downY = e.touches[0].clientY; moved = false; }
+      else { moved = true; lastAt = 0; }
+    }, { passive: true });
+    el.addEventListener('touchmove', function (e) {
+      if (e.touches.length === 1 && Math.abs(e.touches[0].clientX - downX) + Math.abs(e.touches[0].clientY - downY) > 12) { moved = true; }
+    }, { passive: true });
+    el.addEventListener('touchend', function (e) {
+      if (moved || fingers !== 1 || e.touches.length > 0 || !e.changedTouches.length) { return; }
+      var t = e.changedTouches[0];
+      var now = Date.now();
+      var near = Math.abs(t.clientX - lastX) + Math.abs(t.clientY - lastY) < 60;
+      if (lastAt && now - lastAt < 320 && near) {
+        lastAt = 0;
+        var point = map.mouseEventToContainerPoint({ clientX: t.clientX, clientY: t.clientY });
+        map.setZoomAround(point, Math.min(map.getZoom() + 1, map.getMaxZoom()), { animate: true });
+      } else {
+        lastAt = now; lastX = t.clientX; lastY = t.clientY;
+      }
+    }, { passive: true });
+  })();
 
   var toastTimer = null;
   function toast(text) {

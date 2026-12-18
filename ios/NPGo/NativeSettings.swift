@@ -728,7 +728,7 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
         ),
         SettingsSection(
             id: "map_mode", header: nil,
-            footer: "At NP, the Campus Map shows the walking route. Elsewhere, it will show your preferred Travel Method.",
+            footer: "At NP, the Campus Map shows the walking route. Elsewhere, it shows your preferred Travel Method.",
             rows: [
                 SettingsRow(id: "map_default_mode", kind: .segmented(key: "map_default_mode", title: "Campus Map Preferences", options: ["Driving", "Public Transport"])),
                 SettingsRow(id: "map_google", kind: .toggle(key: "map_google", title: "Open Directions in Google Maps")),
@@ -1387,6 +1387,10 @@ final class SettingsMenuCell: UITableViewCell {
         chevrons.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
         chevrons.sizeToFit()
         accessoryView = chevrons
+        // As tall as the other rows (the system only gives the minimum to rows it lays out itself).
+        let tall = contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 52)
+        tall.priority = UILayoutPriority(999)
+        tall.isActive = true
         button.showsMenuAsPrimaryAction = true
         button.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(button)

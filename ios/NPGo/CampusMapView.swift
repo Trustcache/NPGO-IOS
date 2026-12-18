@@ -13,8 +13,8 @@ import WebKit
 // OpenStreetMap once and hands them to this controller; they are kept on disk, so searching
 // works offline afterwards. The walking and driving routes come from the FOSSGIS OSRM servers
 // (OpenStreetMap data); when one cannot be reached a straight line and an estimate are shown
-// instead. Bus / MRT has no free route data to draw, so it shows Apple Maps' travel-time
-// estimate on a straight line, and a tap on it opens the step-by-step plan in Apple Maps.
+// instead. Public transport has no free line data to draw, so it shows Apple Maps' travel time on
+// the road path a bus would take, and a tap opens the step-by-step plan in Apple Maps or Google Maps.
 //
 // Where the student is decides how the route starts: on the campus it is a walk; anywhere else it
 // starts with the car or bus / MRT chosen in Settings. Tapping a mode always wins.
@@ -1382,8 +1382,10 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         task.resume()
     }
 
-    /// Bus / MRT: Apple Maps' travel-time estimate (it has Singapore's public transport), drawn as
-    /// a straight line, since the stops and lines themselves are not free to draw.
+    /// Public transport: Apple Maps' travel time (it has Singapore's buses and trains), drawn along
+    /// the roads a bus would take (the stops and lines themselves are not free to draw). Both
+    /// answers are fetched together; a missing one is covered by an estimate, and only when neither
+    /// the road path nor a time can be had is it a straight line.
     private func requestTransit(
         start: CLLocationCoordinate2D, end: CLLocationCoordinate2D, straight: CLLocationDistance, token: Int
     ) {
@@ -1393,12 +1395,40 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         request.transportType = .transit
         let directions = MKDirections(request: request)
         transitDirections = directions
-        directions.calculateETA { [weak self] response, _ in
-            let exact = response.map { (meters: $0.distance, seconds: $0.expectedTravelTime) }
-            DispatchQueue.main.async {
-                guard let self, self.routeMode, token == self.routeToken else { return }
-                self.showRoute(nil, start: start, end: end, mode: .transit, transit: exact)
+
+        let group = DispatchGroup()
+        final class Answers { var exact: (meters: Double, seconds: Double)?; var roads: DrawnRoute? }
+        let answers = Answers()
+
+        group.enter()
+        directions.calculateETA { response, _ in
+            answers.exact = response.map { (meters: $0.distance, seconds: $0.expectedTravelTime) }
+            group.leave()
+        }
+
+        group.enter()
+        let path = String(
+            format: "https://routing.openstreetmap.de/routed-car/route/v1/driving/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+            start.longitude, start.latitude, end.longitude, end.latitude
+        )
+        if let url = URL(string: path) {
+            var urlRequest = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+            urlRequest.setValue("NPGo-iOS", forHTTPHeaderField: "User-Agent")
+            let task = URLSession.shared.dataTask(with: urlRequest) { data, response, error in
+                if error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200, let data {
+                    answers.roads = CampusMapViewController.parseRoute(data)
+                }
+                group.leave()
             }
+            routeTask = task
+            task.resume()
+        } else {
+            group.leave()
+        }
+
+        group.notify(queue: .main) { [weak self] in
+            guard let self, self.routeMode, token == self.routeToken else { return }
+            self.showRoute(answers.roads, start: start, end: end, mode: .transit, transit: answers.exact)
         }
     }
 
@@ -1438,6 +1468,16 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             seconds = route.seconds
             estimate = false
             dashed = false
+            if mode == .transit {
+                // Drawn along the roads; the time and distance are Apple's when it answered.
+                if let transit {
+                    meters = transit.meters
+                    seconds = transit.seconds
+                } else {
+                    seconds = CampusMapViewController.estimateSeconds(meters: route.meters, mode: .transit)
+                    estimate = true
+                }
+            }
         } else {
             // No route to draw: a straight line and a typical pace for the way of travel.
             line = [[start.longitude, start.latitude], [end.longitude, end.latitude]]
