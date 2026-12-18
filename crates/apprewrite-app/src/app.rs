@@ -94,6 +94,7 @@ pub struct NpgoApp {
     haptics_sent: Option<bool>,
     /// Last haptic strength sent to the platform.
     haptic_strength_sent: Option<u8>,
+    ui_prefs_sent: Option<(u16, u8)>,
     /// Last Face ID lock preference sent to the platform.
     face_id_sent: Option<bool>,
     /// When the extra "settle" frame after the last real one is due (see `settle_frame`).
@@ -213,6 +214,7 @@ impl NpgoApp {
             motion: PageMotion::default(),
             haptics_sent: None,
             haptic_strength_sent: None,
+            ui_prefs_sent: None,
             face_id_sent: None,
             settle_at: None,
             calendar_started: false,
@@ -282,17 +284,16 @@ impl NpgoApp {
                 self.scan_wanted_since = None;
             }
         }
-        // The Action Button's "Show Student Barcode": the More page, at its top, with the barcode
-        // showing whatever the "Barcode on More" setting says.
+        // The Action Button's "Show Student Barcode": Home, with the student barcode popped out
+        // over it (the same popup the name at the top of Home opens).
         if apprewrite_platform::take_barcode_request() {
             self.barcode_wanted_since = Some(std::time::Instant::now());
         }
         if let Some(since) = self.barcode_wanted_since {
             if self.state.is_logged_in() {
                 self.barcode_wanted_since = None;
-                self.state.switch_tab(apprewrite_api::Screen::More);
-                self.barcode.spotlight = true;
-                self.more_scroll_epoch = self.more_scroll_epoch.wrapping_add(1);
+                self.state.switch_tab(apprewrite_api::Screen::Home);
+                self.barcode.popout = true;
             } else if since.elapsed() > std::time::Duration::from_secs(20) {
                 self.barcode_wanted_since = None;
             }
@@ -1149,6 +1150,11 @@ impl NpgoApp {
         if self.haptic_strength_sent != Some(strength) {
             self.haptic_strength_sent = Some(strength);
             apprewrite_platform::set_haptics_strength(strength);
+        }
+        let prefs = (self.state.haptic_pair_gap_ms(), self.state.map_default_mode());
+        if self.ui_prefs_sent != Some(prefs) {
+            self.ui_prefs_sent = Some(prefs);
+            apprewrite_platform::set_ui_prefs(prefs.0, prefs.1);
         }
         // The Face ID lock follows its setting (sent only when it changes).
         let face_id = self.state.face_id_lock();

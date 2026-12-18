@@ -196,9 +196,7 @@ extension NPEntry {
         if let problem { return problem }
         if !signedIn { return long ? "Open the app to sign in and sync your timetable." : "Open the app to sign in" }
         if let back = holidayReturn {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "EEE d MMM"
-            return "Classes resume " + formatter.string(from: back.start)
+            return "Classes resume " + longDate(back.start)
         }
         return long ? "Nothing coming up. Enjoy the free time." : "Enjoy the free time"
     }
@@ -227,6 +225,24 @@ private extension View {
             background(Color(.secondarySystemBackground))
         }
     }
+}
+
+/// "Monday, 4th January".
+private func longDate(_ date: Date) -> String {
+    let day = Calendar.current.component(.day, from: date)
+    let suffix: String
+    switch (day % 10, day % 100) {
+    case (_, 11...13): suffix = "th"
+    case (1, _): suffix = "st"
+    case (2, _): suffix = "nd"
+    case (3, _): suffix = "rd"
+    default: suffix = "th"
+    }
+    let weekday = DateFormatter()
+    weekday.dateFormat = "EEEE"
+    let month = DateFormatter()
+    month.dateFormat = "MMMM"
+    return weekday.string(from: date) + ", " + String(day) + suffix + " " + month.string(from: date)
 }
 
 private let clock: DateFormatter = {

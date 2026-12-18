@@ -50,12 +50,14 @@ pub fn build(state: &AppState, today: NaiveDate) -> String {
     // Timetable itself: the widgets list no ordinary classes at all.
     let ct_only = state.ct_only();
     let classes = if ct_only { Vec::new() } else { crate::screens::held_classes(state) };
+    let show_tentative = state.show_tentative_exams();
     let tests: Vec<UiClass> = state
         .timetable_tests()
         .map(|list| {
             list.tests
                 .iter()
                 .filter(|test| matches!(test.kind, ClassKind::CommonTest | ClassKind::Exam))
+                .filter(|test| show_tentative || !crate::screens::timetable::is_tentative(test))
                 .cloned()
                 .collect()
         })

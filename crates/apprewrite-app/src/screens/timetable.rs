@@ -41,7 +41,15 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
     let show_oal = state.show_oal();
     let ct_only = state.ct_only();
     let month = state.timetable_month();
-    let entries = menu_entries(show_oal, ct_only, month);
+    // The CT & Exam list has nothing to do with adding classes or views: its menu is only the
+    // switch for the exams the school has not confirmed yet.
+    let tests_open = state.timetable_tests_open();
+    let show_tentative = state.show_tentative_exams();
+    let entries = if tests_open {
+        tests_menu_entries(show_tentative)
+    } else {
+        menu_entries(show_oal, ct_only, month)
+    };
     let items: Vec<widgets::MenuItem> = entries.iter().map(|(_, item)| item.clone()).collect();
     let subtitle = if month && !state.timetable_tests_open() {
         super::timetable_month::month_title(ui.ctx(), today)
@@ -54,7 +62,11 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
         return;
     }
     if let Some(entry) = pick.and_then(|index| entries.get(index)).map(|(entry, _)| *entry) {
-        menu_actions(state, entry, show_oal, ct_only, month);
+        if entry == MenuEntry::Tentative {
+            state.set_show_tentative_exams(!show_tentative);
+        } else {
+            menu_actions(state, entry, show_oal, ct_only, month);
+        }
     }
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());
@@ -123,8 +135,13 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
         if state.ct_only() {
             // The CT view: only the tests in the student's own CT list. The school's timetable
             // still lists ordinary classes in a CT week, and none of them are held, so none show.
+            let show_tentative = state.show_tentative_exams();
             let rows = match state.timetable_tests() {
-                Some(list) => ct_rows_in_week(list, monday),
+                Some(list) => {
+                    let mut rows = ct_rows_in_week(list, monday);
+                    rows.retain(|row| show_tentative || !is_tentative(row));
+                    rows
+                }
                 None => Vec::new(),
             };
             let visible: Vec<&UiClass> = rows.iter().collect();
@@ -320,14 +337,14 @@ fn ct_only_note(list: &apprewrite_api::model::TimetableTests, shown: usize) -> S
 fn week_range(monday: NaiveDate) -> String {
     let friday = monday + Duration::days(4);
     if monday.month() == friday.month() {
-        format!("{} – {}", monday.format("%d"), friday.format("%d %b %Y"))
+        format!("{} – {}", monday.format("%-d"), friday.format("%-d %B %Y"))
     } else if monday.year() == friday.year() {
-        format!("{} – {}", monday.format("%d %b"), friday.format("%d %b %Y"))
+        format!("{} – {}", monday.format("%-d %B"), friday.format("%-d %B %Y"))
     } else {
         format!(
             "{} – {}",
-            monday.format("%d %b %Y"),
-            friday.format("%d %b %Y")
+            monday.format("%-d %B %Y"),
+            friday.format("%-d %B %Y")
         )
     }
 }
@@ -374,9 +391,26 @@ fn menu_entries(show_oal: bool, ct_only: bool, month: bool) -> Vec<(MenuEntry, w
 }
 
 
+/// The ⋯ menu of the CT & Exam tab: one switch, for tests and exams that are only pencilled in.
+fn tests_menu_entries(show_tentative: bool) -> Vec<(MenuEntry, widgets::MenuItem<'static>)> {
+    vec![(
+        MenuEntry::Tentative,
+        widgets::MenuItem {
+            divider_before: false,
+            ..widgets::MenuItem::toggle("Show Tentative Exams", show_tentative)
+        },
+    )]
+}
+
+/// A test or exam the school has only pencilled in: its seat is still 0.
+pub(crate) fn is_tentative(row: &UiClass) -> bool {
+    row.seat.trim() == "0"
+}
+
 /// The entries of the header menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MenuEntry {
+    Tentative,
     Add,
     Export,
     Import,
@@ -396,6 +430,7 @@ fn menu_actions(state: &mut AppState, entry: MenuEntry, show_oal: bool, ct_only:
         MenuEntry::Month => state.set_timetable_month(!month),
         MenuEntry::Oal => state.set_show_oal(!show_oal),
         MenuEntry::CtTimetable => state.set_ct_only(!ct_only),
+        MenuEntry::Tentative => {}
     }
 }
 
@@ -490,7 +525,26 @@ fn tests_panel(ui: &mut Ui, state: &mut AppState) {
             }
         });
     } else if let Some(tests) = state.timetable_tests() {
-        tests_drawers(ui, &tests.tests, ct);
+        let show_tentative = state.show_tentative_exams();
+        let rows: Vec<UiClass> = tests
+            .tests
+            .iter()
+            .filter(|row| show_tentative || !is_tentative(row))
+            .cloned()
+            .collect();
+        tests_drawers(ui, &rows, ct);
+        let hidden = tests.tests.len() - rows.len();
+        if hidden > 0 {
+            ui.add_space(6.0);
+            widgets::caption(
+                ui,
+                &format!(
+                    "{hidden} tentative {} hidden. Turn on “Show Tentative Exams” in the menu to see {}.",
+                    if hidden == 1 { "exam is" } else { "exams are" },
+                    if hidden == 1 { "it" } else { "them" },
+                ),
+            );
+        }
         for note in tests.unreleased() {
             ui.add_space(6.0);
             widgets::caption(ui, note);
@@ -1768,6 +1822,36 @@ mod tests {
         // truthful empty state.
         let past = vec![class(date(2026, 11, 10), "Cyber Ops")];
         assert_eq!(week_anchor(&past, today), date(2026, 11, 23));
+    }
+
+    #[test]
+    fn the_ct_tab_menu_is_only_the_tentative_exams_switch() {
+        let off = tests_menu_entries(false);
+        assert_eq!(off.len(), 1);
+        assert_eq!(off[0].1.title, "Show Tentative Exams");
+        assert_eq!(off[0].1.checked, Some(false));
+        assert_eq!(tests_menu_entries(true)[0].1.checked, Some(true));
+    }
+
+    #[test]
+    fn a_test_with_seat_zero_is_tentative() {
+        let mut row = ct_row(date(2027, 2, 18), "EM2", "10:00", ClassKind::Exam);
+        row.seat = "0".to_owned();
+        assert!(is_tentative(&row));
+        row.seat = " 0 ".to_owned();
+        assert!(is_tentative(&row));
+        row.seat = "A12".to_owned();
+        assert!(!is_tentative(&row));
+        row.seat = String::new();
+        assert!(!is_tentative(&row), "no seat at all is not the school's tentative marker");
+    }
+
+    #[test]
+    fn the_week_title_spells_the_month_out() {
+        assert_eq!(week_range(date(2026, 12, 21)), "21 – 25 December 2026");
+        assert_eq!(week_range(date(2027, 1, 4)), "4 – 8 January 2027");
+        assert_eq!(week_range(date(2026, 12, 28)), "28 December 2026 – 1 January 2027");
+        assert_eq!(week_range(date(2027, 3, 29)), "29 March – 2 April 2027");
     }
 
     fn ct_row(day: NaiveDate, subject: &str, start: &str, kind: ClassKind) -> UiClass {

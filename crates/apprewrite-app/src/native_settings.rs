@@ -175,6 +175,14 @@ pub fn snapshot(state: &AppState) -> String {
         "map_destination": map_destination(),
         "has_profile_picture": state.profile_picture().is_some(),
         "nickname_max": apprewrite_service::state::NICKNAME_MAX_CHARS,
+        "haptic_pair_gap": state.haptic_pair_gap_ms(),
+        "haptic_pair_gap_min": apprewrite_service::state::HAPTIC_PAIR_GAP_RANGE.0,
+        "haptic_pair_gap_max": apprewrite_service::state::HAPTIC_PAIR_GAP_RANGE.1,
+        "ct_home_lead": apprewrite_service::state::CT_HOME_LEAD_CHOICES
+            .iter()
+            .position(|days| *days == state.ct_home_lead_days())
+            .unwrap_or(2),
+        "map_default_mode": state.map_default_mode(),
         "haptic_strength_min": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.0,
         "haptic_strength_max": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.1,
         "face_id": state.face_id_lock(),
@@ -265,6 +273,25 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
         "haptic_strength" => {
             if let Ok(percent) = value.parse::<u8>() {
                 state.set_haptic_strength(percent);
+            }
+        }
+        "haptic_pair_gap" => {
+            if let Ok(millis) = value.parse::<u16>() {
+                state.set_haptic_pair_gap_ms(millis);
+            }
+        }
+        "ct_home_lead" => {
+            if let Some(days) = value
+                .parse::<usize>()
+                .ok()
+                .and_then(|index| apprewrite_service::state::CT_HOME_LEAD_CHOICES.get(index))
+            {
+                state.set_ct_home_lead_days(*days);
+            }
+        }
+        "map_default_mode" => {
+            if let Ok(mode) = value.parse::<u8>() {
+                state.set_map_default_mode(mode);
             }
         }
         "face_id" => state.set_face_id_lock(flag(value)),
@@ -446,7 +473,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.3");
+        assert_eq!(display_version(), "4.3.1");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -637,6 +664,40 @@ mod tests {
         apply_event(&mut state, "color_theme", "custom");
         assert_eq!(state.color_theme(), "custom");
         assert_eq!(state.custom_theme(), (0x112233, 0xFF8800));
+    }
+
+    #[test]
+    fn the_hold_gap_ct_lead_and_map_default_reach_the_app_and_back() {
+        let mut state = state();
+        // This state shares the machine's settings file with the other tests, so the starting
+        // values are set here rather than assumed.
+        state.set_haptic_pair_gap_ms(55);
+        state.set_ct_home_lead_days(7);
+        state.set_map_default_mode(0);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["haptic_pair_gap"], 55);
+        assert_eq!(value["haptic_pair_gap_min"], 10);
+        assert_eq!(value["haptic_pair_gap_max"], 300);
+        assert_eq!(value["ct_home_lead"], 2, "one week is the third choice");
+        assert_eq!(value["map_default_mode"], 0);
+        apply_event(&mut state, "haptic_pair_gap", "32");
+        apply_event(&mut state, "ct_home_lead", "4");
+        apply_event(&mut state, "map_default_mode", "1");
+        assert_eq!(state.haptic_pair_gap_ms(), 32);
+        assert_eq!(state.ct_home_lead_days(), 21);
+        assert_eq!(state.map_default_mode(), 1);
+        // Rubbish and out-of-range picks are ignored.
+        apply_event(&mut state, "ct_home_lead", "9");
+        apply_event(&mut state, "haptic_pair_gap", "fast");
+        assert_eq!(state.ct_home_lead_days(), 21);
+        assert_eq!(state.haptic_pair_gap_ms(), 32);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["ct_home_lead"], 4);
+        assert_eq!(value["map_default_mode"], 1);
+        // Leave the shared file as found.
+        state.set_haptic_pair_gap_ms(55);
+        state.set_ct_home_lead_days(7);
+        state.set_map_default_mode(0);
     }
 
     #[test]

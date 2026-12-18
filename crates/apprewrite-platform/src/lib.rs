@@ -482,7 +482,7 @@ pub use ios::{
 #[cfg(target_os = "ios")]
 pub use ios::{
     haptic, pick_profile_picture, remove_profile_picture, set_face_id_lock, set_glass_backdrop,
-    set_glass_pills, set_glass_sliders, set_haptics_enabled, set_haptics_strength, show_native_library,
+    set_glass_pills, set_glass_sliders, set_haptics_enabled, set_haptics_strength, set_ui_prefs, show_native_library,
     take_glass_menu_picks, take_glass_slider_changes, take_profile_picture_changed,
 };
 
@@ -529,6 +529,9 @@ pub fn set_haptics_enabled(_enabled: bool) {}
 
 #[cfg(not(target_os = "ios"))]
 pub fn set_haptics_strength(_percent: u8) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn set_ui_prefs(_pair_gap_millis: u16, _map_default_mode: u8) {}
 
 #[cfg(not(target_os = "ios"))]
 pub fn haptic(_kind: Haptic) {}

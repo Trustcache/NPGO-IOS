@@ -95,10 +95,19 @@ pub fn ui(
     // In the week of a common test or exam, the next one has a card of its own unless it is
     // already the class above.
     state.ensure_ct_list();
+    let show_tentative = state.show_tentative_exams();
+    let lead_days = i64::from(state.ct_home_lead_days());
     let next_test = state
         .timetable_tests()
-        .and_then(|list| next_test_this_week(&list.tests, today, now_minutes))
-        .cloned();
+        .and_then(|list| {
+            let rows: Vec<UiClass> = list
+                .tests
+                .iter()
+                .filter(|test| show_tentative || !super::timetable::is_tentative(test))
+                .cloned()
+                .collect();
+            next_test_within(&rows, today, now_minutes, lead_days).cloned()
+        });
     if let Some(test) = next_test {
         // Alone it is as big as a class card (place on its own line); beside a class it stays
         // compact, the place beside the title.
@@ -169,15 +178,19 @@ fn long_date(date: NaiveDate) -> String {
     format!("{}, {day}{suffix} {}", date.format("%A"), date.format("%B"))
 }
 
-/// The next common test or exam that falls in this calendar week (Monday to Sunday) and has not
-/// finished yet: one still in progress counts.
-fn next_test_this_week(tests: &[UiClass], today: NaiveDate, now_minutes: u32) -> Option<&UiClass> {
-    let monday = today - chrono::Duration::days(i64::from(today.weekday().num_days_from_monday()));
-    let sunday = monday + chrono::Duration::days(6);
+/// The next common test or exam that is no more than `lead_days` days away (the "Show CT on Home"
+/// setting) and has not finished yet: one still in progress counts.
+fn next_test_within(
+    tests: &[UiClass],
+    today: NaiveDate,
+    now_minutes: u32,
+    lead_days: i64,
+) -> Option<&UiClass> {
+    let last = today + chrono::Duration::days(lead_days);
     tests
         .iter()
         .filter(|test| matches!(test.kind, ClassKind::CommonTest | ClassKind::Exam))
-        .filter(|test| test.date >= today && test.date <= sunday)
+        .filter(|test| test.date >= today && test.date <= last)
         .filter(|test| {
             test.date > today
                 || clock_minutes(&test.end)
@@ -674,32 +687,33 @@ mod tests {
     }
 
     #[test]
-    fn the_next_test_is_only_offered_in_the_week_it_falls_in() {
-        // Wed 16 Dec 2026: this week is Mon 14 to Sun 20.
+    fn the_next_test_is_only_offered_within_the_chosen_lead_time() {
+        // Wed 16 Dec 2026, with the default lead time of one week (up to Wed 23 Dec).
         let tests = vec![
             test_on(day(15), "09:00", "10:00", ClassKind::CommonTest),
             test_on(day(18), "16:00", "17:30", ClassKind::CommonTest),
             test_on(day(22), "09:00", "10:00", ClassKind::Exam),
             test_on(day(17), "09:00", "10:00", ClassKind::Ipl),
         ];
-        let pick = |now: u32| next_test_this_week(&tests, day(16), now).map(|test| test.date);
-        // Tuesday's has passed; Friday's is the next. Thursday's class is no test; the exam
-        // next Tuesday is another week's.
+        let pick = |now: u32| next_test_within(&tests, day(16), now, 7).map(|test| test.date);
+        // Tuesday's has passed; Friday's is the next. Thursday's class is no test.
         assert_eq!(pick(8 * 60), Some(day(18)));
-        // Nothing left once the week's last test is over...
-        assert_eq!(next_test_this_week(&tests, day(18), 17 * 60 + 31), None);
+        // Once Friday's is over the exam on Tuesday the 22nd, six days away, is next.
+        assert_eq!(next_test_within(&tests, day(18), 17 * 60 + 31, 7).map(|test| test.date), Some(day(22)));
         // ...but one still in progress is shown.
-        assert_eq!(next_test_this_week(&tests, day(18), 17 * 60).map(|test| test.date), Some(day(18)));
-        // Sunday still belongs to the week; the Monday after does not.
-        let sunday = vec![test_on(day(20), "09:00", "10:00", ClassKind::Exam)];
-        assert_eq!(next_test_this_week(&sunday, day(14), 0).map(|test| test.date), Some(day(20)));
-        assert_eq!(next_test_this_week(&sunday, day(21), 0), None);
-        // An exam weeks away never gets a card (and so never a countdown of days): the card
-        // belongs to the week of the test, and goes when that week is over.
+        assert_eq!(next_test_within(&tests, day(18), 17 * 60, 7).map(|test| test.date), Some(day(18)));
+        // The last day of the lead time counts; the day after it does not.
+        let edge = vec![test_on(day(23), "09:00", "10:00", ClassKind::Exam)];
+        assert_eq!(next_test_within(&edge, day(16), 0, 7).map(|test| test.date), Some(day(23)));
+        assert_eq!(next_test_within(&edge, day(15), 0, 7), None);
+        // A shorter lead time keeps a test off Home until it is near; a longer one shows it early.
+        assert_eq!(next_test_within(&edge, day(16), 0, 3), None);
+        assert_eq!(next_test_within(&edge, day(22), 0, 1).map(|test| test.date), Some(day(23)));
         let far = vec![test_on(day(16) + chrono::Duration::days(24), "09:00", "10:00", ClassKind::Exam)];
-        assert_eq!(next_test_this_week(&far, day(16), 0), None);
+        assert_eq!(next_test_within(&far, day(16), 0, 21), None);
+        assert_eq!(next_test_within(&far, day(16), 0, 28).map(|test| test.date), Some(day(16) + chrono::Duration::days(24)));
         let past = vec![test_on(day(10), "09:00", "10:00", ClassKind::CommonTest)];
-        assert_eq!(next_test_this_week(&past, day(16), 0), None);
+        assert_eq!(next_test_within(&past, day(16), 0, 28), None);
     }
 
     #[test]

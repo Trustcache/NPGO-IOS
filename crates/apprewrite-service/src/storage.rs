@@ -318,6 +318,10 @@ pub struct TimetableFile {
 pub const DEFAULT_GLASS_REFRACTION: u8 = 70;
 /// Strength of the haptic taps, in percent, until the person changes it.
 pub const DEFAULT_HAPTIC_STRENGTH: u8 = 60;
+/// The pause between the two clicks of the QR hold haptic, in milliseconds, until changed.
+pub const DEFAULT_HAPTIC_PAIR_GAP_MS: u16 = 55;
+/// How many days ahead a test's card shows on Home, until the person changes it.
+pub const DEFAULT_CT_HOME_LEAD_DAYS: u16 = 7;
 
 /// The Custom colour theme's starting colours: a blue and an orange.
 pub const DEFAULT_CUSTOM_THEME: (u32, u32) = (0x2F6BFF, 0xFF8A3D);
@@ -410,6 +414,14 @@ pub struct SettingsFile {
     /// The colour of the Home card for the next common test or exam, as 0xRRGGBB. `None` keeps
     /// the theme's own red, so it follows whichever colour theme is chosen until set.
     pub ct_color: Option<u32>,
+    /// iOS: the pause between the two clicks of the QR hold haptic, in milliseconds.
+    pub haptic_pair_gap_ms: u16,
+    /// How many days before a common test or exam its card shows on Home.
+    pub ct_home_lead_days: u16,
+    /// Whether tests and exams the school has only pencilled in (seat 0) are listed.
+    pub show_tentative_exams: bool,
+    /// What the campus map plans by when the student is away from the campus: 0 car, 1 bus / MRT.
+    pub map_default_mode: u8,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -464,6 +476,10 @@ impl Default for SettingsFile {
             timetable_month: false,
             face_id_lock: false,
             ct_color: None,
+            haptic_pair_gap_ms: DEFAULT_HAPTIC_PAIR_GAP_MS,
+            ct_home_lead_days: DEFAULT_CT_HOME_LEAD_DAYS,
+            show_tentative_exams: true,
+            map_default_mode: 0,
         }
     }
 }
@@ -1041,6 +1057,10 @@ mod tests {
             timetable_month: false,
             face_id_lock: false,
             ct_color: None,
+            haptic_pair_gap_ms: DEFAULT_HAPTIC_PAIR_GAP_MS,
+            ct_home_lead_days: DEFAULT_CT_HOME_LEAD_DAYS,
+            show_tentative_exams: true,
+            map_default_mode: 0,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1267,6 +1287,10 @@ mod tests {
             timetable_month: false,
             face_id_lock: false,
             ct_color: None,
+            haptic_pair_gap_ms: DEFAULT_HAPTIC_PAIR_GAP_MS,
+            ct_home_lead_days: DEFAULT_CT_HOME_LEAD_DAYS,
+            show_tentative_exams: true,
+            map_default_mode: 0,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1386,6 +1410,10 @@ mod tests {
             timetable_month: false,
                 face_id_lock: false,
                 ct_color: None,
+            haptic_pair_gap_ms: DEFAULT_HAPTIC_PAIR_GAP_MS,
+            ct_home_lead_days: DEFAULT_CT_HOME_LEAD_DAYS,
+            show_tentative_exams: true,
+            map_default_mode: 0,
             },
         )
         .unwrap();

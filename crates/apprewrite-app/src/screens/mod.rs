@@ -14,7 +14,7 @@ mod modules;
 mod more;
 mod notifications;
 mod settings;
-mod timetable;
+pub(crate) mod timetable;
 pub(crate) mod timetable_month;
 
 pub use timetable::timetable_bar_colors;

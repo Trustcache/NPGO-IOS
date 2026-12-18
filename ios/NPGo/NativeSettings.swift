@@ -616,7 +616,9 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
 private enum SettingsRowKind {
     case toggle(key: String, title: String)
     case segmented(key: String, title: String?, options: [String])
-    case slider(key: String, title: String, minKey: String, maxKey: String)
+    /// `unit` follows the number ("%", " ms"); `step` is how far one notch is; `ticks` says whether
+    /// each notch clicks; `test` plays the QR hold's two clicks when the finger lets go.
+    case slider(key: String, title: String, minKey: String, maxKey: String, unit: String, step: Int, ticks: Bool, test: Bool)
     case themes
     case picture(title: String, remove: Bool)
     case text(key: String, title: String, placeholder: String)
@@ -640,6 +642,10 @@ private struct SettingsSection {
     let rows: [SettingsRow]
 }
 
+/// The choices for how long before a test its card shows on Home, in the order Rust lists them.
+private let ctLeadShort = ["1 d", "3 d", "1 w", "2 w", "3 w", "4 w"]
+private let ctLeadWords = ["1 day", "3 days", "1 week", "2 weeks", "3 weeks", "4 weeks"]
+
 private enum SettingsPage {
     case main
     case developer
@@ -647,8 +653,15 @@ private enum SettingsPage {
 
 private func buildSettingsSections(_ values: NativeSettingsValues, page: SettingsPage = .main) -> [SettingsSection] {
     let storage = values.string("storage_dir")
+    let leadIndex = min(max(values.int("ct_home_lead", 2), 0), ctLeadWords.count - 1)
+    let leadWords = ctLeadWords[leadIndex]
     if page == .developer {
         return [
+            SettingsSection(
+                id: "hold_gap", header: nil,
+                footer: "The pause between the two clicks when you press and hold Modules for the QR scanner. Drag to set it; let go to feel the two clicks. Lower is tighter.",
+                rows: [SettingsRow(id: "haptic_pair_gap", kind: .slider(key: "haptic_pair_gap", title: "QR hold click gap", minKey: "haptic_pair_gap_min", maxKey: "haptic_pair_gap_max", unit: " ms", step: 1, ticks: false, test: true))]
+            ),
             SettingsSection(id: "signin", header: nil, footer: "Try Software if the sign-in page stays black or freezes.", rows: [
                 SettingsRow(id: "rendering", kind: .segmented(key: "rendering", title: "Sign-in rendering", options: ["Auto", "Hardware", "Software"])),
                 SettingsRow(id: "direct_saml", kind: .toggle(key: "direct_saml", title: "Direct SAML refresh")),
@@ -702,14 +715,24 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
                 SettingsRow(id: "barcode_more", kind: .toggle(key: "barcode_more", title: "Barcode on More")),
                 SettingsRow(id: "haptics", kind: .toggle(key: "haptics", title: "Haptics")),
             ] + (values.bool("haptics")
-                ? [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic Strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max"))]
+                ? [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic Strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max", unit: "%", step: 5, ticks: true, test: false))]
                 : [])
+        ),
+        SettingsSection(
+            id: "ct_home", header: nil,
+            footer: "A common test or exam card shows on Home " + leadWords + " before the test.",
+            rows: [SettingsRow(id: "ct_home_lead", kind: .segmented(key: "ct_home_lead", title: "Show CT on Home", options: ctLeadShort))]
+        ),
+        SettingsSection(
+            id: "map_mode", header: nil,
+            footer: "At NP the Campus Map shows the walking route. Anywhere else it starts with this.",
+            rows: [SettingsRow(id: "map_default_mode", kind: .segmented(key: "map_default_mode", title: "Campus Map away from NP", options: ["Car", "Bus / MRT"]))]
         ),
         SettingsSection(id: "security", header: "Security", footer: "Ask for biometrics (or your passcode) every time you open NP Stop!", rows: [
             SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Biometrics")),
         ]),
         SettingsSection(id: "developer", header: nil, footer: nil, rows: [
-            SettingsRow(id: "developer", kind: .page(title: "Developer", action: "developer")),
+            SettingsRow(id: "developer", kind: .page(title: "Developer Options", action: "developer")),
         ]),
         SettingsSection(id: "about", header: "About", footer: nil, rows: [
             SettingsRow(id: "about", kind: .info(title: "NP Stop!", detail: "Version \(values.string("version"))")),
@@ -732,7 +755,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         self.page = page
         self.sections = buildSettingsSections(values, page: page)
         super.init(nibName: nil, bundle: nil)
-        title = page == .developer ? "Developer" : "Settings"
+        title = page == .developer ? "Developer Options" : "Settings"
         navigationItem.largeTitleDisplayMode = .always
     }
 
@@ -957,13 +980,16 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
                 Haptics.selection()
                 NativeSettings.shared.change(key, String(value))
             }
-        case let .slider(key, title, minKey, maxKey):
+        case let .slider(key, title, minKey, maxKey, unit, step, ticks, test):
             guard let cell = cell as? SettingsSliderCell else { return }
             cell.configure(
                 title: title,
                 minimum: values.int(minKey, 0),
                 maximum: values.int(maxKey, 100),
-                value: effective(key, 100)
+                value: effective(key, key == "haptic_pair_gap" ? 55 : 100),
+                unit: unit,
+                step: step,
+                ticks: ticks
             )
             cell.onLive = { [weak self] value in
                 self?.live[key] = value
@@ -971,12 +997,19 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
                     // The tap for this very step is already as strong as the slider says.
                     Haptics.strength = CGFloat(value) / 100
                 }
+                if key == "haptic_pair_gap" {
+                    Haptics.pairGap = Double(value) / 1000
+                }
                 self?.refreshPreview()
             }
             cell.onCommit = { [weak self] value in
                 self?.live[key] = nil
                 self?.values.set(key, value)
                 NativeSettings.shared.change(key, String(value))
+                if test {
+                    Haptics.pairGap = Double(value) / 1000
+                    Haptics.pressPair()
+                }
                 self?.refreshPreview()
             }
         case .preview:
@@ -1157,6 +1190,9 @@ final class SettingsSliderCell: UITableViewCell {
     private let valueLabel = UILabel()
     private let slider = UISlider()
     private var lastStep = Int.min
+    private var unit = "%"
+    private var stepSize = 5
+    private var ticks = true
     var onLive: ((Int) -> Void)?
     var onCommit: ((Int) -> Void)?
 
@@ -1194,20 +1230,24 @@ final class SettingsSliderCell: UITableViewCell {
         fatalError("init(coder:) is not used")
     }
 
-    func configure(title: String, minimum: Int, maximum: Int, value: Int) {
+    func configure(title: String, minimum: Int, maximum: Int, value: Int, unit: String, step: Int, ticks: Bool) {
+        self.unit = unit
+        self.stepSize = max(step, 1)
+        self.ticks = ticks
         titleLabel.text = title
         slider.minimumValue = Float(minimum)
         slider.maximumValue = Float(maximum)
         // A finger on the slider owns its value; Rust's copy catches up when it lets go.
         if !slider.isTracking {
             slider.value = Float(value)
-            valueLabel.text = "\(value)%"
+            valueLabel.text = "\(value)\(unit)"
             lastStep = value
         }
     }
 
     private func step() -> Int {
-        let snapped = (slider.value / 5).rounded() * 5
+        let size = Float(stepSize)
+        let snapped = (slider.value / size).rounded() * size
         return Int(min(max(snapped, slider.minimumValue), slider.maximumValue))
     }
 
@@ -1215,15 +1255,17 @@ final class SettingsSliderCell: UITableViewCell {
         let now = step()
         guard now != lastStep else { return }
         lastStep = now
-        valueLabel.text = "\(now)%"
+        valueLabel.text = "\(now)\(unit)"
         onLive?(now)
-        Haptics.selection()
+        if ticks {
+            Haptics.selection()
+        }
     }
 
     @objc private func released() {
         let now = step()
         slider.setValue(Float(now), animated: true)
-        valueLabel.text = "\(now)%"
+        valueLabel.text = "\(now)\(unit)"
         lastStep = now
         onCommit?(now)
     }

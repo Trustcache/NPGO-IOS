@@ -1,17 +1,23 @@
 import CoreLocation
+import MapKit
 import UIKit
 import WebKit
 
 // The campus map: OneMap's own map tiles (Singapore Land Authority) shown with Leaflet in a web
-// view, a search over the named places inside the Ngee Ann campus outline, walking directions
-// between any two of those places (or from the student's own position), and the student's own
-// position. It is a page of the same navigation stack as the native Settings (see
+// view, a search over the named places inside the Ngee Ann campus outline, directions (on foot,
+// by car, or by bus / MRT) between any two of those places (or from the student's own position),
+// and the student's own position. It is a page of the same navigation stack as the native Settings (see
 // NativeSettings), so it pushes, swipes back and animates like any iPhone screen.
 //
 // The page (`campusmap.html`, with Leaflet next to it) reads the places inside the campus from
 // OpenStreetMap once and hands them to this controller; they are kept on disk, so searching
-// works offline afterwards. The walking route comes from the FOSSGIS OSRM server (OpenStreetMap
-// data); when it cannot be reached a straight line and an estimate are shown instead.
+// works offline afterwards. The walking and driving routes come from the FOSSGIS OSRM servers
+// (OpenStreetMap data); when one cannot be reached a straight line and an estimate are shown
+// instead. Bus / MRT has no free route data to draw, so it shows Apple Maps' travel-time
+// estimate on a straight line, and a tap on it opens the step-by-step plan in Apple Maps.
+//
+// Where the student is decides how the route starts: on the campus it is a walk; anywhere else it
+// starts with the car or bus / MRT chosen in Settings. Tapping a mode always wins.
 
 /// Lower-case, without accents, and with every way of writing "block" ("Blk", "Blk.", "Block",
 /// "blk4") written the same way, so "blk 4" and "block 4" find the same place.
@@ -153,6 +159,28 @@ private enum PlacesFetch {
     case failure(String)
 }
 
+/// How a route is travelled.
+private enum TravelMode: Int {
+    case walk = 0
+    case car = 1
+    case transit = 2
+}
+
+/// What the Settings page chose for the map away from the campus (set by Rust at launch and
+/// whenever it changes).
+enum CampusPrefs {
+    enum Away {
+        case car
+        case transit
+    }
+
+    static var defaultMode: Away = .car
+}
+
+/// How far from the middle of the campus still counts as being at Ngee Ann, in metres.
+private let campusRadius: CLLocationDistance = 800
+private let campusCentre = CLLocation(latitude: 1.33312541737433, longitude: 103.772690459158)
+
 private struct RouteEnd {
     var place: CampusPlace?
 
@@ -161,7 +189,7 @@ private struct RouteEnd {
     }
 }
 
-private struct WalkingRoute {
+private struct DrawnRoute {
     /// [longitude, latitude] pairs, as GeoJSON gives them.
     let line: [[Double]]
     let meters: Double
@@ -203,6 +231,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     private let swapButton = UIButton(type: .system)
     private let routeClose = UIButton(type: .system)
     private let summaryLabel = UILabel()
+    private let modeControl = UISegmentedControl(items: ["Walk", "Car", "Bus / MRT"])
 
     private var searchTrailingFull: NSLayoutConstraint!
     private var searchTrailingShort: NSLayoutConstraint!
@@ -223,6 +252,12 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     private var routePending = false
     private var routeToken = 0
     private var routeTask: URLSessionDataTask?
+    private var transitDirections: MKDirections?
+    private var travelMode = TravelMode.walk
+    /// Set once the student taps a mode: from then on the map stops choosing for them.
+    private var modeChosen = false
+    /// The two ends of the bus / MRT plan on show, for the tap that opens it in Apple Maps.
+    private var transitEnds: (start: CLLocationCoordinate2D, end: CLLocationCoordinate2D)?
 
     private var places: [CampusPlace] = []
     private var loadFailed = false
@@ -257,6 +292,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     deinit {
         routeTask?.cancel()
+        transitDirections?.cancel()
         locationManager.stopUpdatingLocation()
         locationManager.stopUpdatingHeading()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "np")
@@ -461,11 +497,17 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         summaryLabel.adjustsFontSizeToFitWidth = true
         summaryLabel.minimumScaleFactor = 0.8
         summaryLabel.text = "Choose where you are going."
+        summaryLabel.isUserInteractionEnabled = true
+        summaryLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(summaryTapped)))
+
+        modeControl.translatesAutoresizingMaskIntoConstraints = false
+        modeControl.selectedSegmentIndex = TravelMode.walk.rawValue
+        modeControl.addTarget(self, action: #selector(modeChanged), for: .valueChanged)
 
         let lineA = separator()
         let lineB = separator()
         let content = routeCard.contentView
-        [fromField, toField, lineA, lineB, summaryLabel, swapButton, routeClose].forEach { content.addSubview($0) }
+        [fromField, toField, lineA, lineB, modeControl, summaryLabel, swapButton, routeClose].forEach { content.addSubview($0) }
         routeCard.alpha = 0
         routeCard.isHidden = true
         view.addSubview(routeCard)
@@ -496,7 +538,12 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             lineB.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -mapMargin),
             lineB.heightAnchor.constraint(equalToConstant: 0.5),
 
-            summaryLabel.topAnchor.constraint(equalTo: lineB.bottomAnchor),
+            modeControl.topAnchor.constraint(equalTo: lineB.bottomAnchor, constant: 8),
+            modeControl.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: mapMargin),
+            modeControl.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -mapMargin),
+            modeControl.heightAnchor.constraint(equalToConstant: 32),
+
+            summaryLabel.topAnchor.constraint(equalTo: modeControl.bottomAnchor),
             summaryLabel.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: mapMargin),
             summaryLabel.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -mapMargin),
             summaryLabel.heightAnchor.constraint(equalToConstant: 36),
@@ -1137,6 +1184,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     private func enterRoute(to place: CampusPlace?) {
         routeMode = true
+        modeChosen = false
         routeFrom = RouteEnd(place: nil)
         routeTo = place.map { RouteEnd(place: $0) }
         syncRouteFields()
@@ -1161,6 +1209,9 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         routeMode = false
         routeTask?.cancel()
         routeTask = nil
+        transitDirections?.cancel()
+        transitDirections = nil
+        transitEnds = nil
         routeToken += 1
         routePending = false
         webView.evaluateJavaScript("window.npClearRoute && window.npClearRoute()", completionHandler: nil)
@@ -1183,12 +1234,61 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         return lastLocation?.coordinate
     }
 
+    /// How the student gets there when they have not said: on foot at the campus (or between two
+    /// campus places), otherwise by what Settings says.
+    private func autoMode() -> TravelMode {
+        if routeFrom.place != nil {
+            return .walk
+        }
+        guard let here = lastLocation else { return .walk }
+        if here.distance(from: campusCentre) <= campusRadius {
+            return .walk
+        }
+        return CampusPrefs.defaultMode == .transit ? .transit : .car
+    }
+
+    @objc private func modeChanged() {
+        guard let mode = TravelMode(rawValue: modeControl.selectedSegmentIndex), mode != travelMode else { return }
+        Haptics.selection()
+        modeChosen = true
+        travelMode = mode
+        requestRoute()
+    }
+
+    /// A tap on the bus / MRT line opens the whole plan, stop by stop, in Apple Maps.
+    @objc private func summaryTapped() {
+        guard travelMode == .transit, let ends = transitEnds else { return }
+        Haptics.light()
+        let source = routeFrom.place == nil
+            ? MKMapItem.forCurrentLocation()
+            : MKMapItem(placemark: MKPlacemark(coordinate: ends.start))
+        if routeFrom.place != nil {
+            source.name = routeFrom.title
+        }
+        let destination = MKMapItem(placemark: MKPlacemark(coordinate: ends.end))
+        destination.name = routeTo?.title
+        MKMapItem.openMaps(
+            with: [source, destination],
+            launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeTransit]
+        )
+    }
+
     private func requestRoute() {
         routeTask?.cancel()
         routeTask = nil
+        transitDirections?.cancel()
+        transitDirections = nil
+        transitEnds = nil
+        summaryLabel.isUserInteractionEnabled = false
         routeToken += 1
         let token = routeToken
         webView.evaluateJavaScript("window.npClearRoute && window.npClearRoute()", completionHandler: nil)
+        if !modeChosen {
+            travelMode = autoMode()
+        }
+        if modeControl.selectedSegmentIndex != travelMode.rawValue {
+            modeControl.selectedSegmentIndex = travelMode.rawValue
+        }
         guard let to = routeTo else {
             routePending = false
             setSummary("Choose where you are going.")
@@ -1208,32 +1308,58 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         }
         setSummary("Finding the way…")
 
+        let mode = travelMode
+        if mode == .transit {
+            requestTransit(start: start, end: end, straight: apart, token: token)
+            return
+        }
+        let profile = mode == .car ? "routed-car/route/v1/driving" : "routed-foot/route/v1/foot"
         let path = String(
-            format: "https://routing.openstreetmap.de/routed-foot/route/v1/foot/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
-            start.longitude, start.latitude, end.longitude, end.latitude
+            format: "https://routing.openstreetmap.de/%@/%.6f,%.6f;%.6f,%.6f?overview=full&geometries=geojson",
+            profile, start.longitude, start.latitude, end.longitude, end.latitude
         )
         guard let url = URL(string: path) else {
-            showRoute(nil, start: start, end: end)
+            showRoute(nil, start: start, end: end, mode: mode)
             return
         }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
         request.setValue("NPGo-iOS", forHTTPHeaderField: "User-Agent")
         let task = URLSession.shared.dataTask(with: request) { [weak self] data, response, error in
-            var parsed: WalkingRoute?
+            var parsed: DrawnRoute?
             if error == nil, let http = response as? HTTPURLResponse, http.statusCode == 200, let data {
                 parsed = CampusMapViewController.parseRoute(data)
             }
             let found = parsed
             DispatchQueue.main.async {
                 guard let self, self.routeMode, token == self.routeToken else { return }
-                self.showRoute(found, start: start, end: end)
+                self.showRoute(found, start: start, end: end, mode: mode)
             }
         }
         routeTask = task
         task.resume()
     }
 
-    private static func parseRoute(_ data: Data) -> WalkingRoute? {
+    /// Bus / MRT: Apple Maps' travel-time estimate (it has Singapore's public transport), drawn as
+    /// a straight line, since the stops and lines themselves are not free to draw.
+    private func requestTransit(
+        start: CLLocationCoordinate2D, end: CLLocationCoordinate2D, straight: CLLocationDistance, token: Int
+    ) {
+        let request = MKDirections.Request()
+        request.source = MKMapItem(placemark: MKPlacemark(coordinate: start))
+        request.destination = MKMapItem(placemark: MKPlacemark(coordinate: end))
+        request.transportType = .transit
+        let directions = MKDirections(request: request)
+        transitDirections = directions
+        directions.calculateETA { [weak self] response, _ in
+            let exact = response.map { (meters: $0.distance, seconds: $0.expectedTravelTime) }
+            DispatchQueue.main.async {
+                guard let self, self.routeMode, token == self.routeToken else { return }
+                self.showRoute(nil, start: start, end: end, mode: .transit, transit: exact)
+            }
+        }
+    }
+
+    private static func parseRoute(_ data: Data) -> DrawnRoute? {
         guard let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               (json["code"] as? String) == "Ok",
               let route = (json["routes"] as? [[String: Any]])?.first,
@@ -1242,32 +1368,56 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
               let meters = (route["distance"] as? NSNumber)?.doubleValue,
               let seconds = (route["duration"] as? NSNumber)?.doubleValue
         else { return nil }
-        return WalkingRoute(line: line, meters: meters, seconds: seconds)
+        return DrawnRoute(line: line, meters: meters, seconds: seconds)
     }
 
-    private func showRoute(_ route: WalkingRoute?, start: CLLocationCoordinate2D, end: CLLocationCoordinate2D) {
+    /// Metres a second for a straight-line estimate, plus a wait for a bus or train.
+    private static func estimateSeconds(meters: Double, mode: TravelMode) -> Double {
+        switch mode {
+        case .walk: return meters / 1.3
+        case .car: return meters * 1.3 / 8.3
+        case .transit: return meters * 1.4 / 5.5 + 600
+        }
+    }
+
+    private func showRoute(
+        _ route: DrawnRoute?, start: CLLocationCoordinate2D, end: CLLocationCoordinate2D, mode: TravelMode,
+        transit: (meters: Double, seconds: Double)? = nil
+    ) {
         let line: [[Double]]
-        let meters: Double
-        let seconds: Double
-        let estimate: Bool
+        var meters: Double
+        var seconds: Double
+        var estimate: Bool
+        let dashed: Bool
         if let route {
             line = route.line
             meters = route.meters
             seconds = route.seconds
             estimate = false
+            dashed = false
         } else {
-            // No walking route to be had: a straight line and a walking pace of 1.3 m/s.
+            // No route to draw: a straight line and a typical pace for the way of travel.
             line = [[start.longitude, start.latitude], [end.longitude, end.latitude]]
             meters = CLLocation(latitude: start.latitude, longitude: start.longitude)
                 .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
-            seconds = meters / 1.3
+            seconds = CampusMapViewController.estimateSeconds(meters: meters, mode: mode)
             estimate = true
+            dashed = true
+            if let transit {
+                meters = max(transit.meters, meters)
+                seconds = transit.seconds
+                estimate = false
+            }
         }
-        setSummary(describe(meters: meters, seconds: seconds, estimate: estimate))
+        setSummary(describe(meters: meters, seconds: seconds, estimate: estimate, mode: mode))
+        if mode == .transit {
+            transitEnds = (start, end)
+            summaryLabel.isUserInteractionEnabled = true
+        }
 
         view.layoutIfNeeded()
         var options: [String: Any] = [
-            "dashed": estimate,
+            "dashed": dashed,
             "top": Int(routeCard.frame.maxY) + 12,
             "bottom": Int(max(0, view.bounds.height - locateButton.frame.minY)) + 8,
             "end": [end.latitude, end.longitude],
@@ -1286,11 +1436,19 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         webView.evaluateJavaScript("window.npRoute && window.npRoute(\(lineText), \(optionText))", completionHandler: nil)
     }
 
-    private func describe(meters: Double, seconds: Double, estimate: Bool) -> String {
+    private func describe(meters: Double, seconds: Double, estimate: Bool, mode: TravelMode) -> String {
         let minutes = max(1, Int((seconds / 60).rounded()))
         let time = minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min"
         let distance = meters < 1000 ? "\(Int(meters.rounded())) m" : String(format: "%.1f km", meters / 1000)
-        return estimate ? "About \(time) · \(distance) · straight line" : "\(time) walk · \(distance)"
+        switch mode {
+        case .walk:
+            return estimate ? "About \(time) · \(distance) · straight line" : "\(time) walk · \(distance)"
+        case .car:
+            return estimate ? "About \(time) · \(distance) · straight line" : "\(time) drive · \(distance)"
+        case .transit:
+            let lead = estimate ? "About \(time)" : "\(time)"
+            return "\(lead) by bus / MRT · \(distance) · tap for steps"
+        }
     }
 
     // MARK: Look
@@ -1303,6 +1461,11 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         results.applyStyle()
         [searchField, fromField, toField].forEach { $0.tintColor = theme.primary }
         swapButton.tintColor = theme.primary
+        modeControl.selectedSegmentTintColor = theme.primary
+        modeControl.setTitleTextAttributes(
+            [.foregroundColor: CampusMapViewController.readableText(on: theme.primary)], for: .selected
+        )
+        modeControl.setTitleTextAttributes([.foregroundColor: UIColor.label], for: .normal)
 
         var configuration = UIButton.Configuration.filled()
         configuration.title = "Directions"

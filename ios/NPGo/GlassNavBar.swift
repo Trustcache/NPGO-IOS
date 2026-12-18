@@ -294,8 +294,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
             holdActive = true
             // Two crisp clicks close together, like a physical button going down and coming up,
             // at the moment the hold is recognised (not when the finger finally lifts).
-            Haptics.pressDown()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) { Haptics.pressUp() }
+            Haptics.pressPair()
             // The same request a widget's Scan button makes: the app opens the scanner as soon
             // as it is signed in.
             npgo_ios_on_open_url("com.apprewrite.npgo://scan")

@@ -10,6 +10,8 @@ enum Haptics {
     /// How strong the taps are, 0.1 to 1. Set from Settings; every tap in the app goes through
     /// here, so the slider changes all of them at once.
     static var strength: CGFloat = 0.6
+    /// The pause between the two clicks of a hold, in seconds. Set from Settings → Developer Options.
+    static var pairGap: Double = 0.055
     /// Rigid impacts: the crisp, tactile tap (the soft and medium styles feel mushy).
     private static let selectionGenerator = UIImpactFeedbackGenerator(style: .rigid)
     private static let lightGenerator = UIImpactFeedbackGenerator(style: .rigid)
@@ -40,6 +42,13 @@ enum Haptics {
         guard enabled else { return }
         selectionGenerator.impactOccurred(intensity: min(intensity * 1.05, 1))
         selectionGenerator.prepare()
+    }
+
+    /// The two clicks of a held button, one right after the other: the pause between them is
+    /// `pairGap` (what the Developer Options slider sets).
+    static func pressPair() {
+        pressDown()
+        DispatchQueue.main.asyncAfter(deadline: .now() + pairGap) { pressUp() }
     }
 
     /// A tap: buttons and the end of a swipe.
@@ -114,6 +123,14 @@ public func npgo_ios_set_haptics_enabled(_ enabled: Bool) {
 @_cdecl("npgo_ios_set_haptics_strength")
 public func npgo_ios_set_haptics_strength(_ percent: Int32) {
     Haptics.strength = CGFloat(min(max(percent, 10), 100)) / 100
+}
+
+/// The two preferences native code reads without the Settings screens being open: the pause between
+/// the two clicks of the QR hold, and what the campus map plans by away from the campus.
+@_cdecl("npgo_ios_set_ui_prefs")
+public func npgo_ios_set_ui_prefs(_ pairGapMillis: Int32, _ mapDefaultMode: Int32) {
+    Haptics.pairGap = Double(min(max(pairGapMillis, 10), 300)) / 1000
+    CampusPrefs.defaultMode = mapDefaultMode == 1 ? .transit : .car
 }
 
 @_cdecl("npgo_ios_haptic")

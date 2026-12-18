@@ -66,6 +66,11 @@ pub const CUSTOM_COLOR_THEME: &str = "custom";
 /// Longest nickname, in characters.
 pub const NICKNAME_MAX_CHARS: usize = 24;
 pub const HAPTIC_STRENGTH_RANGE: (u8, u8) = (10, 100);
+/// Shortest and longest pause between the two clicks of the QR hold haptic, in milliseconds.
+pub const HAPTIC_PAIR_GAP_RANGE: (u16, u16) = (10, 300);
+/// The choices for how many days before a test its card shows on Home: 1 and 3 days, then 1 to
+/// 4 weeks.
+pub const CT_HOME_LEAD_CHOICES: [u16; 6] = [1, 3, 7, 14, 21, 28];
 const NOTIFICATION_PAGE_LABEL: &str = "Notification page";
 const MODULE_ATTENDANCE_LABEL_PREFIX: &str = "Module attendance ";
 
@@ -1336,6 +1341,63 @@ impl AppState {
             return;
         }
         self.settings.haptic_strength = percent;
+        self.persist_settings();
+    }
+
+    /// The pause between the two clicks of the QR hold haptic, in milliseconds.
+    pub fn haptic_pair_gap_ms(&self) -> u16 {
+        self.settings
+            .haptic_pair_gap_ms
+            .clamp(HAPTIC_PAIR_GAP_RANGE.0, HAPTIC_PAIR_GAP_RANGE.1)
+    }
+
+    pub fn set_haptic_pair_gap_ms(&mut self, millis: u16) {
+        let millis = millis.clamp(HAPTIC_PAIR_GAP_RANGE.0, HAPTIC_PAIR_GAP_RANGE.1);
+        if self.settings.haptic_pair_gap_ms == millis {
+            return;
+        }
+        self.settings.haptic_pair_gap_ms = millis;
+        self.persist_settings();
+    }
+
+    /// How many days before a common test or exam its card shows on Home.
+    pub fn ct_home_lead_days(&self) -> u16 {
+        let days = self.settings.ct_home_lead_days;
+        if CT_HOME_LEAD_CHOICES.contains(&days) { days } else { CT_HOME_LEAD_CHOICES[2] }
+    }
+
+    pub fn set_ct_home_lead_days(&mut self, days: u16) {
+        if !CT_HOME_LEAD_CHOICES.contains(&days) || self.settings.ct_home_lead_days == days {
+            return;
+        }
+        self.settings.ct_home_lead_days = days;
+        self.persist_settings();
+    }
+
+    /// Whether tests and exams the school has only pencilled in (seat 0) are listed.
+    pub fn show_tentative_exams(&self) -> bool {
+        self.settings.show_tentative_exams
+    }
+
+    pub fn set_show_tentative_exams(&mut self, show: bool) {
+        if self.settings.show_tentative_exams == show {
+            return;
+        }
+        self.settings.show_tentative_exams = show;
+        self.persist_settings();
+    }
+
+    /// What the campus map plans by away from the campus: 0 car, 1 bus / MRT.
+    pub fn map_default_mode(&self) -> u8 {
+        self.settings.map_default_mode.min(1)
+    }
+
+    pub fn set_map_default_mode(&mut self, mode: u8) {
+        let mode = mode.min(1);
+        if self.settings.map_default_mode == mode {
+            return;
+        }
+        self.settings.map_default_mode = mode;
         self.persist_settings();
     }
 
@@ -7826,6 +7888,32 @@ mod tests {
         assert!(state.ct_only());
         state.set_ct_only(false);
         assert!(!state.ct_only());
+    }
+
+    #[test]
+    fn the_new_preferences_have_defaults_and_stay_in_range() {
+        let mut state = live_state();
+        assert_eq!(state.haptic_pair_gap_ms(), 55);
+        assert_eq!(state.ct_home_lead_days(), 7);
+        assert!(state.show_tentative_exams(), "tentative exams are listed until switched off");
+        assert_eq!(state.map_default_mode(), 0);
+        state.set_haptic_pair_gap_ms(0);
+        assert_eq!(state.haptic_pair_gap_ms(), HAPTIC_PAIR_GAP_RANGE.0);
+        state.set_haptic_pair_gap_ms(9999);
+        assert_eq!(state.haptic_pair_gap_ms(), HAPTIC_PAIR_GAP_RANGE.1);
+        state.set_haptic_pair_gap_ms(40);
+        assert_eq!(state.haptic_pair_gap_ms(), 40);
+        // Only the offered lead times are taken.
+        state.set_ct_home_lead_days(14);
+        assert_eq!(state.ct_home_lead_days(), 14);
+        state.set_ct_home_lead_days(5);
+        assert_eq!(state.ct_home_lead_days(), 14);
+        state.set_show_tentative_exams(false);
+        assert!(!state.show_tentative_exams());
+        state.set_map_default_mode(1);
+        assert_eq!(state.map_default_mode(), 1);
+        state.set_map_default_mode(7);
+        assert_eq!(state.map_default_mode(), 1, "anything past bus / MRT is bus / MRT");
     }
 
     #[test]
