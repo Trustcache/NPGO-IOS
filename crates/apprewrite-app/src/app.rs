@@ -94,7 +94,7 @@ pub struct NpgoApp {
     haptics_sent: Option<bool>,
     /// Last haptic strength sent to the platform.
     haptic_strength_sent: Option<u8>,
-    ui_prefs_sent: Option<(u16, u8)>,
+    ui_prefs_sent: Option<(u16, u8, bool)>,
     /// Last Face ID lock preference sent to the platform.
     face_id_sent: Option<bool>,
     /// When the extra "settle" frame after the last real one is due (see `settle_frame`).
@@ -1114,7 +1114,7 @@ impl NpgoApp {
             max_height,
             busy,
             nav_clearance,
-            screen != apprewrite_api::Screen::Timetable,
+            *scroll_id != apprewrite_api::Screen::Timetable,
             |ui| {
                 overrides.dispatch(&screen, ui, &mut cx, |_screen, ui, cx| {
                     screens::default_ui(ui, cx.service, barcode)
@@ -1151,10 +1151,14 @@ impl NpgoApp {
             self.haptic_strength_sent = Some(strength);
             apprewrite_platform::set_haptics_strength(strength);
         }
-        let prefs = (self.state.haptic_pair_gap_ms(), self.state.map_default_mode());
+        let prefs = (
+            self.state.haptic_pair_gap_ms(),
+            self.state.map_default_mode(),
+            self.state.map_use_google(),
+        );
         if self.ui_prefs_sent != Some(prefs) {
             self.ui_prefs_sent = Some(prefs);
-            apprewrite_platform::set_ui_prefs(prefs.0, prefs.1);
+            apprewrite_platform::set_ui_prefs(prefs.0, prefs.1, prefs.2);
         }
         // The Face ID lock follows its setting (sent only when it changes).
         let face_id = self.state.face_id_lock();

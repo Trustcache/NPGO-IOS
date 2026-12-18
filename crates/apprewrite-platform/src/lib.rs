@@ -531,7 +531,7 @@ pub fn set_haptics_enabled(_enabled: bool) {}
 pub fn set_haptics_strength(_percent: u8) {}
 
 #[cfg(not(target_os = "ios"))]
-pub fn set_ui_prefs(_pair_gap_millis: u16, _map_default_mode: u8) {}
+pub fn set_ui_prefs(_pair_gap_millis: u16, _map_default_mode: u8, _map_google: bool) {}
 
 #[cfg(not(target_os = "ios"))]
 pub fn haptic(_kind: Haptic) {}

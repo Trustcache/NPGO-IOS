@@ -128,9 +128,10 @@ public func npgo_ios_set_haptics_strength(_ percent: Int32) {
 /// The two preferences native code reads without the Settings screens being open: the pause between
 /// the two clicks of the QR hold, and what the campus map plans by away from the campus.
 @_cdecl("npgo_ios_set_ui_prefs")
-public func npgo_ios_set_ui_prefs(_ pairGapMillis: Int32, _ mapDefaultMode: Int32) {
+public func npgo_ios_set_ui_prefs(_ pairGapMillis: Int32, _ mapDefaultMode: Int32, _ mapGoogle: Bool) {
     Haptics.pairGap = Double(min(max(pairGapMillis, 10), 300)) / 1000
     CampusPrefs.defaultMode = mapDefaultMode == 1 ? .transit : .car
+    CampusPrefs.useGoogle = mapGoogle
 }
 
 @_cdecl("npgo_ios_haptic")

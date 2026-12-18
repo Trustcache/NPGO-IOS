@@ -45,15 +45,45 @@ enum LiquidGlass {
     /// while a full-screen sheet such as sign-in or the scanner covers it.
     private static weak var cachedRoot: UIViewController?
 
+    /// A system pop-up menu (a pill's ⋯ menu) is presented by UIKit over the root, but it is not
+    /// a full-screen sheet: the controls under it stay where they are.
+    private static func coversRoot(_ root: UIViewController) -> Bool {
+        guard let presented = root.presentedViewController else { return false }
+        let name = String(describing: type(of: presented))
+        return !(name.contains("ContextMenu") || name.contains("UIMenu"))
+    }
+
+    /// While a sheet hides the controls, check back often; the moment the root is free again, wake
+    /// the UI so it re-sends every control (nothing else would, when the UI is idle).
+    private static var waiter: Timer?
+    private static func wakeWhenFree() {
+        guard waiter == nil else { return }
+        waiter = Timer.scheduledTimer(withTimeInterval: 0.05, repeats: true) { timer in
+            guard let root = activeKeyWindow()?.rootViewController, !coversRoot(root) else { return }
+            timer.invalidate()
+            waiter = nil
+            npgo_ios_on_insets_or_theme_changed()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                npgo_ios_on_insets_or_theme_changed()
+            }
+        }
+    }
+
     static func hostView() -> UIView? {
         // Every glass layer asks for the host several times per frame; remember it.
         if let root = cachedRoot, root.view.window != nil {
             MetalSync.keepDrawableTimeout()
-            return root.presentedViewController == nil ? root.view : nil
+            if coversRoot(root) {
+                wakeWhenFree()
+                return nil
+            }
+            return root.view
         }
-        guard let root = activeKeyWindow()?.rootViewController,
-              root.presentedViewController == nil
-        else {
+        guard let root = activeKeyWindow()?.rootViewController else {
+            return nil
+        }
+        if coversRoot(root) {
+            wakeWhenFree()
             return nil
         }
         cachedRoot = root

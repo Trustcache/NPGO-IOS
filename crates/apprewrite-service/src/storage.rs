@@ -422,6 +422,8 @@ pub struct SettingsFile {
     pub show_tentative_exams: bool,
     /// What the campus map plans by when the student is away from the campus: 0 car, 1 bus / MRT.
     pub map_default_mode: u8,
+    /// Whether the campus map hands directions to Google Maps instead of Apple Maps.
+    pub map_use_google: bool,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -480,6 +482,7 @@ impl Default for SettingsFile {
             ct_home_lead_days: DEFAULT_CT_HOME_LEAD_DAYS,
             show_tentative_exams: true,
             map_default_mode: 0,
+            map_use_google: false,
         }
     }
 }
@@ -1061,6 +1064,7 @@ mod tests {
             ct_home_lead_days: DEFAULT_CT_HOME_LEAD_DAYS,
             show_tentative_exams: true,
             map_default_mode: 0,
+            map_use_google: false,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1291,6 +1295,7 @@ mod tests {
             ct_home_lead_days: DEFAULT_CT_HOME_LEAD_DAYS,
             show_tentative_exams: true,
             map_default_mode: 0,
+            map_use_google: false,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1414,6 +1419,7 @@ mod tests {
             ct_home_lead_days: DEFAULT_CT_HOME_LEAD_DAYS,
             show_tentative_exams: true,
             map_default_mode: 0,
+            map_use_google: false,
             },
         )
         .unwrap();

@@ -59,12 +59,25 @@ pub(crate) fn default_ui(
         | Screen::NotificationDetail(_)
             if crate::native_settings::is_native_screen(state.screen()) =>
         {
-            // The page underneath is the one the native screen was opened from: Home when the
-            // Maps pill opened the map, More for everything else.
-            if crate::native_settings::page_under(state) == Screen::Home {
-                let _ = home::ui(ui, state, barcode);
-            } else {
-                let _ = more::ui(ui, state, barcode);
+            // The page underneath is the one the native screen was opened from (the Maps pill on
+            // Home, a class sheet over the Timetable, Settings on More...), so what slides away
+            // or is swiped back to is the page you came from, not always More.
+            match crate::native_settings::page_under(state) {
+                Screen::Home => {
+                    let _ = home::ui(ui, state, barcode);
+                }
+                Screen::Timetable => {
+                    let _ = timetable::ui(ui, state);
+                }
+                Screen::Modules => {
+                    let _ = modules::ui(ui, state);
+                }
+                Screen::Library => {
+                    let _ = library::ui(ui, state);
+                }
+                _ => {
+                    let _ = more::ui(ui, state, barcode);
+                }
             }
             None
         }
@@ -144,7 +157,11 @@ pub(crate) fn without_ct_week_lessons(
 /// Controls a page keeps fixed above its scrolling body (drawn before the scroll area, so
 /// native glass controls in it never have to follow scrolling content).
 pub(crate) fn pinned_ui(ui: &mut Ui, state: &mut AppState) {
-    if matches!(state.screen(), Screen::Timetable) {
+    // The Timetable's header also stays up under a native page opened from it (the map from a
+    // class sheet), so the page behind is whole.
+    let under_native = crate::native_settings::is_native_screen(state.screen())
+        && crate::native_settings::page_under(state) == Screen::Timetable;
+    if matches!(state.screen(), Screen::Timetable) || under_native {
         widgets::set_pinned(true);
         timetable::pinned(ui, state);
         widgets::set_pinned(false);

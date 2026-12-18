@@ -68,9 +68,8 @@ pub const NICKNAME_MAX_CHARS: usize = 24;
 pub const HAPTIC_STRENGTH_RANGE: (u8, u8) = (10, 100);
 /// Shortest and longest pause between the two clicks of the QR hold haptic, in milliseconds.
 pub const HAPTIC_PAIR_GAP_RANGE: (u16, u16) = (10, 300);
-/// The choices for how many days before a test its card shows on Home: 1 and 3 days, then 1 to
-/// 4 weeks.
-pub const CT_HOME_LEAD_CHOICES: [u16; 6] = [1, 3, 7, 14, 21, 28];
+/// Fewest and most days before a test that its card can show on Home.
+pub const CT_HOME_LEAD_RANGE: (u16, u16) = (1, 365);
 const NOTIFICATION_PAGE_LABEL: &str = "Notification page";
 const MODULE_ATTENDANCE_LABEL_PREFIX: &str = "Module attendance ";
 
@@ -1362,12 +1361,14 @@ impl AppState {
 
     /// How many days before a common test or exam its card shows on Home.
     pub fn ct_home_lead_days(&self) -> u16 {
-        let days = self.settings.ct_home_lead_days;
-        if CT_HOME_LEAD_CHOICES.contains(&days) { days } else { CT_HOME_LEAD_CHOICES[2] }
+        self.settings
+            .ct_home_lead_days
+            .clamp(CT_HOME_LEAD_RANGE.0, CT_HOME_LEAD_RANGE.1)
     }
 
     pub fn set_ct_home_lead_days(&mut self, days: u16) {
-        if !CT_HOME_LEAD_CHOICES.contains(&days) || self.settings.ct_home_lead_days == days {
+        let days = days.clamp(CT_HOME_LEAD_RANGE.0, CT_HOME_LEAD_RANGE.1);
+        if self.settings.ct_home_lead_days == days {
             return;
         }
         self.settings.ct_home_lead_days = days;
@@ -1384,6 +1385,19 @@ impl AppState {
             return;
         }
         self.settings.show_tentative_exams = show;
+        self.persist_settings();
+    }
+
+    /// Whether the campus map hands directions to Google Maps instead of Apple Maps.
+    pub fn map_use_google(&self) -> bool {
+        self.settings.map_use_google
+    }
+
+    pub fn set_map_use_google(&mut self, google: bool) {
+        if self.settings.map_use_google == google {
+            return;
+        }
+        self.settings.map_use_google = google;
         self.persist_settings();
     }
 
@@ -7903,11 +7917,18 @@ mod tests {
         assert_eq!(state.haptic_pair_gap_ms(), HAPTIC_PAIR_GAP_RANGE.1);
         state.set_haptic_pair_gap_ms(40);
         assert_eq!(state.haptic_pair_gap_ms(), 40);
-        // Only the offered lead times are taken.
+        // Any whole number of days, held to 1 to 365.
         state.set_ct_home_lead_days(14);
         assert_eq!(state.ct_home_lead_days(), 14);
         state.set_ct_home_lead_days(5);
-        assert_eq!(state.ct_home_lead_days(), 14);
+        assert_eq!(state.ct_home_lead_days(), 5);
+        state.set_ct_home_lead_days(0);
+        assert_eq!(state.ct_home_lead_days(), 1);
+        state.set_ct_home_lead_days(1000);
+        assert_eq!(state.ct_home_lead_days(), 365);
+        assert!(!state.map_use_google());
+        state.set_map_use_google(true);
+        assert!(state.map_use_google());
         state.set_show_tentative_exams(false);
         assert!(!state.show_tentative_exams());
         state.set_map_default_mode(1);

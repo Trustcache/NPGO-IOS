@@ -619,6 +619,9 @@ private enum SettingsRowKind {
     /// `unit` follows the number ("%", " ms"); `step` is how far one notch is; `ticks` says whether
     /// each notch clicks; `test` plays the QR hold's two clicks when the finger lets go.
     case slider(key: String, title: String, minKey: String, maxKey: String, unit: String, step: Int, ticks: Bool, test: Bool)
+    /// A row that opens a pop-up menu of day counts (the presets, then "Custom…" which asks for a
+    /// number). The value is a whole number of days.
+    case daysMenu(key: String, title: String, presets: [Int])
     case themes
     case picture(title: String, remove: Bool)
     case text(key: String, title: String, placeholder: String)
@@ -642,9 +645,10 @@ private struct SettingsSection {
     let rows: [SettingsRow]
 }
 
-/// The choices for how long before a test its card shows on Home, in the order Rust lists them.
-private let ctLeadShort = ["1 d", "3 d", "1 w", "2 w", "3 w", "4 w"]
-private let ctLeadWords = ["1 day", "3 days", "1 week", "2 weeks", "3 weeks", "4 weeks"]
+/// "1 day", "7 days".
+private func dayWord(_ days: Int) -> String {
+    days == 1 ? "1 day" : "\(days) days"
+}
 
 private enum SettingsPage {
     case main
@@ -653,8 +657,7 @@ private enum SettingsPage {
 
 private func buildSettingsSections(_ values: NativeSettingsValues, page: SettingsPage = .main) -> [SettingsSection] {
     let storage = values.string("storage_dir")
-    let leadIndex = min(max(values.int("ct_home_lead", 2), 0), ctLeadWords.count - 1)
-    let leadWords = ctLeadWords[leadIndex]
+    let leadDays = dayWord(max(values.int("ct_home_lead", 7), 1))
     if page == .developer {
         return [
             SettingsSection(
@@ -720,13 +723,16 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
         ),
         SettingsSection(
             id: "ct_home", header: nil,
-            footer: "A common test or exam card shows on Home " + leadWords + " before the test.",
-            rows: [SettingsRow(id: "ct_home_lead", kind: .segmented(key: "ct_home_lead", title: "Show CT on Home", options: ctLeadShort))]
+            footer: "A CT/Exam Card will appear on your home tab " + leadDays + " before your CT/Exam.",
+            rows: [SettingsRow(id: "ct_home_lead", kind: .daysMenu(key: "ct_home_lead", title: "Exam Timetable Visibility", presets: [1, 3, 7]))]
         ),
         SettingsSection(
             id: "map_mode", header: nil,
-            footer: "At NP the Campus Map shows the walking route. Anywhere else it starts with this.",
-            rows: [SettingsRow(id: "map_default_mode", kind: .segmented(key: "map_default_mode", title: "Campus Map away from NP", options: ["Car", "Bus / MRT"]))]
+            footer: "At NP, the Campus Map shows the walking route. Elsewhere, it will show your preferred Travel Method.",
+            rows: [
+                SettingsRow(id: "map_default_mode", kind: .segmented(key: "map_default_mode", title: "Campus Map Preferences", options: ["Driving", "Public Transport"])),
+                SettingsRow(id: "map_google", kind: .toggle(key: "map_google", title: "Open Directions in Google Maps")),
+            ]
         ),
         SettingsSection(id: "security", header: "Security", footer: "Ask for biometrics (or your passcode) every time you open NP Stop!", rows: [
             SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Biometrics")),
@@ -778,6 +784,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         tableView.register(SettingsSegmentedCell.self, forCellReuseIdentifier: "segmented")
         tableView.register(SettingsSliderCell.self, forCellReuseIdentifier: "slider")
         tableView.register(SettingsValueCell.self, forCellReuseIdentifier: "value")
+        tableView.register(SettingsMenuCell.self, forCellReuseIdentifier: "menu")
         tableView.register(SettingsActionCell.self, forCellReuseIdentifier: "action")
         tableView.register(SettingsTextCell.self, forCellReuseIdentifier: "text")
         tableView.register(SettingsPreviewCell.self, forCellReuseIdentifier: "preview")
@@ -942,6 +949,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .toggle: identifier = "toggle"
         case .segmented: identifier = "segmented"
         case .slider: identifier = "slider"
+        case .daysMenu: identifier = "menu"
         case .preview: identifier = "preview"
         case .themes, .info, .picture, .page: identifier = "value"
         case .text: identifier = "text"
@@ -954,6 +962,49 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
 
     /// Where the line between two rows starts (the same on every row, whatever it shows).
     private static let rowSeparatorInset = UIEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
+
+    /// "Custom…": a small pop-up with a number pad for how many days, and Save.
+    private func askForCustomDays(key: String, current: Int) {
+        let alert = UIAlertController(
+            title: "Custom Days",
+            message: "Show the CT/Exam card on your home tab this many days before your CT/Exam (1 to 365).",
+            preferredStyle: .alert
+        )
+        alert.addTextField { field in
+            field.keyboardType = .numberPad
+            field.placeholder = "Days"
+            field.text = String(current)
+            field.clearButtonMode = .never
+        }
+        let putKeyboardAway = { [weak self, weak alert] in
+            alert?.textFields?.first?.resignFirstResponder()
+            self?.view.window?.endEditing(true)
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+        }
+        let save = UIAlertAction(title: "Save", style: .default) { [weak self, weak alert] _ in
+            putKeyboardAway()
+            let text = alert?.textFields?.first?.text ?? ""
+            guard let days = Int(text.trimmingCharacters(in: .whitespaces)), days >= 1 else { return }
+            let held = min(days, 365)
+            self?.values.set(key, held)
+            NativeSettings.shared.change(key, String(held))
+            Haptics.light()
+        }
+        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in putKeyboardAway() })
+        alert.addAction(save)
+        alert.preferredAction = save
+        // Save is only on for a whole number of days.
+        if let field = alert.textFields?.first {
+            field.addAction(
+                UIAction { [weak field] _ in
+                    let text = field?.text ?? ""
+                    save.isEnabled = Int(text.trimmingCharacters(in: .whitespaces)).map { $0 >= 1 } ?? false
+                },
+                for: .editingChanged
+            )
+        }
+        present(alert, animated: true)
+    }
 
     private func configure(_ cell: UITableViewCell, with row: SettingsRow) {
         let theme = NativeSettings.shared.theme
@@ -1012,6 +1063,31 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
                 }
                 self?.refreshPreview()
             }
+        case let .daysMenu(key, title, presets):
+            guard let cell = cell as? SettingsMenuCell else { return }
+            let days = max(values.int(key, 7), 1)
+            cell.textLabel?.text = title
+            cell.textLabel?.textColor = .label
+            cell.detailTextLabel?.text = dayWord(days)
+            cell.imageView?.image = nil
+            cell.separatorInset = Self.rowSeparatorInset
+            var actions: [UIAction] = presets.map { preset in
+                UIAction(title: dayWord(preset), state: days == preset ? .on : .off) { [weak self] _ in
+                    Haptics.selection()
+                    self?.values.set(key, preset)
+                    NativeSettings.shared.change(key, String(preset))
+                }
+            }
+            actions.append(
+                UIAction(
+                    title: "Custom…", image: UIImage(systemName: "pencil"),
+                    state: presets.contains(days) ? .off : .on
+                ) { [weak self] _ in
+                    // The menu has to be gone before the alert comes up.
+                    DispatchQueue.main.async { self?.askForCustomDays(key: key, current: days) }
+                }
+            )
+            cell.setMenu(UIMenu(children: actions))
         case .preview:
             guard let cell = cell as? SettingsPreviewCell else { return }
             previewView = cell.preview
@@ -1295,6 +1371,39 @@ final class SettingsPreviewCell: UITableViewCell {
             x: (contentView.bounds.width - (screenWidth + 10)) / 2, y: 12,
             width: screenWidth + 10, height: height
         )
+    }
+}
+
+/// A title with its current value and up/down chevrons at the right; a tap opens a pop-up menu
+/// (the system's own, anchored to the row).
+final class SettingsMenuCell: UITableViewCell {
+    private let button = UIButton(type: .system)
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: .value1, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+        let chevrons = UIImageView(image: UIImage(systemName: "chevron.up.chevron.down"))
+        chevrons.tintColor = .tertiaryLabel
+        chevrons.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        chevrons.sizeToFit()
+        accessoryView = chevrons
+        button.showsMenuAsPrimaryAction = true
+        button.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(button)
+        NSLayoutConstraint.activate([
+            button.topAnchor.constraint(equalTo: contentView.topAnchor),
+            button.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            button.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            button.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) is not used")
+    }
+
+    func setMenu(_ menu: UIMenu) {
+        button.menu = menu
     }
 }
 

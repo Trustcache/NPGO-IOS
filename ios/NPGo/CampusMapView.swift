@@ -175,6 +175,8 @@ enum CampusPrefs {
     }
 
     static var defaultMode: Away = .car
+    /// Hand directions to Google Maps instead of Apple Maps.
+    static var useGoogle = false
 }
 
 /// How far from the middle of the campus still counts as being at Ngee Ann, in metres.
@@ -231,7 +233,13 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     private let swapButton = UIButton(type: .system)
     private let routeClose = UIButton(type: .system)
     private let summaryLabel = UILabel()
-    private let modeControl = UISegmentedControl(items: ["Walk", "Car", "Bus / MRT"])
+    /// Car, walking and public transport, as symbols in the order Apple Maps uses.
+    private let modeControl = UISegmentedControl(items: [
+        UIImage(systemName: "car.fill") as Any,
+        UIImage(systemName: "figure.walk") as Any,
+        UIImage(systemName: "bus.fill") as Any,
+    ])
+    private static let modeOrder: [TravelMode] = [.car, .walk, .transit]
 
     private var searchTrailingFull: NSLayoutConstraint!
     private var searchTrailingShort: NSLayoutConstraint!
@@ -257,7 +265,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     /// Set once the student taps a mode: from then on the map stops choosing for them.
     private var modeChosen = false
     /// The two ends of the bus / MRT plan on show, for the tap that opens it in Apple Maps.
-    private var transitEnds: (start: CLLocationCoordinate2D, end: CLLocationCoordinate2D)?
+    private var directionsEnds: (start: CLLocationCoordinate2D, end: CLLocationCoordinate2D)?
 
     private var places: [CampusPlace] = []
     private var loadFailed = false
@@ -501,7 +509,8 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         summaryLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(summaryTapped)))
 
         modeControl.translatesAutoresizingMaskIntoConstraints = false
-        modeControl.selectedSegmentIndex = TravelMode.walk.rawValue
+        modeControl.selectedSegmentIndex = UISegmentedControl.noSegment
+        modeControl.accessibilityLabel = "Travel mode: driving, walking or public transport"
         modeControl.addTarget(self, action: #selector(modeChanged), for: .valueChanged)
 
         let lineA = separator()
@@ -1211,7 +1220,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         routeTask = nil
         transitDirections?.cancel()
         transitDirections = nil
-        transitEnds = nil
+        directionsEnds = nil
         routeToken += 1
         routePending = false
         webView.evaluateJavaScript("window.npClearRoute && window.npClearRoute()", completionHandler: nil)
@@ -1247,30 +1256,63 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         return CampusPrefs.defaultMode == .transit ? .transit : .car
     }
 
+    /// The segment a mode sits in (none while the map is still waiting to know where the student is).
+    private func syncModeControl(waiting: Bool) {
+        let index = waiting && !modeChosen
+            ? UISegmentedControl.noSegment
+            : (CampusMapViewController.modeOrder.firstIndex(of: travelMode) ?? UISegmentedControl.noSegment)
+        if modeControl.selectedSegmentIndex != index {
+            modeControl.selectedSegmentIndex = index
+        }
+    }
+
     @objc private func modeChanged() {
-        guard let mode = TravelMode(rawValue: modeControl.selectedSegmentIndex), mode != travelMode else { return }
+        let index = modeControl.selectedSegmentIndex
+        guard index >= 0, index < CampusMapViewController.modeOrder.count else { return }
+        let mode = CampusMapViewController.modeOrder[index]
+        guard mode != travelMode || !modeChosen else { return }
         Haptics.selection()
         modeChosen = true
         travelMode = mode
         requestRoute()
     }
 
-    /// A tap on the bus / MRT line opens the whole plan, stop by stop, in Apple Maps.
+    /// A tap on the route line (car and public transport) opens turn-by-turn directions for the
+    /// same trip in Apple Maps, or in Google Maps when Settings says so.
     @objc private func summaryTapped() {
-        guard travelMode == .transit, let ends = transitEnds else { return }
+        guard travelMode != .walk, let ends = directionsEnds else { return }
         Haptics.light()
-        let source = routeFrom.place == nil
+        let fromHere = routeFrom.place == nil
+        if CampusPrefs.useGoogle {
+            openInGoogleMaps(start: fromHere ? nil : ends.start, end: ends.end)
+            return
+        }
+        let source = fromHere
             ? MKMapItem.forCurrentLocation()
             : MKMapItem(placemark: MKPlacemark(coordinate: ends.start))
-        if routeFrom.place != nil {
+        if !fromHere {
             source.name = routeFrom.title
         }
         let destination = MKMapItem(placemark: MKPlacemark(coordinate: ends.end))
         destination.name = routeTo?.title
-        MKMapItem.openMaps(
-            with: [source, destination],
-            launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeTransit]
-        )
+        let directionsMode = travelMode == .car ? MKLaunchOptionsDirectionsModeDriving : MKLaunchOptionsDirectionsModeTransit
+        MKMapItem.openMaps(with: [source, destination], launchOptions: [MKLaunchOptionsDirectionsModeKey: directionsMode])
+    }
+
+    /// Google Maps' web link: it opens the Google Maps app when that is installed, else the site.
+    /// With no start, Google starts from where the phone is.
+    private func openInGoogleMaps(start: CLLocationCoordinate2D?, end: CLLocationCoordinate2D) {
+        var items = [URLQueryItem(name: "api", value: "1")]
+        if let start {
+            items.append(URLQueryItem(name: "origin", value: String(format: "%.6f,%.6f", start.latitude, start.longitude)))
+        }
+        items.append(URLQueryItem(name: "destination", value: String(format: "%.6f,%.6f", end.latitude, end.longitude)))
+        items.append(URLQueryItem(name: "travelmode", value: travelMode == .car ? "driving" : "transit"))
+        var parts = URLComponents(string: "https://www.google.com/maps/dir/")
+        parts?.queryItems = items
+        if let url = parts?.url {
+            UIApplication.shared.open(url)
+        }
     }
 
     private func requestRoute() {
@@ -1278,7 +1320,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         routeTask = nil
         transitDirections?.cancel()
         transitDirections = nil
-        transitEnds = nil
+        directionsEnds = nil
         summaryLabel.isUserInteractionEnabled = false
         routeToken += 1
         let token = routeToken
@@ -1286,20 +1328,21 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         if !modeChosen {
             travelMode = autoMode()
         }
-        if modeControl.selectedSegmentIndex != travelMode.rawValue {
-            modeControl.selectedSegmentIndex = travelMode.rawValue
-        }
         guard let to = routeTo else {
+            syncModeControl(waiting: false)
             routePending = false
             setSummary("Choose where you are going.")
             return
         }
         guard let start = coordinate(of: routeFrom), let end = coordinate(of: to) else {
             routePending = true
+            // Which way to go is not known until we know where the student is.
+            syncModeControl(waiting: true)
             setSummary("Waiting for your location…")
             return
         }
         routePending = false
+        syncModeControl(waiting: false)
         let apart = CLLocation(latitude: start.latitude, longitude: start.longitude)
             .distance(from: CLLocation(latitude: end.latitude, longitude: end.longitude))
         if apart < 8 {
@@ -1410,8 +1453,8 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             }
         }
         setSummary(describe(meters: meters, seconds: seconds, estimate: estimate, mode: mode))
-        if mode == .transit {
-            transitEnds = (start, end)
+        if mode != .walk {
+            directionsEnds = (start, end)
             summaryLabel.isUserInteractionEnabled = true
         }
 
@@ -1444,10 +1487,12 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         case .walk:
             return estimate ? "About \(time) · \(distance) · straight line" : "\(time) walk · \(distance)"
         case .car:
-            return estimate ? "About \(time) · \(distance) · straight line" : "\(time) drive · \(distance)"
+            return estimate
+                ? "About \(time) · \(distance) · Tap for Directions"
+                : "\(time) drive · \(distance) · Tap for Directions"
         case .transit:
             let lead = estimate ? "About \(time)" : "\(time)"
-            return "\(lead) by bus / MRT · \(distance) · tap for steps"
+            return "\(lead) by bus / MRT · \(distance) · Tap for Directions"
         }
     }
 
