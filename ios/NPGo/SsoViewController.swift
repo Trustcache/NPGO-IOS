@@ -577,7 +577,7 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
             errorLabel.text = "The school's site returned an error. Trying again (\(siteErrorRetries)/3)…"
             errorLabel.isHidden = false
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
             guard let self, !self.destroyed, !self.delivered else { return }
             clearAllNpgoSiteDataAsync { [weak self] in
                 guard let self, !self.destroyed, !self.delivered, let url = URL(string: self.initialUrl) else { return }
@@ -869,7 +869,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
         }
         siteErrorRetries += 1
         leftSite = false
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
             guard let self, !self.done else { return }
             clearAllNpgoSiteDataAsync { [weak self] in
                 guard let self, !self.done, let url = URL(string: self.initialUrl) else { return }
@@ -951,7 +951,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
                     greetingReady = (!webView.isLoading && waited >= 5) || waited >= 15
                 }
                 let proven = greetingReady
-                    || (fresh && probe.name == nil && self.leftSite && attempt >= 45 && !webView.isLoading)
+                    || (fresh && probe.name == nil && self.leftSite && attempt >= 30 && !webView.isLoading)
                 if urlIsLogin || probe.loginPrompt {
                     self.autoClickLogin()
                     return

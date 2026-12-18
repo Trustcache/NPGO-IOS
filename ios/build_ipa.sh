@@ -6,7 +6,7 @@ IOS_DIR="$ROOT_DIR/ios"
 BUILD_DIR="$IOS_DIR/build"
 DERIVED_DIR="$BUILD_DIR/DerivedData"
 PAYLOAD_DIR="$BUILD_DIR/Payload"
-IPA_PATH="$BUILD_DIR/NPGo-unsigned.ipa"
+IPA_PATH="$BUILD_DIR/NPStop!.ipa"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "Error: Building an iOS .ipa requires macOS with Xcode installed." >&2
