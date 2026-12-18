@@ -456,7 +456,7 @@ fn tests_panel(ui: &mut Ui, state: &mut AppState) {
             ui.set_min_width(ui.available_width());
             if loading {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0).color(theme::primary()));
+                    crate::loaders::spinner(ui, 14.0, theme::primary());
                     ui.add_space(6.0);
                     widgets::caption(ui, "Loading CT & Exam schedules…");
                 });
@@ -1341,7 +1341,7 @@ fn teacher_section(
     match state {
         ClassDetailsState::Pending => {
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0).color(theme::primary()));
+                crate::loaders::spinner(ui, 14.0, theme::primary());
                 ui.add_space(6.0);
                 widgets::caption(ui, "Loading teacher details…");
             });

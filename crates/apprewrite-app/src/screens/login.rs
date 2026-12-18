@@ -116,7 +116,7 @@ fn sign_in_card(ui: &mut egui::Ui, state: &mut AppState) {
         if state.background_sign_in() || state.sso_pending() {
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(18.0));
+                crate::loaders::spinner(ui, 18.0, theme::primary_text());
                 ui.label(
                     RichText::new(if state.background_sign_in() {
                         state.login_form().message.as_str()

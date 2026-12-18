@@ -63,7 +63,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     ui.add_space(48.0);
     ui.vertical_centered(|ui| {
         if busy {
-            ui.add(egui::Spinner::new().size(34.0).color(theme::primary()));
+            crate::loaders::spinner(ui, 34.0, theme::primary());
             ui.add_space(14.0);
             ui.label(
                 RichText::new("Checking you in…")
