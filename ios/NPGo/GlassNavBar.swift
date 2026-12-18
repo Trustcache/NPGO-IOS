@@ -292,7 +292,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
             let slot = min(max(Int(x / view.bounds.width * CGFloat(items.count)), 0), items.count - 1)
             guard slot == GlassNavBar.modulesIndex else { return }
             holdActive = true
-            Haptics.light()
+            Haptics.pressDown()
             // The same request a widget's Scan button makes: the app opens the scanner as soon
             // as it is signed in.
             npgo_ios_on_open_url("com.apprewrite.npgo://scan")
@@ -300,6 +300,8 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
             if holdActive {
                 holdActive = false
                 holdEndedAt = CACurrentMediaTime()
+                // The second click of the press: the finger lets go.
+                Haptics.pressUp()
             }
         default:
             break

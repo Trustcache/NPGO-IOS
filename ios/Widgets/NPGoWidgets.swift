@@ -129,6 +129,14 @@ struct NPProvider: TimelineProvider {
         if let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)) {
             moments.insert(midnight)
         }
+        // When the holidays are nearly over the next class appears: two days before, at midnight.
+        if let next = lessons.first(where: { $0.end > now }), next.start > now {
+            let calendar = Calendar.current
+            if let appears = calendar.date(byAdding: .day, value: -2, to: calendar.startOfDay(for: next.start)),
+               appears > now {
+                moments.insert(appears)
+            }
+        }
         let entries = moments.sorted().prefix(40).map { NPEntry(date: $0, snapshot: snapshot, lessons: lessons) }
         completion(Timeline(entries: Array(entries), policy: .after(now.addingTimeInterval(2 * 3600))))
     }
@@ -154,9 +162,45 @@ extension NPEntry {
     /// Shown when the widget has nothing to draw: why.
     var problem: String? { snapshot == nil ? NPGoShared.problem : nil }
 
-    /// The class on now, or else the next one (tests and exams count).
+    /// The class on now, or else the next one (tests and exams count). Over the holidays the next
+    /// class can be weeks away: it only appears two days before it, not for the whole break.
     var upcoming: Lesson? {
-        lessons.first { $0.end > date }
+        guard let next = lessons.first(where: { $0.end > date }) else { return nil }
+        return NPEntry.isNear(next, now: date) ? next : nil
+    }
+
+    /// The next class when it is still too far away to show (the school holidays).
+    var holidayReturn: Lesson? {
+        guard let next = lessons.first(where: { $0.end > date }), !NPEntry.isNear(next, now: date) else { return nil }
+        return next
+    }
+
+    /// On now, within two days, or the Monday after a weekend (shown from the Friday).
+    static func isNear(_ lesson: Lesson, now: Date) -> Bool {
+        if lesson.start <= now { return true }
+        let calendar = Calendar.current
+        let days = calendar.dateComponents(
+            [.day], from: calendar.startOfDay(for: now), to: calendar.startOfDay(for: lesson.start)
+        ).day ?? 0
+        if days <= 2 { return true }
+        return days == 3 && calendar.component(.weekday, from: now) == 6
+    }
+
+    /// The title and line shown when there is no class to show.
+    var emptyTitle: String {
+        if !signedIn { return "NPGo" }
+        return holidayReturn == nil ? "No more classes" : "Holidays"
+    }
+
+    func emptyDetail(long: Bool) -> String {
+        if let problem { return problem }
+        if !signedIn { return long ? "Open the app to sign in and sync your timetable." : "Open the app to sign in" }
+        if let back = holidayReturn {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "EEE d MMM"
+            return "Classes resume " + formatter.string(from: back.start)
+        }
+        return long ? "Nothing coming up. Enjoy the free time." : "Enjoy the free time"
     }
 
     var isNow: Bool {
@@ -285,10 +329,10 @@ struct NextView: View {
                         .lineLimit(1)
                 }
             } else {
-                Text(entry.signedIn ? "No more classes" : "NPGo")
+                Text(entry.emptyTitle)
                     .font(.system(size: 15, weight: .bold))
                     .widgetAccentable()
-                Text(entry.problem ?? (entry.signedIn ? "Enjoy the free time" : "Open the app to sign in"))
+                Text(entry.emptyDetail(long: false))
                     .font(.system(size: 12))
                     .foregroundStyle(.secondary)
             }
@@ -358,10 +402,10 @@ struct NextView: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(entry.signedIn ? "No more classes" : "NPGo")
+                    Text(entry.emptyTitle)
                         .font(.system(size: 21, weight: .bold))
                         .foregroundStyle(.white)
-                    Text(entry.problem ?? (entry.signedIn ? "Nothing coming up. Enjoy the free time." : "Open the app to sign in and sync your timetable."))
+                    Text(entry.emptyDetail(long: true))
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.78))
                     Spacer(minLength: 0)

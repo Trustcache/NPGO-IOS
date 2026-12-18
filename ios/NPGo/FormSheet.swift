@@ -258,6 +258,9 @@ final class FormSheet: NSObject, UIAdaptivePresentationControllerDelegate, UINav
         let theme = NativeSettings.shared.theme
         nav?.overrideUserInterfaceStyle = theme.dark ? .dark : .light
         nav?.view.tintColor = theme.primary
+        // An opaque background in the app's colours: the sheet no longer turns to glass (and its
+        // text no longer changes colour) as it is dragged between its two heights.
+        nav?.view.backgroundColor = theme.background
         for page in pages {
             page.applyStyle()
         }
@@ -387,6 +390,12 @@ final class FormPageViewController: UITableViewController {
     func applyStyle() {
         let theme = NativeSettings.shared.theme
         view.tintColor = theme.primary
+        view.backgroundColor = theme.background
+        tableView.backgroundColor = theme.background
+        tableView.separatorColor = theme.divider
+        for cell in tableView.visibleCells where !(cell is FormNoteCell) {
+            cell.backgroundColor = theme.surface
+        }
     }
 
     private func applyBarItems() {
@@ -516,6 +525,7 @@ final class FormPageViewController: UITableViewController {
             cell = makeCell(kind: row.kind, reuse: reuse)
         }
         (cell as? FormCell)?.configure(row, page: self)
+        cell.backgroundColor = (cell is FormNoteCell) ? .clear : NativeSettings.shared.theme.surface
         return cell
     }
 

@@ -27,6 +27,21 @@ enum Haptics {
         selectionGenerator.prepare()
     }
 
+    /// The "down" of a button that is held: a full click as the finger goes in.
+    static func pressDown() {
+        guard enabled else { return }
+        lightGenerator.impactOccurred(intensity: min(intensity * 1.15, 1))
+        lightGenerator.prepare()
+    }
+
+    /// The "up" of a held button: a second, lighter click as the finger comes off, so a hold feels
+    /// like pressing a physical button, with its two clicks.
+    static func pressUp() {
+        guard enabled else { return }
+        selectionGenerator.impactOccurred(intensity: intensity * 0.6)
+        selectionGenerator.prepare()
+    }
+
     /// A tap: buttons and the end of a swipe.
     static func light() {
         guard enabled else { return }

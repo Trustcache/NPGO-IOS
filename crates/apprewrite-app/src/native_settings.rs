@@ -86,7 +86,7 @@ fn over(color: egui::Color32, under: egui::Color32) -> egui::Color32 {
     )
 }
 
-fn style_now() -> NativeSettingsStyle {
+pub(crate) fn style_now() -> NativeSettingsStyle {
     let background = theme::background();
     NativeSettingsStyle {
         dark: theme::is_dark(),
@@ -446,7 +446,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.2.15");
+        assert_eq!(display_version(), "4.2.16");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");

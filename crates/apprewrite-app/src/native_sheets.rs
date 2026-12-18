@@ -452,6 +452,7 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) -> bool {
 pub struct NativeSheets {
     open: bool,
     last_json: String,
+    last_style: Option<apprewrite_platform::NativeSettingsStyle>,
 }
 
 impl NativeSheets {
@@ -465,6 +466,14 @@ impl NativeSheets {
         }
         match snapshot(state) {
             Some(json) => {
+                // The sheet takes the app's colours and light or dark, including a theme that
+                // follows the system: without this it used the defaults until Settings had been
+                // opened once (a light sheet over a dark app).
+                let style = crate::native_settings::style_now();
+                if self.last_style != Some(style) {
+                    apprewrite_platform::set_native_settings_style(style);
+                    self.last_style = Some(style);
+                }
                 if !self.open {
                     apprewrite_platform::open_native_sheet(&json);
                     self.open = true;
