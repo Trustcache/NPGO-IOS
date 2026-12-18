@@ -46,7 +46,10 @@ fn class_row(class: &UiClass, expected: bool, test: bool) -> Value {
 
 /// The snapshot for `today`, as JSON text.
 pub fn build(state: &AppState, today: NaiveDate) -> String {
-    let classes = crate::screens::held_classes(state);
+    // While "Show CT Timetable" is on only the common tests and exams are shown, as in the
+    // Timetable itself: the widgets list no ordinary classes at all.
+    let ct_only = state.ct_only();
+    let classes = if ct_only { Vec::new() } else { crate::screens::held_classes(state) };
     let tests: Vec<UiClass> = state
         .timetable_tests()
         .map(|list| {
@@ -138,6 +141,18 @@ mod tests {
         // The calendar widget draws the whole month, so the blue days start on the 1st.
         let first_blue = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         assert!(first_blue <= today);
+    }
+
+    #[test]
+    fn only_tests_and_exams_are_listed_while_the_ct_timetable_is_on() {
+        let today = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+        let mut state = state();
+        state.set_ct_only(true);
+        let value: Value = serde_json::from_str(&build(&state, today)).unwrap();
+        assert!(
+            value["classes"].as_array().unwrap().iter().all(|row| row["t"] == 1),
+            "no ordinary class may reach the widgets in CT mode"
+        );
     }
 
     #[test]
