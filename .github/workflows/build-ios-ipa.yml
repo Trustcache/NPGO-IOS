@@ -42,9 +42,9 @@ jobs:
           chmod +x ios/build_ipa.sh
           ./ios/build_ipa.sh
 
-      - name: Upload NPStop! IPA artifact
+      - name: Upload NpStop!-Unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: "NPStop!"
-          path: "ios/build/NPStop!.ipa"
+          name: "NpStop!-Unsigned"
+          path: "ios/build/NpStop!-Unsigned.ipa"
           if-no-files-found: error

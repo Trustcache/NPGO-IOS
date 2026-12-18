@@ -34,11 +34,11 @@ enum Haptics {
         lightGenerator.prepare()
     }
 
-    /// The "up" of a held button: a second, lighter click as the finger comes off, so a hold feels
+    /// The "up" of a held button: a second crisp click right after the first, so a hold feels
     /// like pressing a physical button, with its two clicks.
     static func pressUp() {
         guard enabled else { return }
-        selectionGenerator.impactOccurred(intensity: intensity * 0.6)
+        selectionGenerator.impactOccurred(intensity: min(intensity * 1.05, 1))
         selectionGenerator.prepare()
     }
 

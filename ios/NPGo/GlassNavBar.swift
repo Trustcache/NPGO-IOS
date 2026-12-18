@@ -234,7 +234,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
         dragHaptics = DragHaptics(on: view) { [weak self] in self?.items.count ?? 0 }
         // Press and hold Modules: the QR scanner opens (a hidden shortcut, so the bar stays clean).
         let hold = UILongPressGestureRecognizer(target: self, action: #selector(modulesHeld(_:)))
-        hold.minimumPressDuration = 0.5
+        hold.minimumPressDuration = 0.4
         hold.allowableMovement = 12
         hold.cancelsTouchesInView = false
         hold.delaysTouchesBegan = false
@@ -292,7 +292,10 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
             let slot = min(max(Int(x / view.bounds.width * CGFloat(items.count)), 0), items.count - 1)
             guard slot == GlassNavBar.modulesIndex else { return }
             holdActive = true
+            // Two crisp clicks close together, like a physical button going down and coming up,
+            // at the moment the hold is recognised (not when the finger finally lifts).
             Haptics.pressDown()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.055) { Haptics.pressUp() }
             // The same request a widget's Scan button makes: the app opens the scanner as soon
             // as it is signed in.
             npgo_ios_on_open_url("com.apprewrite.npgo://scan")
@@ -300,8 +303,6 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
             if holdActive {
                 holdActive = false
                 holdEndedAt = CACurrentMediaTime()
-                // The second click of the press: the finger lets go.
-                Haptics.pressUp()
             }
         default:
             break

@@ -7,8 +7,8 @@ This folder contains the native UIKit / WebKit / AVFoundation / UserNotification
 1. Push the `npgorust-ios` directory as the root of a GitHub repository.
 2. Open the **Actions** tab in your GitHub repository and select **Build iOS IPA** (runs on `macos-latest`).
 3. Click **Run workflow** (or push to `main`/`master`).
-4. When the workflow finishes, download **`NPStop!`** from **Artifacts** and unzip it to get `NPStop!.ipa`.
-5. Sideload `NPStop!.ipa` onto your iPhone/iPad using **SideStore**, **AltStore**, **Sideloadly**, or **TrollStore**.
+4. When the workflow finishes, download **`NpStop!-Unsigned`** from **Artifacts** and unzip it to get `NpStop!-Unsigned.ipa`.
+5. Sideload `NpStop!-Unsigned.ipa` onto your iPhone/iPad using **SideStore**, **AltStore**, **Sideloadly**, or **TrollStore**.
 
 ## Option B: Build locally on macOS
 
@@ -28,7 +28,7 @@ chmod +x ios/build_ipa.sh
 The script compiles `libapprewrite_app.a` for `aarch64-apple-ios`, generates `ios/NPGo.xcodeproj`, builds `NPGo.app` unsigned, and outputs:
 
 ```
-ios/build/NPStop!.ipa
+ios/build/NpStop!-Unsigned.ipa
 ```
 
-Then install `ios/build/NPStop!.ipa` using your preferred sideloading tool (SideStore, AltStore, Sideloadly, or TrollStore).
+Then install `ios/build/NpStop!-Unsigned.ipa` using your preferred sideloading tool (SideStore, AltStore, Sideloadly, or TrollStore).
