@@ -543,6 +543,10 @@ fn paint_cross(painter: &egui::Painter, rect: Rect, color: Color32, width: f32) 
 }
 
 fn remark_modal(ui: &mut Ui, state: &mut AppState) {
+    // On iPhone this is a real iOS sheet (see `native_sheets`), not drawn here.
+    if apprewrite_platform::HAS_NATIVE_NAV {
+        return;
+    }
     if !state.attendance_remark_open() {
         return;
     }

@@ -67,7 +67,7 @@ public func npgo_ios_native_settings_style(
     nativeSettingsOnMain { NativeSettings.shared.apply(style: style) }
 }
 
-private func nativeSettingsOnMain(_ block: @escaping () -> Void) {
+func nativeSettingsOnMain(_ block: @escaping () -> Void) {
     if Thread.isMainThread {
         block()
     } else {
@@ -167,6 +167,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     func apply(style: NativeSettingsTheme) {
         theme = style
         NotificationsSheet.shared.applyStyle()
+        FormSheet.shared.applyStyle()
         guard let nav else { return }
         nav.overrideUserInterfaceStyle = style.dark ? .dark : .light
         nav.view.tintColor = style.primary

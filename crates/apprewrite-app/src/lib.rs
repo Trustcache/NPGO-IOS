@@ -13,6 +13,7 @@ pub mod kit;
 pub mod loaders;
 pub mod native_info;
 pub mod native_notifications;
+pub mod native_sheets;
 pub mod native_settings;
 pub mod screens;
 pub mod sheet;

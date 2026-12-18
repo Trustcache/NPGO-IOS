@@ -63,6 +63,9 @@ unsafe extern "C" {
     fn npgo_ios_open_native_settings(json: *const c_char);
     fn npgo_ios_update_native_settings(json: *const c_char);
     fn npgo_ios_close_native_settings();
+    fn npgo_ios_open_native_sheet(json: *const c_char);
+    fn npgo_ios_update_native_sheet(json: *const c_char);
+    fn npgo_ios_close_native_sheet();
     fn npgo_ios_pop_native_settings() -> bool;
     fn npgo_ios_set_native_settings_preview(data: *const u8, len: usize, key: u64);
     fn npgo_ios_native_settings_style(
@@ -923,6 +926,28 @@ pub fn update_native_settings(json: &str) {
         // SAFETY: as above.
         unsafe { npgo_ios_update_native_settings(text.as_ptr()) };
     }
+}
+
+/// Present the app's pop-up sheet (a system sheet) with the given content (JSON).
+pub fn open_native_sheet(json: &str) {
+    if let Ok(text) = CString::new(json) {
+        // SAFETY: the string outlives the call; Swift copies what it keeps.
+        unsafe { npgo_ios_open_native_sheet(text.as_ptr()) };
+    }
+}
+
+/// Replace the content of the pop-up sheet that is showing.
+pub fn update_native_sheet(json: &str) {
+    if let Ok(text) = CString::new(json) {
+        // SAFETY: as above.
+        unsafe { npgo_ios_update_native_sheet(text.as_ptr()) };
+    }
+}
+
+/// Dismiss the pop-up sheet (the app moved on without the student closing it).
+pub fn close_native_sheet() {
+    // SAFETY: no arguments, called on the UI thread.
+    unsafe { npgo_ios_close_native_sheet() };
 }
 
 /// The picture the native Settings preview animates: GIF, PNG or JPEG bytes, and a key that

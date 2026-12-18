@@ -992,6 +992,10 @@ fn sheet_note(ui: &mut Ui, text: &str) {
 const WEEKDAYS: [&str; 5] = ["Mon", "Tue", "Wed", "Thu", "Fri"];
 
 fn add_modal(ui: &mut Ui, state: &mut AppState) {
+    // On iPhone this is a real iOS sheet (see `native_sheets`), not drawn here.
+    if apprewrite_platform::HAS_NATIVE_NAV {
+        return;
+    }
     let ctx = ui.ctx().clone();
     if !state.add_open() {
         sheet::reset(&ctx, "add-class");
@@ -1063,6 +1067,10 @@ fn add_modal(ui: &mut Ui, state: &mut AppState) {
 }
 
 fn export_modal(ui: &mut Ui, state: &mut AppState) {
+    // On iPhone this is a real iOS sheet (see `native_sheets`), not drawn here.
+    if apprewrite_platform::HAS_NATIVE_NAV {
+        return;
+    }
     let ctx = ui.ctx().clone();
     if !state.export_open() {
         sheet::reset(&ctx, "export-timetable");
@@ -1122,6 +1130,10 @@ fn export_modal(ui: &mut Ui, state: &mut AppState) {
 }
 
 fn import_modal(ui: &mut Ui, state: &mut AppState) {
+    // On iPhone this is a real iOS sheet (see `native_sheets`), not drawn here.
+    if apprewrite_platform::HAS_NATIVE_NAV {
+        return;
+    }
     let ctx = ui.ctx().clone();
     if !state.import_open() {
         sheet::reset(&ctx, "import-timetable");
@@ -1171,6 +1183,10 @@ fn import_modal(ui: &mut Ui, state: &mut AppState) {
 }
 
 pub(super) fn detail_modal(ui: &mut Ui, state: &mut AppState) {
+    // On iPhone this is a real iOS sheet (see `native_sheets`), not drawn here.
+    if apprewrite_platform::HAS_NATIVE_NAV {
+        return;
+    }
     let ctx = ui.ctx().clone();
     let Some(class) = state.selected_class().cloned() else {
         sheet::reset(&ctx, "class-details");
@@ -1398,6 +1414,10 @@ fn teacher_section(
 }
 
 fn saved_list_modal(ui: &mut Ui, state: &mut AppState) {
+    // On iPhone this is a real iOS sheet (see `native_sheets`), not drawn here.
+    if apprewrite_platform::HAS_NATIVE_NAV {
+        return;
+    }
     let ctx = ui.ctx().clone();
     if !state.saved_list_open() {
         sheet::reset(&ctx, "saved-timetables");
@@ -1463,6 +1483,10 @@ fn saved_list_modal(ui: &mut Ui, state: &mut AppState) {
 }
 
 fn saved_view_modal(ui: &mut Ui, state: &mut AppState) {
+    // On iPhone this is a real iOS sheet (see `native_sheets`), not drawn here.
+    if apprewrite_platform::HAS_NATIVE_NAV {
+        return;
+    }
     let ctx = ui.ctx().clone();
     let Some(id) = state.saved_view().map(str::to_owned) else {
         sheet::reset(&ctx, "saved-person");

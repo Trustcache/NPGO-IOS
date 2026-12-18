@@ -206,6 +206,9 @@ fn parse_hex_rgb(value: &str) -> Option<u32> {
 /// Apply one change reported by the native screens. Unknown keys and unparsable values are
 /// ignored, so a newer Swift side can never wedge an older Rust side.
 pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
+    if crate::native_sheets::apply_event(state, key, value) {
+        return;
+    }
     if crate::native_notifications::apply_event(state, key, value) {
         return;
     }
@@ -443,7 +446,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.2.13");
+        assert_eq!(display_version(), "4.2.14");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");

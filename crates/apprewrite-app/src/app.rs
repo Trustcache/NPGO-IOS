@@ -102,6 +102,7 @@ pub struct NpgoApp {
     calendar_started: bool,
     /// The native iPhone Settings and Themes screens (iOS only).
     native_settings: crate::native_settings::NativeSettings,
+    native_sheets: crate::native_sheets::NativeSheets,
     /// The widgets' data last handed to the platform, and when it was last compared.
     widget_sent: String,
     widget_checked: Option<std::time::Instant>,
@@ -216,6 +217,7 @@ impl NpgoApp {
             settle_at: None,
             calendar_started: false,
             native_settings: crate::native_settings::NativeSettings::default(),
+            native_sheets: crate::native_sheets::NativeSheets::default(),
             widget_sent: String::new(),
             widget_checked: None,
             scan_wanted_since: None,
@@ -1256,6 +1258,7 @@ impl eframe::App for NpgoApp {
         // The native Settings screens report their changes and are opened or closed to match
         // the app's screen, before anything below reads it.
         self.native_settings.sync(&mut self.state, ui.ctx());
+        self.native_sheets.sync(&mut self.state, ui.ctx());
         self.class_countdown(ui.ctx());
         self.native_settings.sync_library(&self.state);
 

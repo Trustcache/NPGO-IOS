@@ -473,6 +473,7 @@ pub struct SwipeBackEvent {
 pub use ios::{
     close_native_settings, open_native_settings, pop_native_settings, set_native_settings_preview, set_native_settings_style,
     take_native_settings_events, update_native_settings,
+    close_native_sheet, open_native_sheet, update_native_sheet,
     render_symbol, set_glass_behind_clip, set_glass_buttons, set_glass_refraction, set_glass_segments,
     set_glass_switches, set_native_nav, set_swipe_back_enabled, set_sync_present, system_font,
     take_glass_segment_picks, take_glass_switch_changes, take_glass_taps, take_native_nav_tap,
@@ -646,6 +647,16 @@ pub fn update_native_settings(_json: &str) {}
 
 #[cfg(not(target_os = "ios"))]
 pub fn close_native_settings() {}
+
+/// The app's pop-up sheets are drawn by the app itself off iOS.
+#[cfg(not(target_os = "ios"))]
+pub fn open_native_sheet(_json: &str) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn update_native_sheet(_json: &str) {}
+
+#[cfg(not(target_os = "ios"))]
+pub fn close_native_sheet() {}
 
 /// Slide the native Settings screens away to the page they were opened from, as tapping the
 /// current tab does in any iPhone app. False when there is no native stack to slide (or it is
