@@ -266,7 +266,12 @@ struct NextView: View {
     private var rectangular: some View {
         VStack(alignment: .leading, spacing: 1) {
             if let lesson = entry.upcoming {
-                Text("\(entry.isNow ? "NOW" : "NEXT UP") · \(dayWord(lesson, now: entry.date))\(range(lesson))")
+                if lesson.isTest {
+                    Text("CT / EXAM")
+                        .font(.system(size: 15, weight: .heavy))
+                        .lineLimit(1)
+                }
+                Text("\(lesson.isTest ? "" : (entry.isNow ? "NOW" : "NEXT UP") + " · ")\(dayWord(lesson, now: entry.date))\(range(lesson))")
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -295,10 +300,22 @@ struct NextView: View {
         ZStack {
             if let lesson = entry.upcoming {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("\(lesson.isTest ? "CT / EXAM" : (entry.isNow ? "NOW" : "NEXT UP")) · \(dayWord(lesson, now: entry.date))\(range(lesson))")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.78))
-                        .lineLimit(1)
+                    if lesson.isTest {
+                        // A test or exam must stand out: its label is big and heavy.
+                        Text("CT / EXAM")
+                            .font(.system(size: 24, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text("\(dayWord(lesson, now: entry.date))\(range(lesson))")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .lineLimit(1)
+                    } else {
+                        Text("\(entry.isNow ? "NOW" : "NEXT UP") · \(dayWord(lesson, now: entry.date))\(range(lesson))")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.78))
+                            .lineLimit(1)
+                    }
                     Text(lesson.subject)
                         .font(.system(size: 21, weight: .bold))
                         .foregroundStyle(.white)
@@ -323,16 +340,19 @@ struct NextView: View {
                                 .lineLimit(1)
                         }
                         Spacer()
-                        Link(destination: NPGoShared.scanURL) {
-                            HStack(spacing: 5) {
-                                Image(systemName: "qrcode.viewfinder")
-                                Text("Scan")
+                        // Nothing to scan in for a test or exam.
+                        if !lesson.isTest {
+                            Link(destination: NPGoShared.scanURL) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "qrcode.viewfinder")
+                                    Text("Scan")
+                                }
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(.white.opacity(0.22)))
                             }
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(.white.opacity(0.22)))
                         }
                     }
                 }
