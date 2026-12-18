@@ -409,18 +409,21 @@ struct NextView: View {
                         .font(.system(size: 14))
                         .foregroundStyle(.white.opacity(0.78))
                     Spacer(minLength: 0)
-                    HStack {
-                        Spacer()
-                        Link(destination: NPGoShared.scanURL) {
-                            HStack(spacing: 5) {
-                                Image(systemName: "qrcode.viewfinder")
-                                Text("Scan")
+                    // Nothing to scan in for during the holidays.
+                    if entry.holidayReturn == nil {
+                        HStack {
+                            Spacer()
+                            Link(destination: NPGoShared.scanURL) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "qrcode.viewfinder")
+                                    Text("Scan")
+                                }
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(Capsule().fill(.white.opacity(0.22)))
                             }
-                            .font(.system(size: 15, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(Capsule().fill(.white.opacity(0.22)))
                         }
                     }
                 }

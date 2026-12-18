@@ -372,7 +372,7 @@ const AUTO_REFRESH_BACKOFF: [Duration; 4] = [
 const AUTO_REFRESH_CONFIRM: Duration = Duration::from_secs(5);
 /// Longest the experimental direct-SAML refresh waits for its entry URL; well
 /// inside the WebView's own bounds, so a failed mint falls back to the NPGo page.
-const AUTO_REFRESH_MINT_DEADLINE: Duration = Duration::from_secs(5);
+const AUTO_REFRESH_MINT_DEADLINE: Duration = Duration::from_secs(3);
 
 /// Bounded retry window for a cold-start WebView jar. Two seconds covers the
 /// first frames without making launch wait when no session exists.

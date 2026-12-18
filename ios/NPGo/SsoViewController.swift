@@ -765,7 +765,10 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
         timeoutWork = timeout
         DispatchQueue.main.asyncAfter(deadline: .now() + SsoScripts.silentTimeout, execute: timeout)
 
-        clearAllNpgoSiteDataAsync { [weak self] in
+        // Only the sign-in cookies go (as before): the site's own files stay cached, so the page
+        // that follows the sign-in starts at once instead of downloading itself again. The
+        // complete clean-up is kept for when the school's error page shows up.
+        clearNpgoAuthCookiesAsync { [weak self] in
             guard let self, !self.done, let url = URL(string: self.initialUrl) else { return }
             self.webView?.load(URLRequest(url: url))
         }
@@ -943,13 +946,9 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
                 // page already carries the cookie and must not be mistaken for the dashboard.
                 // With the greeting the page must also have been quiet for a second (3 s at most), so
                 // the cookies are the ones the server finished with.
-                var greetingReady = false
-                if fresh && probe.name != nil {
-                    let seen = self.greetingSeenAt ?? attempt
-                    self.greetingSeenAt = seen
-                    let waited = attempt - seen
-                    greetingReady = (!webView.isLoading && waited >= 5) || waited >= 15
-                }
+                // A refresh of a known account takes the session the moment the greeting shows
+                // (the first-sign-in settling wait is for the visible sign-in, not for this).
+                let greetingReady = fresh && probe.name != nil
                 let proven = greetingReady
                     || (fresh && probe.name == nil && self.leftSite && attempt >= 30 && !webView.isLoading)
                 if urlIsLogin || probe.loginPrompt {
@@ -960,7 +959,7 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
                     self.handoff(name: probe.name)
                     return
                 }
-                if attempt >= 110 {
+                if attempt >= 50 {
                     self.fallBack()
                     return
                 }
