@@ -553,13 +553,43 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
 @_cdecl("npgo_ios_start_scan")
 public func npgo_ios_start_scan(_ enhanced: Bool, _ speedupCam: Bool, _ zoomLevel: Int32) -> Bool {
     DispatchQueue.main.async {
-        guard let presenter = topViewController() else { return }
-        let vc = QrScanViewController(
-            enhancedDetection: enhanced, speedupCam: speedupCam, zoomLevel: Int(zoomLevel)
-        )
-        presenter.present(vc, animated: true)
+        presentScanner(enhanced: enhanced, speedupCam: speedupCam, zoomLevel: Int(zoomLevel), attempt: 0)
     }
     return true
+}
+
+/// Show the scanner over whatever is on screen.
+///
+/// A Scan button on the Lock Screen, a widget or the Action Button wakes the app and asks for the
+/// scanner while it is still coming to the front (inactive, behind the unlock, or in the middle of
+/// another transition). UIKit silently drops a presentation made at that moment, which is why the
+/// scanner only opened from a closed app, where the request arrives much later. So it waits until
+/// the app is really in front and checks that the scanner did appear, trying again if it did not.
+private func presentScanner(enhanced: Bool, speedupCam: Bool, zoomLevel: Int, attempt: Int) {
+    func again() {
+        guard attempt < 50 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+            presentScanner(enhanced: enhanced, speedupCam: speedupCam, zoomLevel: zoomLevel, attempt: attempt + 1)
+        }
+    }
+    guard UIApplication.shared.applicationState == .active, let presenter = topViewController() else {
+        again()
+        return
+    }
+    // Already up (a second request for the same thing): nothing to do.
+    if presenter is QrScanViewController { return }
+    // Something is sliding in or out right now: present once it has settled.
+    if presenter.isBeingPresented || presenter.isBeingDismissed || presenter.transitionCoordinator != nil {
+        again()
+        return
+    }
+    let vc = QrScanViewController(enhancedDetection: enhanced, speedupCam: speedupCam, zoomLevel: zoomLevel)
+    presenter.present(vc, animated: true)
+    // Whatever UIKit did with it, make sure the scanner is really there.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak vc] in
+        guard let vc, vc.presentingViewController == nil, !vc.isBeingPresented else { return }
+        again()
+    }
 }
 
 

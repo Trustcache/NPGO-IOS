@@ -1275,11 +1275,10 @@ impl eframe::App for NpgoApp {
         // UIKit slides the native Settings screens over the page they were opened from; that
         // page trails at 30% of the speed and darkens a little, exactly as in an iOS push.
         let native_dim = {
-            let progress = if crate::native_settings::is_native_screen(self.state.screen()) {
-                apprewrite_platform::native_push_progress()
-            } else {
-                0.0
-            };
+            // Swift reports 0 again once the screens are gone, so this also covers the moment
+            // after a close: the app already knows Settings is leaving (a tap on the page under
+            // it opens the next page at once) while the slide out is still finishing.
+            let progress = apprewrite_platform::native_push_progress();
             if progress > 0.001 && progress < 0.999 {
                 page_offset.x -= 0.3 * ui.max_rect().width() * progress;
                 0.1 * progress

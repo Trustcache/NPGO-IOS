@@ -158,6 +158,9 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     private var sawContent = false
     /// The screens are on their way out (waiting for UIKit to finish its own transition).
     private var closing = false
+    /// A page was asked for while the last one was still sliding out: it opens the moment that
+    /// close is over, instead of being dropped (the second tap that used to be needed).
+    private var pendingOpen: String?
 
     // MARK: From Rust
 
@@ -184,8 +187,13 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         }
         if nav != nil {
             if closing {
-                // Opened again before the last close finished (a quick out and in): finish that
-                // close now and start afresh, instead of updating screens that are about to go.
+                // Opened again before the last close finished (a quick out and in). While UIKit
+                // is still sliding the old page out it must not be pulled apart: remember the
+                // request and open it the moment the close is over.
+                if nav?.transitionCoordinator != nil {
+                    pendingOpen = json
+                    return
+                }
                 tearDown()
             } else {
                 update(json: json)
@@ -301,6 +309,10 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
             return
         }
         guard let nav else { return }
+        if pendingOpen != nil {
+            pendingOpen = json
+            return
+        }
         values = NativeSettingsValues(json: json)
         settingsController?.apply(values: values)
         developerController?.apply(values: values)
@@ -321,6 +333,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     /// Remove the screens at once (the app moved to another page, for example by a tab tap).
     func close() {
         NotificationsSheet.shared.close()
+        pendingOpen = nil
         guard let nav, !closing else { return }
         // Taking the screens apart in the middle of UIKit's own transition leaves it half
         // finished (and the app deaf to touches): wait until it is over.
@@ -353,6 +366,12 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         nav.view.window?.endEditing(true)
         nativeSettingsEmit("closed", "")
         tearDownAfterTransition()
+    }
+
+    /// Settings is sliding out: tell the app now (see `willShow`), and clear away after the slide.
+    private func leavingBegan() {
+        guard let nav, !closing, nav.viewControllers.count == 1 || nav.transitionCoordinator != nil else { return }
+        returnedToRoot()
     }
 
     private func tearDownAfterTransition() {
@@ -446,6 +465,10 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         // Whatever UIKit switched off for its transition, the app must answer touches again.
         host?.isUserInteractionEnabled = true
         host?.window?.isUserInteractionEnabled = true
+        if let json = pendingOpen {
+            pendingOpen = nil
+            DispatchQueue.main.async { [weak self] in self?.open(json: json) }
+        }
     }
 
     // MARK: Following the slide (for the page underneath)
@@ -527,6 +550,19 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     ) {
         // A transition is starting (a push, a tap on Back or a swipe): follow it.
         displayLink?.isPaused = false
+        if viewController === placeholder, sawContent, !closing {
+            // Going back to the page underneath. From this moment the sliding screens must not
+            // take another touch, and the app should know Settings is on its way out: a tap on
+            // the page underneath right now opens the next page at once. A swipe that is let go
+            // before it passes the middle comes back, and then nothing has happened.
+            if let coordinator = navigationController.transitionCoordinator, coordinator.isInteractive {
+                coordinator.notifyWhenInteractionChanges { [weak self] context in
+                    if !context.isCancelled { self?.leavingBegan() }
+                }
+            } else {
+                leavingBegan()
+            }
+        }
         if viewController !== placeholder {
             // A page is coming in: from now on the stack takes touches, and a return to the
             // empty root means Settings was left.
