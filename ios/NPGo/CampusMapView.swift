@@ -347,6 +347,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     }()
     private var lastLocation: CLLocation?
     private var lastHeading: Double?
+    private var lastHeadingSent: Double?
     private var shownBottomInset: CGFloat = -1
 
     init() {
@@ -527,9 +528,18 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         applyStyle()
 
         locationManager.delegate = self
-        locationManager.desiredAccuracy = kCLLocationAccuracyBest
-        locationManager.headingFilter = 4
-        locationManager.distanceFilter = 3
+        // Walking directions on a campus need ten metres, not the GPS chip at full power; and the
+        // compass and the position are only asked for as often as the picture can show a change.
+        locationManager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+        locationManager.activityType = .fitness
+        locationManager.pausesLocationUpdatesAutomatically = true
+        locationManager.headingFilter = 10
+        locationManager.distanceFilter = 10
+        // No position or compass while the app is not on screen.
+        NotificationCenter.default.addObserver(self, selector: #selector(appResigned),
+                                               name: UIApplication.willResignActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(appBecameActive),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
 
         if let url = Bundle.main.url(forResource: "campusmap", withExtension: "html") {
             webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
@@ -777,19 +787,34 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
+        setSwipeBack(enabled: false)
         // A keyboard left behind by the page this one was opened from has no field here.
         dismissKeyboard()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        setSwipeBack(enabled: false)
         startLocation()
+    }
+
+    /// The map is dragged with a finger all the time, so the swipe-from-the-edge back gesture (and
+    /// the whole-screen one of iOS 26) is off here: the Back button is the way out.
+    private func setSwipeBack(enabled: Bool) {
+        guard let nav = navigationController else { return }
+        nav.interactivePopGestureRecognizer?.isEnabled = enabled
+        // iOS 26 added a second one; it is reached by name so this still builds on older SDKs.
+        let name = NSSelectorFromString("interactiveContentPopGestureRecognizer")
+        if nav.responds(to: name), let recognizer = nav.perform(name)?.takeUnretainedValue() as? UIGestureRecognizer {
+            recognizer.isEnabled = enabled
+        }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         // Going back must take the keyboard with it, even when the field was never left.
         dismissKeyboard()
+        setSwipeBack(enabled: true)
         if isMovingFromParent || navigationController == nil {
             locationManager.stopUpdatingLocation()
             locationManager.stopUpdatingHeading()
@@ -819,6 +844,16 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     // MARK: Location
 
+    @objc private func appResigned() {
+        locationManager.stopUpdatingLocation()
+        locationManager.stopUpdatingHeading()
+    }
+
+    @objc private func appBecameActive() {
+        // Only when this page is the one showing.
+        if viewIfLoaded?.window != nil { startLocation() }
+    }
+
     private func startLocation() {
         switch locationManager.authorizationStatus {
         case .notDetermined:
@@ -837,7 +872,14 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     func locationManager(_ manager: CLLocationManager, didUpdateHeading newHeading: CLHeading) {
         guard newHeading.headingAccuracy >= 0 else { return }
         let degrees = newHeading.trueHeading >= 0 ? newHeading.trueHeading : newHeading.magneticHeading
+        // The page turns its beam smoothly; a change of a few degrees is not worth a script call.
+        if let last = lastHeadingSent {
+            var delta = abs(degrees - last)
+            if delta > 180 { delta = 360 - delta }
+            if delta < 6 { lastHeading = degrees; return }
+        }
         lastHeading = degrees
+        lastHeadingSent = degrees
         sendHeading(degrees)
     }
 

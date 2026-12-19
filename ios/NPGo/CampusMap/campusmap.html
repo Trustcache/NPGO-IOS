@@ -33,9 +33,10 @@
   .np-label::before { display: none; }
   .np-label b { display: block; font-weight: 700; font-size: 14px; }
   .np-label span { display: block; font-weight: 500; font-size: 11px; color: #636366; margin-top: 1px; }
-  /* The marks from Ngee Ann's own campus map: blocks, gates and the bus stop from zoom 16, car parks and food from 17. */
+  /* The marks from Ngee Ann's own campus map: gates and the bus stop from zoom 14, car parks, food and facilities from 15 (smaller below 17). */
   .lm { background: none; border: none; display: none; }
-  .z16 .lm-a, .z17 .lm-b { display: block; }
+  .z14 .lm-a, .z15 .lm-b { display: block; }
+  .lowz .lm svg { transform: scale(.72); }
   .lm svg, .pin svg { display: block; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
   .np-shape { animation: np-fade .25s ease-out; }
   .np-shape.np-still { animation: none; }
@@ -340,8 +341,9 @@
 
   function syncZoomClasses() {
     var el = map.getContainer(), z = map.getZoom();
-    el.classList.toggle('z16', z >= 16);
-    el.classList.toggle('z17', z >= 17);
+    el.classList.toggle('z14', z >= 14);
+    el.classList.toggle('z15', z >= 15);
+    el.classList.toggle('lowz', z < 17);
   }
   map.on('zoomend', syncZoomClasses);
   syncZoomClasses();
@@ -492,6 +494,7 @@
       var mPerPoint = 156543.03392 * Math.cos(place.lat * Math.PI / 180) / Math.pow(2, map.getZoom());
       opts.reach = Math.round(Math.min(12, Math.max(3, 8 * mPerPoint)) / mPerPx);
       found = O.trace(data, w, w, seed, opts);
+      if (!found) { return tapFallback(job, data, w, boxes, size, seed, opts, mPerPx); }
     } else {
       // The label on the building says which one it is: the place's own position can be some metres
       // off (and then lies in the building next door), the label is on the building itself.
@@ -509,7 +512,9 @@
     }
     if (!found) { return false; }
     var ring = found.ring.map(function (q) { return pxLL(job, size, q[0], q[1]); });
-    if (job.tap) { return finishTap(job, found, ring, boxes, size, seed); }
+    if (job.tap) {
+      return finishTap(job, found, ring, boxes, size, seed) || tapFallback(job, data, w, boxes, size, seed, opts, mPerPx);
+    }
     outlineCache[place.id] = ring;
     if (label) {
       anchors[place.id] = pxLL(job, size, label.x, label.y);
@@ -554,10 +559,52 @@
       }
     }
     if (!place && !number) {
-      // No block label and no place's name written on it: the yellow is a covered walkway or a link
-      // between buildings, not a building to choose.
+      // 3. No label at all, but a place of the list stands on this building (the swimming pool, a
+      // facility): the one nearest the finger. Gates, stops and car parks are not buildings.
+      var reach = 45 / mPerPixel(job, size);
+      for (i = 0; i < places.length; i++) {
+        var q = places[i];
+        if (q.kind === 'block' || q.kind === 'gate' || q.kind === 'bus' || q.kind === 'entrance' || q.kind === 'car') { continue; }
+        var qp = pxOf(q);
+        if (!O.pointInRing(found.ring, qp[0], qp[1])) { continue; }
+        d = Math.hypot(qp[0] - tapPx[0], qp[1] - tapPx[1]);
+        if (d < bd && d <= reach) { bd = d; place = q; at = null; }
+      }
+    }
+    if (!place && !number) {
+      // No block label and no place on it: the yellow is a covered walkway or a link between
+      // buildings, not a building to choose.
       return false;
     }
+    return commitTap(job, place, number, at, ring);
+  }
+
+  function mPerPixel(job, size) {
+    return 156543.03392 * Math.cos(job.place.lat * Math.PI / 180) / Math.pow(2, TILE_ZOOM) * 256 / size;
+  }
+
+  // A tap that found no building to trace (the label sits on yellow that runs into its neighbours, so
+  // nothing separate was left): the block label nearest the finger is still a building to choose.
+  function tapFallback(job, data, w, boxes, size, tapPx, opts, mPerPx) {
+    var O = window.NPOutline, best = null, bd = 1e18;
+    O.blockLabels(boxes).forEach(function (l) {
+      var d = Math.hypot(l.x - tapPx[0], l.y - tapPx[1]);
+      if (d < bd) { bd = d; best = l; }
+    });
+    if (!best || bd * mPerPx > 25) { return false; }
+    var place = null, i, ring = null;
+    for (i = 0; i < places.length; i++) {
+      if (places[i].kind === 'block' && String(places[i].mark).toUpperCase() === best.n) { place = places[i]; break; }
+    }
+    // The outline, if the label's own building can be cut out of the yellow.
+    var o2 = { open: opts.open, minArea: opts.minArea, maxArea: 6000 / (mPerPx * mPerPx), reach: Math.round(6 / mPerPx) };
+    var found = O.trace(data, w, w, [best.x, best.y], o2);
+    if (found) { ring = found.ring.map(function (q) { return pxLL(job, size, q[0], q[1]); }); }
+    return commitTap(job, place, best.n, pxLL(job, size, best.x, best.y), ring);
+  }
+
+  // Choose what a tap found: the place of the list (or a block made from its label), its outline if any.
+  function commitTap(job, place, number, at, ring) {
     if (!place) {
       // A block the list does not have: made from its label.
       place = {
@@ -566,7 +613,7 @@
       };
       extra[place.id] = place;
     }
-    outlineCache[place.id] = ring;
+    if (ring) { outlineCache[place.id] = ring; }
     if (at) { anchors[place.id] = at; }
     removeTapDot();
     if (place.tmp) {
@@ -581,7 +628,19 @@
   // A tap on the map (not on a mark): the building under it is chosen. Not while a walk is shown, and
   // not so far out that a building is a speck.
   map.on('click', function (e) {
-    if (routeLayer || map.getZoom() < 16 || !window.NPOutline) { return; }
+    if (routeLayer) { return; }
+    // A tap a little beside a mark counts as a tap on it (a mark is small, a finger is not).
+    var zoom = map.getZoom(), near = null, nd = 26, tp = map.latLngToContainerPoint(e.latlng);
+    places.forEach(function (p) {
+      var m = markerById[p.id];
+      if (!m || (chosenMarkId === p.id)) { return; }
+      var big = p.kind === 'gate' || p.kind === 'bus' || p.kind === 'entrance';
+      if (zoom < (big ? 14 : 15)) { return; }
+      var d = tp.distanceTo(map.latLngToContainerPoint(m.getLatLng()));
+      if (d < nd) { nd = d; near = p; }
+    });
+    if (near) { post({ type: 'pick', id: near.id }); return; }
+    if (zoom < 16 || !window.NPOutline) { return; }
     if (tapToken) { delete jobs[tapToken]; }
     removeTapDot();
     tapDot = L.circleMarker(e.latlng, { radius: 7, weight: 2, color: '#ffffff', fillColor: '#8e8e93', fillOpacity: 0.9, interactive: false }).addTo(map);
