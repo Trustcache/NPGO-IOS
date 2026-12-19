@@ -1,9 +1,9 @@
-// The outline of a building, taken from the map picture itself.
+// The outline of a building, taken from the map's own tile pictures.
 //
-// The map's buildings are drawn in one flat colour (RGB 252, 248, 190). Given a picture of the map
-// and a point inside a building (where its label is), this finds every pixel of that colour that is
-// joined to the point and walks round the edge. It works on the picture the person is looking at,
-// so the outline is exactly the building they see, whatever other maps say.
+// The map's buildings are drawn in one flat colour (RGB 252, 248, 190). Given the pictures of the
+// tiles round a place, this finds every pixel of that colour that is joined to the place and walks
+// round the edge. Thin things stuck to a building (a covered walkway, a railing) are cut off. The
+// outline is exactly the building the map draws, whatever other maps say.
 (function (root) {
   'use strict';
 
@@ -40,6 +40,46 @@
         if (m[i] || (x > 0 && m[i - 1]) || (x < w - 1 && m[i + 1]) || (y > 0 && m[i - w]) || (y < h - 1 && m[i + w]) ||
             (x > 0 && y > 0 && m[i - w - 1]) || (x < w - 1 && y > 0 && m[i - w + 1]) ||
             (x > 0 && y < h - 1 && m[i + w - 1]) || (x < w - 1 && y < h - 1 && m[i + w + 1])) { out[i] = 1; }
+      }
+    }
+    return out;
+  }
+
+  // Sums over square windows, for the box filters below.
+  function integral(m, w, h) {
+    var W = w + 1, I = new Int32Array(W * (h + 1)), x, y;
+    for (y = 0; y < h; y++) {
+      var row = 0;
+      for (x = 0; x < w; x++) {
+        row += m[y * w + x];
+        I[(y + 1) * W + x + 1] = I[y * W + x + 1] + row;
+      }
+    }
+    return I;
+  }
+
+  function windowSum(I, w, x0, y0, x1, y1) {   // pixels x0..x1, y0..y1 (inclusive)
+    var W = w + 1;
+    return I[(y1 + 1) * W + x1 + 1] - I[y0 * W + x1 + 1] - I[(y1 + 1) * W + x0] + I[y0 * W + x0];
+  }
+
+  // Set only where the whole square of radius r around the pixel is set.
+  function erodeBox(m, w, h, r) {
+    var I = integral(m, w, h), out = new Uint8Array(w * h), full = (2 * r + 1) * (2 * r + 1), x, y;
+    for (y = r; y < h - r; y++) {
+      for (x = r; x < w - r; x++) {
+        if (windowSum(I, w, x - r, y - r, x + r, y + r) === full) { out[y * w + x] = 1; }
+      }
+    }
+    return out;
+  }
+
+  // Set where anything within the square of radius r is set.
+  function dilateBox(m, w, h, r) {
+    var I = integral(m, w, h), out = new Uint8Array(w * h), x, y;
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) {
+        if (windowSum(I, w, Math.max(0, x - r), Math.max(0, y - r), Math.min(w - 1, x + r), Math.min(h - 1, y + r)) > 0) { out[y * w + x] = 1; }
       }
     }
     return out;
@@ -180,9 +220,10 @@
     return one.slice(0, -1).concat(two.slice(0, -1));
   }
 
-  // data: RGBA pixels of a w x h picture. seed: [x, y] a point in or beside the building (its label).
-  // opts: { reach: how far from the seed the building colour may be (pixels), minArea, maxArea (pixels),
-  //         tol, eps }. Returns { ring: [[x, y], ...], area, touchesEdge } or null.
+  // data: RGBA pixels of a w x h picture. seed: [x, y] a point in or beside the building (where the
+  // place is). opts: { reach: how far from the seed the building colour may be (pixels), open: the
+  // radius (pixels) of what is cut off a building if it is thinner than that on both sides, minArea,
+  // maxArea (pixels), tol, eps }. Returns { ring: [[x, y], ...], area, touchesEdge } or null.
   function trace(data, w, h, seed, opts) {
     opts = opts || {};
     var sx = Math.round(seed[0]), sy = Math.round(seed[1]);
@@ -194,6 +235,15 @@
     var comp = component(core, w, h, start);
     comp = dilateWithin(comp, w, h, mask);
     comp = fillHoles(comp, w, h);
+    var r = opts.open | 0;
+    if (r > 0) {
+      // Opening: what is thinner than 2r + 1 goes (a covered walkway, a railing, a thin bridge to the
+      // next building); the wide part comes back as it was. Kept: the part nearest to the seed.
+      var opened = dilateBox(erodeBox(comp, w, h, r), w, h, r);
+      for (var q = 0; q < opened.length; q++) { opened[q] = opened[q] & comp[q]; }
+      var inside = nearestSet(opened, w, h, sx, sy, opts.reach || 24);
+      if (inside >= 0) { comp = component(opened, w, h, inside); }
+    }
     var area = 0, k, touches = false, x, y;
     for (k = 0; k < comp.length; k++) { area += comp[k]; }
     if (area < (opts.minArea || 400) || area > (opts.maxArea || 1e9)) { return null; }
@@ -206,30 +256,6 @@
     return { ring: ring, area: area, touchesEdge: touches };
   }
 
-  // ---- Finding the label of a place among the words read off the picture --------------------------
-
-  function squash(text) { return String(text || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
-
-  // boxes: [{t, x, y, w, h}] in picture pixels. Returns the box whose text is the place's label
-  // ("Blk 37", "Munch", ...) nearest to (cx, cy), or null.
-  function findLabel(boxes, place, cx, cy) {
-    var nameKey = squash(place.name), wantBlock = place.kind === 'block' && place.mark ? String(place.mark) : '';
-    var best = null, bd = 1e18;
-    (boxes || []).forEach(function (b) {
-      var t = squash(b.t), ok = false;
-      if (!t) { return; }
-      if (wantBlock) {
-        ok = t === 'blk' + wantBlock || t === 'block' + wantBlock;
-      } else if (nameKey.length >= 4) {
-        ok = t === nameKey || (t.length >= 5 && nameKey.indexOf(t) === 0) || (t.length >= 6 && t.indexOf(nameKey) >= 0);
-      }
-      if (!ok) { return; }
-      var d = Math.hypot(b.x + b.w / 2 - cx, b.y + b.h / 2 - cy);
-      if (d < bd) { bd = d; best = b; }
-    });
-    return best;
-  }
-
-  root.NPOutline = { trace: trace, findLabel: findLabel, fillMask: fillMask, contour: contour, FILL: FILL };
+  root.NPOutline = { trace: trace, fillMask: fillMask, contour: contour, FILL: FILL };
   if (typeof module !== 'undefined' && module.exports) { module.exports = root.NPOutline; }
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

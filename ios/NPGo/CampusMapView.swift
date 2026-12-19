@@ -1,7 +1,6 @@
 import CoreLocation
 import MapKit
 import UIKit
-import Vision
 import WebKit
 
 // The campus map: OneMap's own map tiles (Singapore Land Authority) shown with Leaflet in a web
@@ -845,9 +844,12 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             // A mark on the map was tapped (a gate, the bus stop, a school's pin, ...).
             guard let id = body["id"] as? String, let place = places.first(where: { $0.id == id }) else { return }
             pick(place)
-        case "snapshot":
-            if let token = (body["token"] as? NSNumber)?.intValue {
-                sendOutlinePicture(token: token)
+        case "tiles":
+            if let token = (body["token"] as? NSNumber)?.intValue,
+               let z = (body["z"] as? NSNumber)?.intValue,
+               let x0 = (body["x0"] as? NSNumber)?.intValue,
+               let y0 = (body["y0"] as? NSNumber)?.intValue {
+                sendTiles(token: token, z: z, x0: x0, y0: y0)
             }
         default:
             break
@@ -896,69 +898,54 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         }
     }
 
-    // MARK: The outline of a building, read off the map picture
+    // MARK: The outline of a building, traced from the map's own tiles
 
-    /// The page asks for a picture of the map (its pins are hidden for the moment). The words on it
-    /// ("Blk 37") are read so the page knows which building is which; the page traces the chosen
-    /// building from the picture itself.
-    private func sendOutlinePicture(token: Int) {
-        guard pageReady, webView.bounds.width > 100, webView.bounds.height > 100 else { return }
-        let size = webView.bounds.size
-        let config = WKSnapshotConfiguration()
-        config.rect = webView.bounds
-        webView.takeSnapshot(with: config) { [weak self] image, _ in
-            guard let self else { return }
-            // The picture is taken: the pins can come back while it is being read.
-            self.webView.evaluateJavaScript("window.npSnapTaken && window.npSnapTaken()", completionHandler: nil)
-            guard let image else { return }
-            self.readWords(in: image) { boxes in
-                let format = UIGraphicsImageRendererFormat()
-                format.scale = 2
-                format.opaque = true
-                let flat = UIGraphicsImageRenderer(size: size, format: format).image { _ in
-                    image.draw(in: CGRect(origin: .zero, size: size))
+    /// OneMap's tile pictures, kept for the visit (a building is traced from the tiles round it).
+    private var tileCache: [String: Data] = [:]
+
+    /// The page asks for the nine tiles round a place (3 x 3, row by row, from x0, y0). They are
+    /// downloaded here, where no browser rules get in the way, and handed over as pictures; the page
+    /// traces the building the map draws there.
+    private func sendTiles(token: Int, z: Int, x0: Int, y0: Int) {
+        let limit = 1 << z
+        guard z == 19, x0 >= 0, y0 >= 0, x0 + 2 < limit, y0 + 2 < limit else { return }
+        var pictures = [Data?](repeating: nil, count: 9)
+        let group = DispatchGroup()
+        for index in 0..<9 {
+            let x = x0 + index % 3
+            let y = y0 + index / 3
+            let key = "\(z)/\(x)/\(y)"
+            if let data = tileCache[key] {
+                pictures[index] = data
+                continue
+            }
+            guard let url = URL(string: "https://www.onemap.gov.sg/maps/tiles/Default/\(key).png") else { continue }
+            var request = URLRequest(url: url, cachePolicy: .returnCacheDataElseLoad, timeoutInterval: 12)
+            request.setValue("NPStop-iOS (Ngee Ann campus map)", forHTTPHeaderField: "User-Agent")
+            group.enter()
+            URLSession.shared.dataTask(with: request) { data, response, _ in
+                DispatchQueue.main.async {
+                    // A real picture only (a PNG, of a sensible size).
+                    if let data, (response as? HTTPURLResponse)?.statusCode == 200,
+                       data.count > 100, data.count < 600_000, data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
+                        self.tileCache[key] = data
+                        pictures[index] = data
+                    }
+                    group.leave()
                 }
-                guard let png = flat.pngData() else { return }
-                self.webView.callAsyncJavaScript(
-                    "return window.npOutline ? window.npOutline(token, url, boxes) : false;",
-                    arguments: [
-                        "token": token,
-                        "url": "data:image/png;base64," + png.base64EncodedString(),
-                        "boxes": boxes,
-                    ],
-                    in: nil, in: .page, completionHandler: nil
-                )
-            }
+            }.resume()
         }
-    }
-
-    /// The words in a picture, each with its box as fractions of the picture (top left is 0, 0).
-    private func readWords(in image: UIImage, done: @escaping ([[String: Any]]) -> Void) {
-        guard let cgImage = image.cgImage else {
-            done([])
-            return
-        }
-        DispatchQueue.global(qos: .userInitiated).async {
-            let request = VNRecognizeTextRequest()
-            request.recognitionLevel = .accurate
-            request.usesLanguageCorrection = false
-            let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
-            try? handler.perform([request])
-            var boxes: [[String: Any]] = []
-            for item in request.results ?? [] {
-                guard let item = item as? VNRecognizedTextObservation,
-                      let text = item.topCandidates(1).first?.string
-                else { continue }
-                let box = item.boundingBox
-                boxes.append([
-                    "t": text,
-                    "x": Double(box.minX),
-                    "y": Double(1 - box.maxY),
-                    "w": Double(box.width),
-                    "h": Double(box.height),
-                ])
+        group.notify(queue: .main) { [weak self] in
+            guard let self else { return }
+            let urls: [Any] = pictures.map { data -> Any in
+                if let data { return "data:image/png;base64," + data.base64EncodedString() }
+                return NSNull()
             }
-            DispatchQueue.main.async { done(boxes) }
+            self.webView.callAsyncJavaScript(
+                "return window.npTiles ? window.npTiles(token, z, x0, y0, urls) : false;",
+                arguments: ["token": token, "z": z, "x0": x0, "y0": y0, "urls": urls],
+                in: nil, in: .page, completionHandler: nil
+            )
         }
     }
 

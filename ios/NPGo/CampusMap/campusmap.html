@@ -37,8 +37,8 @@
   .lm { background: none; border: none; display: none; }
   .z16 .lm-a, .z17 .lm-b { display: block; }
   .lm svg, .pin svg { display: block; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
-  /* While the picture of the map is taken, nothing is drawn over it. */
-  .snap .leaflet-marker-pane, .snap .leaflet-shadow-pane, .snap .leaflet-tooltip-pane, .snap .leaflet-overlay-pane { visibility: hidden !important; }
+  .np-shape { animation: np-fade .25s ease-out; }
+  @keyframes np-fade { from { opacity: 0; } to { opacity: 1; } }
   #toast { position: fixed; left: 50%; bottom: calc(var(--bottom, 0px) + 84px); transform: translateX(-50%); z-index: 1000;
            max-width: 80%; padding: 9px 14px; border-radius: 16px; background: rgba(30,30,30,.86); color: #fff; font-weight: 500;
            opacity: 0; pointer-events: none; transition: opacity .2s; text-align: center; }
@@ -80,7 +80,7 @@
     doubleClickZoom: false      // replaced by the double tap below
   });
   map.attributionControl.setPrefix(false);
-  var tileLayer = L.tileLayer(TILES, {
+  L.tileLayer(TILES, {
     minZoom: 11,
     maxZoom: 19,
     maxNativeZoom: 19,
@@ -297,9 +297,10 @@
     if (m) { m.setOpacity(0); hiddenMark = m; }
   }
 
+  // Every block and every named place of the campus map has a mark, so any of them can be tapped.
   function markIcon(p) {
     var big = p.kind === 'gate' || p.kind === 'bus' || p.kind === 'entrance' || (p.kind === 'block' && p.school);
-    if (!big && p.kind !== 'car' && p.kind !== 'food') { return null; }
+    if (!big && p.kind !== 'car' && p.kind !== 'food' && p.kind !== 'block' && !(p.kind === 'facility' && p.lm && !p.flat)) { return null; }
     var w = big ? 30 : 26;
     return L.divIcon({ className: 'lm ' + (big ? 'lm-a' : 'lm-b'), html: badgeSvg(p, w, false), iconSize: [w, w], iconAnchor: [w / 2, w / 2] });
   }
@@ -309,7 +310,6 @@
     markerById = {};
     hiddenMark = null;
     list.forEach(function (p) {
-      if (!p.lm) { return; }
       var icon = markIcon(p);
       if (!icon) { return; }
       var marker = L.marker([p.lat, p.lng], { icon: icon, keyboard: false, riseOnHover: false, zIndexOffset: -200 });
@@ -331,13 +331,13 @@
   syncZoomClasses();
 
   // ---- The whole building of the chosen place, filled in its colour -------------------------------
-  // The outline is not taken from another map: the app takes a picture of this very map (with the
-  // pins hidden for a moment), reads the building's name off it, and the building under that name
-  // is traced from the picture. So what is filled is exactly the building that is drawn.
+  // The outline is not taken from another map: the app downloads the map's own tile pictures round
+  // the place, and the building drawn there is traced from them. So what is filled is exactly the
+  // building the map shows. (Nothing is hidden or redrawn on the map for this.)
 
+  var TILE_ZOOM = 19;
   var outlineToken = 0;      // changes with every choice, so an old answer is ignored
   var outlineCache = {};     // place id -> [[lat, lng], ...]
-  var pendingShot = null;
   var shapeLayer = null;
 
   function clearShape() {
@@ -347,91 +347,81 @@
   function showOutline(place, ring) {
     clearShape();
     shapeLayer = L.polygon(ring, {
-      color: place.color, weight: 3, opacity: 0.95, fillColor: place.color, fillOpacity: 0.45, lineJoin: 'round', interactive: false
+      color: place.color, weight: 3, opacity: 0.95, fillColor: place.color, fillOpacity: 0.45, lineJoin: 'round',
+      interactive: false, className: 'np-shape'
     }).addTo(map);
   }
 
+  // Anything that is a building: not a gate, a bus stop, a car park, an entrance or an open field.
   function wantsOutline(p) {
-    return !p.flat && (p.kind === 'block' || p.kind === 'food' || p.kind === 'facility');
+    return !p.flat && p.kind !== 'gate' && p.kind !== 'bus' && p.kind !== 'car' && p.kind !== 'entrance';
   }
 
-  // Once the tiles of the view are all in.
-  function waitForTiles(done) {
-    var finished = false, timer = null;
-    function finish() {
-      if (finished) { return; }
-      finished = true;
-      clearTimeout(timer);
-      done();
-    }
-    timer = setTimeout(finish, 3500);
-    if (tileLayer.isLoading && tileLayer.isLoading()) {
-      tileLayer.once('load', function () { setTimeout(finish, 120); });
-    } else {
-      setTimeout(finish, 150);
-    }
+  // Web Mercator: the tile (and the spot in it) a place is on, and back.
+  function tileXY(lat, lng, z) {
+    var n = Math.pow(2, z), s = Math.sin(lat * Math.PI / 180);
+    return { x: (lng + 180) / 360 * n, y: (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * n };
+  }
+  function tileLL(x, y, z) {
+    var n = Math.pow(2, z);
+    return { lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, lng: x / n * 360 - 180 };
   }
 
-  function takePicture(place, token) {
-    waitForTiles(function () {
-      if (token !== outlineToken || map.getZoom() < 18) { return; }
-      document.body.classList.add('snap');
-      requestAnimationFrame(function () {
-        requestAnimationFrame(function () {
-          if (token !== outlineToken) { document.body.classList.remove('snap'); return; }
-          pendingShot = { token: token, place: place, center: map.getCenter(), zoom: map.getZoom(), size: map.getSize() };
-          post({ type: 'snapshot', token: token });
-          setTimeout(function () { document.body.classList.remove('snap'); }, 1500);
-        });
-      });
-    });
+  // The app is asked for the nine tiles round the place (3 x 3, the place in the middle one).
+  function requestTiles(place, token) {
+    var t = tileXY(place.lat, place.lng, TILE_ZOOM);
+    pendingTiles = { token: token, place: place, x0: Math.floor(t.x) - 1, y0: Math.floor(t.y) - 1, at: t };
+    post({ type: 'tiles', token: token, z: TILE_ZOOM, x0: pendingTiles.x0, y0: pendingTiles.y0 });
   }
+  var pendingTiles = null;
 
-  // The app has the picture: the pins can come back.
-  window.npSnapTaken = function () { document.body.classList.remove('snap'); };
-
-  // url: the picture (a data URL); boxes: the words read off it, {t, x, y, w, h} as fractions of the picture.
-  window.npOutline = function (token, url, boxes) {
-    var shot = pendingShot;
-    if (!shot || shot.token !== token || token !== outlineToken || !url) { return false; }
-    pendingShot = null;
-    var img = new Image();
-    img.onload = function () {
+  // urls: nine data URLs (row by row), or null for a tile that could not be had.
+  window.npTiles = function (token, z, x0, y0, urls) {
+    var job = pendingTiles;
+    if (!job || job.token !== token || token !== outlineToken || job.x0 !== x0 || job.y0 !== y0 || !Array.isArray(urls) || urls.length !== 9) { return false; }
+    pendingTiles = null;
+    var images = new Array(9), left = 9;
+    function done() {
+      if (--left > 0) { return; }
       if (token !== outlineToken) { return; }
-      try {
-        var w = img.naturalWidth, h = img.naturalHeight;
-        var canvas = document.createElement('canvas');
-        canvas.width = w; canvas.height = h;
-        var ctx = canvas.getContext('2d', { willReadFrequently: true });
-        ctx.drawImage(img, 0, 0);
-        var data = ctx.getImageData(0, 0, w, h).data;
-        var kx = w / shot.size.x, ky = h / shot.size.y;
-        var place = shot.place;
-        var base = map.project(shot.center, shot.zoom).subtract(shot.size.divideBy(2));
-        var here = map.project(L.latLng(place.lat, place.lng), shot.zoom).subtract(base);
-        var ix = here.x * kx, iy = here.y * ky;
-        var words = (boxes || []).map(function (b) { return { t: b.t, x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h }; });
-        var label = window.NPOutline.findLabel(words, place, ix, iy);
-        var seed = null, reach = 24;
-        if (label) { seed = [label.x + label.w / 2, label.y + label.h / 2]; reach = 44; }
-        else if (place.tiles || place.kind === 'block') { seed = [ix, iy]; }
-        if (!seed) { return; }
-        var perMetre = kx / (156543.03392 * Math.cos(shot.center.lat * Math.PI / 180) / Math.pow(2, shot.zoom));
-        var found = window.NPOutline.trace(data, w, h, seed, {
-          reach: reach, minArea: 60 * perMetre * perMetre, maxArea: 20000 * perMetre * perMetre
-        });
-        if (!found) { return; }
-        var ring = found.ring.map(function (q) {
-          var ll = map.unproject(base.add([q[0] / kx, q[1] / ky]), shot.zoom);
-          return [Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6];
-        });
-        outlineCache[place.id] = ring;
-        showOutline(place, ring);
-      } catch (e) {}
-    };
-    img.src = url;
+      try { traceFrom(job, images); } catch (e) {}
+    }
+    urls.forEach(function (url, i) {
+      if (!url) { done(); return; }
+      var img = new Image();
+      img.onload = function () { images[i] = img; done(); };
+      img.onerror = function () { done(); };
+      img.src = url;
+    });
     return true;
   };
+
+  function traceFrom(job, images) {
+    var size = 0;
+    images.forEach(function (img) { if (img && img.naturalWidth > size) { size = img.naturalWidth; } });
+    if (!size) { return; }
+    var w = size * 3, canvas = document.createElement('canvas');
+    canvas.width = w; canvas.height = w;
+    var ctx = canvas.getContext('2d', { willReadFrequently: true });
+    images.forEach(function (img, i) { if (img) { ctx.drawImage(img, (i % 3) * size, Math.floor(i / 3) * size, size, size); } });
+    var data = ctx.getImageData(0, 0, w, w).data;
+    var place = job.place;
+    var seed = [(job.at.x - job.x0) * size, (job.at.y - job.y0) * size];
+    // Metres in a picture pixel, to say how far from the place a building may be and how big it is.
+    var mPerPx = 156543.03392 * Math.cos(place.lat * Math.PI / 180) / Math.pow(2, TILE_ZOOM) * 256 / size;
+    var exact = place.tiles || place.kind === 'block';
+    var found = window.NPOutline.trace(data, w, w, seed, {
+      reach: Math.round((exact ? 10 : 16) / mPerPx), open: Math.max(2, Math.round(1.8 / mPerPx)),
+      minArea: 60 / (mPerPx * mPerPx), maxArea: 20000 / (mPerPx * mPerPx)
+    });
+    if (!found) { return; }
+    var ring = found.ring.map(function (q) {
+      var ll = tileLL(job.x0 + q[0] / size, job.y0 + q[1] / size, TILE_ZOOM);
+      return [Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6];
+    });
+    outlineCache[place.id] = ring;
+    showOutline(place, ring);
+  }
 
   // quiet: put the pin back without moving the map.
   window.npFocus = function (id, quiet) {
@@ -442,29 +432,18 @@
     pin = L.marker(at, { keyboard: false, icon: selectedIcon(place) }).addTo(map);
     pin.bindTooltip(labelHtml(place), { permanent: true, direction: 'top', offset: [0, -56], className: 'np-label' }).openTooltip();
     var token = ++outlineToken;
-    pendingShot = null;
+    pendingTiles = null;
     clearShape();
     selectMark(place.id);
     var cached = outlineCache[place.id];
     if (cached) { showOutline(place, cached); }
-    if (quiet) { return; }
-    var needs = wantsOutline(place) && !cached;
-    if (needs) {
-      if (map.getZoom() === 19 && map.getCenter().distanceTo(at) < 1) {
-        takePicture(place, token);
-      } else {
-        var started = false;
-        var start = function () { if (started) { return; } started = true; map.off('moveend', start); takePicture(place, token); };
-        map.on('moveend', start);
-        setTimeout(start, 1800);
-      }
-    }
-    map.flyTo(at, 19, { duration: 0.6 });
+    else if (wantsOutline(place)) { requestTiles(place, token); }
+    if (!quiet) { map.flyTo(at, 19, { duration: 0.6 }); }
   };
 
   window.npClearPin = function () {
     outlineToken++;
-    pendingShot = null;
+    pendingTiles = null;
     selectMark(null);
     if (pin) { map.removeLayer(pin); pin = null; }
     clearShape();
@@ -493,7 +472,7 @@
     if (points.length < 2) { return; }
     // The chosen place is now the end of the route, which has its own marker.
     outlineToken++;
-    pendingShot = null;
+    pendingTiles = null;
     if (pin) { map.removeLayer(pin); pin = null; }
     clearShape();
     selectMark(o.endId || null);

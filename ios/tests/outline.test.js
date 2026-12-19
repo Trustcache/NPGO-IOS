@@ -89,20 +89,30 @@ function bounds(ring) {
   assert(ring && ring.length >= 8, 'contour of two diagonal squares');
 }
 
-// Finding the label among the words the phone read.
+// A covered walkway stuck to a building is cut off; a wide link to the next building stays with whichever
+// building the place is in, and a thin one separates them.
 {
-  const boxes = [
-    { t: 'Blk 37', x: 100, y: 200, w: 40, h: 12 }, { t: 'Blk 37', x: 300, y: 600, w: 40, h: 12 },
-    { t: 'Blk 38', x: 130, y: 210, w: 40, h: 12 }, { t: '535', x: 110, y: 205, w: 20, h: 10 }, { t: 'Munch', x: 10, y: 10, w: 40, h: 12 },
-    { t: 'MusicBox', x: 60, y: 60, w: 50, h: 12 }
-  ];
-  const near = O.findLabel(boxes, { kind: 'block', mark: '37', name: 'Blk 37' }, 110, 205);
-  assert.strictEqual(near.x, 100);
-  assert.strictEqual(O.findLabel(boxes, { kind: 'block', mark: '37', name: 'Blk 37' }, 300, 600).y, 600, 'the nearer of two');
-  assert.strictEqual(O.findLabel(boxes, { kind: 'block', mark: '3', name: 'Blk 3' }, 0, 0), null, 'Blk 3 is not Blk 37');
-  assert.strictEqual(O.findLabel(boxes, { kind: 'food', mark: '', name: 'Munch' }, 0, 0).t, 'Munch');
-  assert.strictEqual(O.findLabel(boxes, { kind: 'facility', mark: '', name: 'Music Box' }, 0, 0).t, 'MusicBox');
-  assert.strictEqual(O.findLabel(boxes, { kind: 'facility', mark: '', name: 'Training Field' }, 0, 0), null);
-  assert.strictEqual(O.findLabel([], { kind: 'block', mark: '37', name: 'Blk 37' }, 0, 0), null);
+  const d = blank();
+  paint(d, 60, 100, 200, 220, FILL);                // the building
+  paint(d, 200, 150, 330, 156, FILL);               // a 6 px walkway
+  paint(d, 330, 120, 390, 220, FILL);               // something at the end of it
+  const keep = O.trace(d, W, H, [120, 160], { reach: 24 });
+  assert(keep.area > 140 * 120 + 700 + 6000 - 400, 'without cutting, the walkway and the far part come too: ' + keep.area);
+  const cut = O.trace(d, W, H, [120, 160], { reach: 24, open: 5 });
+  assert(Math.abs(cut.area - 140 * 120) < 140 * 120 * 0.03, 'with cutting only the building: ' + cut.area);
+  const b = bounds(cut.ring);
+  assert(b.x1 <= 202 && b.x0 >= 58, JSON.stringify(b));
+  // The far part, from a seed in it, is its own building.
+  const far = O.trace(d, W, H, [360, 170], { reach: 24, open: 5 });
+  assert(far && bounds(far.ring).x0 >= 326, 'far part alone');
+  // A building thinner than the cutting is not lost: it is kept as it is.
+  const e = blank(); paint(e, 100, 100, 108, 300, FILL);
+  const thin = O.trace(e, W, H, [104, 200], { reach: 24, open: 5, minArea: 100 });
+  assert(thin && thin.area > 1400, 'thin building kept: ' + (thin && thin.area));
+  // A seed beside a building (not on it) finds it within reach, and not beyond.
+  const g = blank(); building(g, 200, 200, 300, 300);
+  assert(O.trace(g, W, H, [185, 250], { reach: 20 }));
+  assert.strictEqual(O.trace(g, W, H, [150, 250], { reach: 20 }), null);
 }
+
 console.log('outline ok');
