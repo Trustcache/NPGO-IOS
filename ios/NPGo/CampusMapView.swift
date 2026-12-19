@@ -1,6 +1,7 @@
 import CoreLocation
 import MapKit
 import UIKit
+import Vision
 import WebKit
 
 // The campus map: OneMap's own map tiles (Singapore Land Authority) shown with Leaflet in a web
@@ -49,10 +50,13 @@ struct CampusPlace {
     let nameKey: String
     /// The words of `key`, split at anything that is not a letter or a digit.
     let words: [String]
-    /// The colour and the number (1 to 12) of a school's building on Ngee Ann's own campus map.
+    /// How the place looks everywhere (map, chosen pin, this list): the colour of its badge, the
+    /// colour of what is written on it, and what is written (a block's number or a car park's letter;
+    /// nothing for a place that shows a sign instead).
     let color: UIColor?
-    let number: Int
-    /// What a place of that map is: "block", "gate", "bus", "entrance", "car", "food" or "facility".
+    let ink: UIColor
+    let mark: String
+    /// What the place is: "block", "gate", "bus", "entrance", "car", "food", "facility" or "other".
     let kind: String
 
     init?(json: [String: Any]) {
@@ -73,7 +77,8 @@ struct CampusPlace {
         self.nameKey = campusSearchKey(name)
         self.words = campusWords(key)
         self.color = (json["color"] as? String).flatMap { UIColor(campusHex: $0) }
-        self.number = (json["num"] as? NSNumber)?.intValue ?? 0
+        self.ink = (json["ink"] as? String).flatMap { UIColor(campusHex: $0) } ?? .white
+        self.mark = json["mark"] as? String ?? ""
         self.kind = json["kind"] as? String ?? ""
     }
 
@@ -382,6 +387,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         else { return }
         let saved: [String: Any] = [
             "savedAt": Date().timeIntervalSince1970,
+            "version": 2,
             "places": places,
             "bounds": bounds,
         ]
@@ -389,18 +395,6 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
               let data = try? JSONSerialization.data(withJSONObject: saved)
         else { return }
         try? data.write(to: url, options: .atomic)
-    }
-
-    /// The building outlines of the schools, kept next to the places.
-    private func saveShapes(_ shapes: [String: Any]) {
-        guard let url = campusPlacesURL(), let data = try? Data(contentsOf: url),
-              var saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
-        else { return }
-        saved["shapes"] = shapes
-        guard JSONSerialization.isValidJSONObject(saved),
-              let out = try? JSONSerialization.data(withJSONObject: saved)
-        else { return }
-        try? out.write(to: url, options: .atomic)
     }
 
     // MARK: View
@@ -846,16 +840,14 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             refreshResults()
             startPendingDestination()
         case "load":
-            loadPlaces()
+            loadPlaces(force: (body["force"] as? Bool) == true)
         case "pick":
             // A mark on the map was tapped (a gate, the bus stop, a school's pin, ...).
             guard let id = body["id"] as? String, let place = places.first(where: { $0.id == id }) else { return }
             pick(place)
-        case "needShapes":
-            fetchShapes(box: (body["box"] as? [NSNumber])?.map { $0.doubleValue })
-        case "shapes":
-            if let shapes = body["shapes"] as? [String: Any] {
-                saveShapes(shapes)
+        case "snapshot":
+            if let token = (body["token"] as? NSNumber)?.intValue {
+                sendOutlinePicture(token: token)
             }
         default:
             break
@@ -877,13 +869,18 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     private static let placesQuery =
         "[out:json][timeout:40];"
         + "(nwr[\"name\"](1.3275,103.7670,1.3390,103.7815);nwr[\"ref\"][\"building\"](1.3275,103.7670,1.3390,103.7815);"
-        + "nwr[\"addr:housename\"](1.3275,103.7670,1.3390,103.7815););out center tags;"
+        + "nwr[\"addr:housename\"](1.3275,103.7670,1.3390,103.7815);"
+        // Car park areas, gates and bus stops, named or not: they place the car parks, gates and
+        // bus stop of Ngee Ann's own map.
+        + "nwr[\"amenity\"=\"parking\"](1.3275,103.7670,1.3390,103.7815);"
+        + "nwr[\"barrier\"~\"^(gate|lift_gate)$\"](1.3275,103.7670,1.3390,103.7815);"
+        + "node[\"highway\"=\"bus_stop\"](1.3275,103.7670,1.3390,103.7815););out center tags;"
 
     /// The page asks for the places; the download happens here, where no browser rules get in the
     /// way. All the servers are asked at once and the first answer wins, so one slow or blocked
     /// server does not hold the others up. The page turns the answer into places.
-    private func loadPlaces() {
-        guard !isLoadingPlaces, places.isEmpty else { return }
+    private func loadPlaces(force: Bool = false) {
+        guard !isLoadingPlaces, force || places.isEmpty else { return }
         isLoadingPlaces = true
         loadFailed = false
         fetchOverpass(CampusMapViewController.placesQuery) { [weak self] result in
@@ -899,22 +896,69 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         }
     }
 
-    /// The outlines of the buildings around the schools, so a school's building can be filled with
-    /// its colour. Asked for once; the page keeps them with the places.
-    private func fetchShapes(box: [Double]?) {
-        guard let box, box.count == 4, box.allSatisfy({ $0.isFinite }),
-              box[0] > 1.0, box[0] < 1.6, box[1] > 103.0, box[1] < 104.5,
-              box[2] > box[0], box[3] > box[1], box[2] - box[0] < 0.05, box[3] - box[1] < 0.05
-        else { return }
-        let area = "(\(box[0]),\(box[1]),\(box[2]),\(box[3]))"
-        let query = "[out:json][timeout:40];way[\"building\"]\(area);out geom;"
-        fetchOverpass(query) { [weak self] result in
-            guard let self, case .success(let text) = result else { return }
-            self.webView.callAsyncJavaScript(
-                "return window.npShapes(JSON.parse(text));",
-                arguments: ["text": text],
-                in: nil, in: .page, completionHandler: nil
-            )
+    // MARK: The outline of a building, read off the map picture
+
+    /// The page asks for a picture of the map (its pins are hidden for the moment). The words on it
+    /// ("Blk 37") are read so the page knows which building is which; the page traces the chosen
+    /// building from the picture itself.
+    private func sendOutlinePicture(token: Int) {
+        guard pageReady, webView.bounds.width > 100, webView.bounds.height > 100 else { return }
+        let size = webView.bounds.size
+        let config = WKSnapshotConfiguration()
+        config.rect = webView.bounds
+        webView.takeSnapshot(with: config) { [weak self] image, _ in
+            guard let self else { return }
+            // The picture is taken: the pins can come back while it is being read.
+            self.webView.evaluateJavaScript("window.npSnapTaken && window.npSnapTaken()", completionHandler: nil)
+            guard let image else { return }
+            self.readWords(in: image) { boxes in
+                let format = UIGraphicsImageRendererFormat()
+                format.scale = 2
+                format.opaque = true
+                let flat = UIGraphicsImageRenderer(size: size, format: format).image { _ in
+                    image.draw(in: CGRect(origin: .zero, size: size))
+                }
+                guard let png = flat.pngData() else { return }
+                self.webView.callAsyncJavaScript(
+                    "return window.npOutline ? window.npOutline(token, url, boxes) : false;",
+                    arguments: [
+                        "token": token,
+                        "url": "data:image/png;base64," + png.base64EncodedString(),
+                        "boxes": boxes,
+                    ],
+                    in: nil, in: .page, completionHandler: nil
+                )
+            }
+        }
+    }
+
+    /// The words in a picture, each with its box as fractions of the picture (top left is 0, 0).
+    private func readWords(in image: UIImage, done: @escaping ([[String: Any]]) -> Void) {
+        guard let cgImage = image.cgImage else {
+            done([])
+            return
+        }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+            try? handler.perform([request])
+            var boxes: [[String: Any]] = []
+            for item in request.results ?? [] {
+                guard let item = item as? VNRecognizedTextObservation,
+                      let text = item.topCandidates(1).first?.string
+                else { continue }
+                let box = item.boundingBox
+                boxes.append([
+                    "t": text,
+                    "x": Double(box.minX),
+                    "y": Double(1 - box.maxY),
+                    "w": Double(box.width),
+                    "h": Double(box.height),
+                ])
+            }
+            DispatchQueue.main.async { done(boxes) }
         }
     }
 
@@ -1625,6 +1669,9 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             "end": [end.latitude, end.longitude],
             "endName": routeTo?.title ?? "",
         ]
+        if let id = routeTo?.place?.id {
+            options["endId"] = id
+        }
         if routeFrom.place != nil {
             options["start"] = [start.latitude, start.longitude]
             options["startName"] = routeFrom.title
@@ -1720,7 +1767,7 @@ final class CampusSearchResultsController: UITableViewController {
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: "place")
         tableView.keyboardDismissMode = .onDrag
         tableView.rowHeight = CampusSearchResultsController.rowHeight
-        tableView.separatorInset = UIEdgeInsets(top: 0, left: 62, bottom: 0, right: 0)
+        tableView.separatorInset = UIEdgeInsets(top: 0, left: 68, bottom: 0, right: 0)
         message.textAlignment = .center
         message.numberOfLines = 0
         message.font = UIFont.preferredFont(forTextStyle: .subheadline)
@@ -1763,9 +1810,7 @@ final class CampusSearchResultsController: UITableViewController {
         if let place = items[indexPath.row] {
             content.text = place.name
             content.secondaryText = place.detail.isEmpty ? nil : place.detail
-            let icon = CampusSearchResultsController.icon(for: place)
-            content.image = icon.image
-            content.imageProperties.tintColor = icon.coloured ? nil : NativeSettings.shared.theme.primary
+            content.image = CampusSearchResultsController.badge(for: place)
         } else {
             content.text = "My location"
             content.secondaryText = "Where you are now"
@@ -1784,39 +1829,47 @@ final class CampusSearchResultsController: UITableViewController {
         return cell
     }
 
-    /// A school's coloured badge with its number (as on Ngee Ann's own map), or a symbol for what the
-    /// place is.
-    private static func icon(for place: CampusPlace) -> (image: UIImage?, coloured: Bool) {
-        if let color = place.color, place.number > 0 {
-            return (badge(number: place.number, color: color), true)
-        }
-        let symbol: String
-        switch place.kind {
-        case "gate": symbol = "door.left.hand.open"
-        case "bus": symbol = "bus.fill"
-        case "entrance": symbol = "arrow.right.square.fill"
-        case "car": symbol = "parkingsign.circle.fill"
-        case "food": symbol = "fork.knife.circle.fill"
-        default: symbol = "mappin.circle.fill"
-        }
-        return (UIImage(systemName: symbol) ?? UIImage(systemName: "mappin.circle.fill"), false)
+    /// The badge of a place, drawn as on the map: a circle in the place's colour with its block
+    /// number or car park letter, or a sign for what it is.
+    static func badge(for place: CampusPlace) -> UIImage {
+        let side: CGFloat = 36
+        let canvas = CGSize(width: side, height: side)
+        let fill = place.color ?? UIColor.systemGray
+        let ring: CGFloat = 2.5
+        return UIGraphicsImageRenderer(size: canvas).image { _ in
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: canvas)).fill()
+            fill.setFill()
+            UIBezierPath(ovalIn: CGRect(x: ring, y: ring, width: side - 2 * ring, height: side - 2 * ring)).fill()
+            if !place.mark.isEmpty {
+                let count = place.mark.count
+                let attributes: [NSAttributedString.Key: Any] = [
+                    .font: UIFont.systemFont(ofSize: side * (count > 2 ? 0.34 : (count > 1 ? 0.42 : 0.5)), weight: .bold),
+                    .foregroundColor: place.ink,
+                ]
+                let text = place.mark as NSString
+                let box = text.size(withAttributes: attributes)
+                text.draw(at: CGPoint(x: (side - box.width) / 2, y: (side - box.height) / 2), withAttributes: attributes)
+            } else {
+                let configuration = UIImage.SymbolConfiguration(pointSize: side * 0.42, weight: .semibold)
+                if let glyph = UIImage(systemName: symbol(for: place.kind), withConfiguration: configuration)?
+                    .withTintColor(place.ink, renderingMode: .alwaysOriginal) {
+                    let box = glyph.size
+                    glyph.draw(in: CGRect(x: (side - box.width) / 2, y: (side - box.height) / 2, width: box.width, height: box.height))
+                }
+            }
+        }.withRenderingMode(.alwaysOriginal)
     }
 
-    private static func badge(number: Int, color: UIColor) -> UIImage {
-        let size = CGSize(width: 30, height: 30)
-        return UIGraphicsImageRenderer(size: size).image { _ in
-            color.setFill()
-            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
-            UIColor.white.setFill()
-            UIBezierPath(ovalIn: CGRect(x: 5, y: 5, width: 20, height: 20)).fill()
-            let text = "\(number)" as NSString
-            let attributes: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: number > 9 ? 11 : 13, weight: .bold),
-                .foregroundColor: UIColor.black,
-            ]
-            let box = text.size(withAttributes: attributes)
-            text.draw(at: CGPoint(x: (size.width - box.width) / 2, y: (size.height - box.height) / 2), withAttributes: attributes)
-        }.withRenderingMode(.alwaysOriginal)
+    private static func symbol(for kind: String) -> String {
+        switch kind {
+        case "gate": return "door.left.hand.open"
+        case "bus": return "bus.fill"
+        case "entrance": return "arrow.right.to.line"
+        case "food": return "fork.knife"
+        case "facility": return "building.2.fill"
+        default: return "mappin"
+        }
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {

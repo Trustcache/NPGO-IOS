@@ -1,22 +1,25 @@
-// The places on Ngee Ann's own campus map (the one with the numbered, coloured pins), put on the
-// OpenStreetMap places the app downloads.
+// The places of Ngee Ann's own campus map (the one with the coloured schools, the gates, the bus
+// stop, the car parks A-R and the food places), put on the places the app downloads from
+// OpenStreetMap, and a look (colour, sign) for every place so the map pins, the search list and
+// the chosen pin all show the same thing.
 //
-// The official map has no coordinates, so its pixels are laid over the real map: many of its
-// buildings (Blk 4, Blk 52, ...) are also in OpenStreetMap, and from those pairs the best turn,
-// scale and shift is worked out (wrong pairs, like another "Block 4" across the road, are thrown
-// out). The same shift then gives a place on the real map to everything else on the official map:
-// gates, the bus stop, car parks. A place OpenStreetMap also knows keeps OpenStreetMap's position.
-// Only places inside the campus are kept; the rest of the list (shops across the road, King
-// Albert Park, ...) is dropped.
+// Where the places are: the official map has no coordinates, so they were read off the map the app
+// itself shows (the labels of its tiles: "Blk 72", "Munch", ...) and are kept here in metres east
+// and north of the map's centre. The places the tiles do not label (car parks, gates, ...) were
+// carried over from the official picture with a smooth warp that was fitted on the places both
+// maps have. A place OpenStreetMap also knows well (a car park area, a gate, the bus stop) pulls
+// it onto OpenStreetMap's position. Only places inside the campus are kept; the rest of the list
+// (shops across the road, King Albert Park, ...) is dropped.
 (function (root) {
   'use strict';
 
-  var LAT0 = 1.3331, LNG0 = 103.7727;
+  var CENTER_LAT = 1.33312541737433, CENTER_LNG = 103.772690459158;
   var M_LAT = 110574;
-  var M_LNG = 111320 * Math.cos(LAT0 * Math.PI / 180);
+  var M_LNG = 111320 * Math.cos(CENTER_LAT * Math.PI / 180);
 
-  function toXY(lat, lng) { return { x: (lng - LNG0) * M_LNG, y: (lat - LAT0) * M_LAT }; }
-  function toLL(x, y) { return { lat: LAT0 + y / M_LAT, lng: LNG0 + x / M_LNG }; }
+  // Metres east (x) and north (y) of the centre of the map.
+  function toXY(lat, lng) { return { x: (lng - CENTER_LNG) * M_LNG, y: (lat - CENTER_LAT) * M_LAT }; }
+  function toLL(x, y) { return { lat: CENTER_LAT + y / M_LAT, lng: CENTER_LNG + x / M_LNG }; }
 
   // The same spelling the app searches with (lower case, no accents, "Blk" and "Block" alike).
   function norm(text) {
@@ -26,78 +29,112 @@
     return key.split(/\s+/).filter(Boolean).join(' ');
   }
 
-  // ---- What is on the official map. px, py are pixels of the official picture (y down). --------
+  // ---- The look of a place --------------------------------------------------------------------
 
-  // The twelve numbered, coloured buildings of its legend.
-  var SCHOOLS = [
-    { num: 1,  block: '1',  name: 'Blk 1',  detail: 'Admin Block',                               alt: 'Admin Atrium Library',                                  color: '#000000', px: 727.0, py: 938.0 },
-    { num: 2,  block: '72', name: 'Blk 72', detail: 'Business & Accountancy',                    alt: 'BA SBA School of Business and Accountancy',             color: '#A4233B', px: 457.6, py: 801.9, test: /business\s*(&|and)\s*accountancy/ },
-    { num: 3,  block: '34', name: 'Blk 34', detail: 'Design & Environment',                      alt: 'DE SDE School of Design and Environment',               color: '#B2CF53', px: 674.8, py: 502.0, test: /design\s*(&|and)\s*environment/ },
-    { num: 4,  block: '5',  name: 'Blk 5',  detail: 'Dialogue in the Dark',                      alt: 'DID',                                                   color: '#000000', px: 817.0, py: 925.0, test: /dialogue in the dark/ },
-    { num: 5,  block: '7',  name: 'Blk 7',  detail: 'Engineering (East)',                        alt: 'ENG SEG School of Engineering East',                    color: '#469CBE', px: 879.9, py: 924.6 },
-    { num: 6,  block: '37', name: 'Blk 37', detail: 'Engineering (West)',                        alt: 'ENG SEG School of Engineering West',                    color: '#469CBE', px: 540.3, py: 385.5 },
-    { num: 7,  block: '58', name: 'Blk 58', detail: 'Humanities & Interdisciplinary Studies',    alt: 'HIS SHIS Humanities and Interdisciplinary Studies',     color: '#53B6B4', px: 630.5, py: 641.1, test: /interdisciplinary studies/ },
-    { num: 8,  block: '81', name: 'Blk 81', detail: 'Health Sciences',                           alt: 'HS SHS School of Health Sciences',                      color: '#398346', px: 211.0, py: 637.3, test: /health sciences/ },
-    { num: 9,  block: '52', name: 'Blk 52', detail: 'Film & Media Studies',                      alt: 'FMS SFMS School of Film and Media Studies',             color: '#9F2E8A', px: 445.2, py: 707.8, test: /film\s*(&|and)\s*media/ },
-    { num: 10, block: '31', name: 'Blk 31', detail: 'InfoComm Technology',                       alt: 'ICT IIT SIT School of InfoComm Technology',             color: '#652D88', px: 697.8, py: 608.3, test: /infocomm/ },
-    { num: 11, block: '83', name: 'Blk 83', detail: 'Life Sciences & Chemical Technology',       alt: 'LS LSCT CT School of Life Sciences and Chemical Technology', color: '#E16E40', px: 278.0, py: 710.4, test: /life sciences/ },
-    { num: 12, block: '50', name: 'Blk 50', detail: 'CET Academy',                               alt: 'CET',                                                   color: '#2C6053', px: 402.7, py: 519.8, test: /cet academy/ }
-  ];
+  var COLORS = {
+    block: '#8e8e93', gate: '#1c1c1e', entrance: '#1c1c1e', bus: '#0071a4', car: '#2f6fd6',
+    food: '#ff9500', facility: '#5b7083', other: '#8e8e93'
+  };
 
-  // Other numbered blocks of the official map: only used to line the two maps up.
-  var ANCHORS = [
-    { block: '4', px: 752, py: 815 }, { block: '6', px: 808, py: 815 }, { block: '8', px: 872, py: 815 },
-    { block: '16', px: 1053, py: 890 }, { block: '18', px: 952, py: 757 }, { block: '20', px: 886, py: 716 },
-    { block: '22', px: 829, py: 660 }, { block: '23', px: 753, py: 705 }, { block: '25', px: 750, py: 632 },
-    { block: '27', px: 689, py: 710 }, { block: '30', px: 770, py: 568 }, { block: '35', px: 614, py: 475 },
-    { block: '39', px: 571, py: 275 }, { block: '40', px: 510, py: 225 }, { block: '43', px: 490, py: 140 },
-    { block: '44', px: 441, py: 175 }, { block: '46', px: 425, py: 367 }, { block: '47', px: 475, py: 325 },
-    { block: '51', px: 510, py: 580 }, { block: '53', px: 407, py: 680 }, { block: '54', px: 361, py: 654 },
-    { block: '56', px: 631, py: 805 }, { block: '71', px: 364, py: 860 }, { block: '73', px: 510, py: 885 },
-    { block: '75', px: 333, py: 830 }, { block: '80', px: 254, py: 630 }, { block: '82', px: 235, py: 712 }
-  ];
-
-  function carPark(letter, hx, hy) {
-    return { id: 'lmcar' + letter.toLowerCase(), kind: 'car', name: 'Car Park ' + letter, detail: 'Car park',
-             alt: 'carpark parking ' + letter, px: hx, py: hy + 27, mark: letter };
+  // White writing on a dark colour, black on a light one.
+  function inkFor(hex) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) { return '#ffffff'; }
+    var v = parseInt(m[1], 16);
+    var lum = (0.299 * ((v >> 16) & 255) + 0.587 * ((v >> 8) & 255) + 0.114 * (v & 255)) / 255;
+    return lum > 0.65 ? '#111111' : '#ffffff';
   }
 
+  var FOOD = /\b(restaurant|cafe|coffee|fast food|food court|canteen|bakery|ice cream|bar|pub|kiosk|hawker|food)\b/i;
+
+  // What a place from OpenStreetMap is, from its name and what it is called there.
+  function lookOf(name, detail) {
+    var key = norm(name), kind = 'other', mark = '';
+    var m = /^block (\d+)(?![0-9a-z])/.exec(key);
+    if (m) { kind = 'block'; mark = m[1]; }
+    else if (/(^|\s)gate \d/.test(key)) { kind = 'gate'; }
+    else if (/^bus stop/i.test(detail || '') || /^bus stop\b/.test(key)) { kind = 'bus'; }
+    else if (/^car ?park ([a-z])$/.test(key)) { kind = 'car'; mark = /^car ?park ([a-z])$/.exec(key)[1].toUpperCase(); }
+    else if (/^parking/i.test(detail || '') || /\bcar ?park\b/.test(key)) { kind = 'car'; mark = 'P'; }
+    else if (FOOD.test(detail || '') || FOOD.test(key)) { kind = 'food'; }
+    else if (/^building$/i.test(detail || '')) { kind = 'facility'; }
+    return { kind: kind, mark: mark, color: COLORS[kind], ink: inkFor(COLORS[kind]) };
+  }
+
+  // ---- What is on the official map ------------------------------------------------------------
+  // Metres east and north of the map's centre, as the labels of the tiles put them.
+
+  var BLOCKS = {
+    '1': [177.1, 76.8], '4': [113.0, 99.1], '5': [173.5, 128.2], '6': [127.4, 130.5], '7': [179.1, 165.2],
+    '8': [126.6, 167.2], '16': [167.2, 259.1], '18': [108.7, 212.9], '20': [71.6, 181.5], '23': [59.7, 108.7],
+    '27': [58.5, 72.0], '31': [5.2, 86.8], '34': [-56.1, 80.4], '35': [-81.6, 58.5], '37': [-106.7, 10.7],
+    '39': [-158.4, 43.4], '40': [-195.4, 14.7], '43': [-245.2, 14.7], '44': [-227.3, -19.5], '46': [-139.3, -51.3],
+    '47': [-146.1, -14.7], '50': [-65.3, -68.1], '51': [-17.9, -34.2], '52': [41.0, -62.9], '53': [23.1, -80.4],
+    '54': [-4.0, -102.3], '56': [94.3, 52.1], '58': [1.6, 40.6], '71': [98.3, -105.1], '72': [93.1, -62.5],
+    '73': [132.1, -23.1], '75': [77.6, -112.2], '80': [-27.9, -154.0], '81': [-32.6, -181.1], '82': [20.7, -175.1],
+    '83': [24.7, -148.5]
+  };
+
+  // The twelve coloured buildings of its legend. alt: what a student types ("BA", "ICT", ...).
+  var SCHOOLS = [
+    { block: '1',  detail: 'Admin Block',                            alt: 'Admin Atrium Library',                                       color: '#000000' },
+    { block: '72', detail: 'Business & Accountancy',                 alt: 'BA SBA School of Business and Accountancy',                  color: '#A4233B', test: /business\s*(&|and)\s*accountancy/ },
+    { block: '34', detail: 'Design & Environment',                   alt: 'DE SDE School of Design and Environment',                    color: '#B2CF53', test: /design\s*(&|and)\s*environment/ },
+    { block: '5',  detail: 'Dialogue in the Dark',                   alt: 'DID',                                                        color: '#000000', test: /dialogue in the dark/ },
+    { block: '7',  detail: 'Engineering (East)',                     alt: 'ENG SEG School of Engineering East',                         color: '#469CBE' },
+    { block: '37', detail: 'Engineering (West)',                     alt: 'ENG SEG School of Engineering West',                         color: '#469CBE' },
+    { block: '58', detail: 'Humanities & Interdisciplinary Studies', alt: 'HIS SHIS Humanities and Interdisciplinary Studies',          color: '#53B6B4', test: /interdisciplinary studies/ },
+    { block: '81', detail: 'Health Sciences',                        alt: 'HS SHS School of Health Sciences',                           color: '#398346', test: /health sciences/ },
+    { block: '52', detail: 'Film & Media Studies',                   alt: 'FMS SFMS School of Film and Media Studies',                  color: '#9F2E8A', test: /film\s*(&|and)\s*media/ },
+    { block: '31', detail: 'InfoComm Technology',                    alt: 'ICT IIT SIT School of InfoComm Technology',                  color: '#652D88', test: /infocomm/ },
+    { block: '83', detail: 'Life Sciences & Chemical Technology',    alt: 'LS LSCT CT School of Life Sciences and Chemical Technology', color: '#E16E40', test: /life sciences/ },
+    { block: '50', detail: 'CET Academy',                            alt: 'CET',                                                        color: '#2C6053', test: /cet academy/ }
+  ];
+
+  function carPark(letter, e, n) {
+    return { id: 'lmcar' + letter.toLowerCase(), kind: 'car', name: 'Car Park ' + letter, detail: 'Car park', mark: letter,
+             alt: 'carpark parking ' + letter, e: e, n: n, test: new RegExp('^car ?park ' + letter.toLowerCase() + '$'), r: 150, snap: 'parking', snapR: 40 };
+  }
+
+  // real: read straight off the tiles (kept where the tiles show it). The others were carried over
+  // from the official picture; if OpenStreetMap names the same place nearby, its position is used.
   var OTHERS = [
-    { id: 'lmgate2', kind: 'gate', name: 'Gate 2', detail: 'Gate', alt: 'entrance exit', px: 495, py: 1084, test: /(^|\s)gate 2\b/, r: 60 },
-    { id: 'lmgate3', kind: 'gate', name: 'Gate 3', detail: 'Gate', alt: 'entrance exit', px: 293, py: 806, test: /(^|\s)gate 3\b/, r: 60 },
-    { id: 'lmgate4', kind: 'gate', name: 'Gate 4', detail: 'Gate', alt: 'entrance exit', px: 1139, py: 850, test: /(^|\s)gate 4\b/, r: 60 },
-    { id: 'lmmain', kind: 'entrance', name: 'Main Entrance', detail: 'Clementi Road', alt: 'entrance', px: 657, py: 1075 },
+    { id: 'lmgate2', kind: 'gate', name: 'Gate 2', detail: 'Gate', alt: 'entrance exit', e: 221.4, n: -45.4, test: /(^|\s)gate 2\b/, r: 60, snap: 'gate', snapR: 25 },
+    { id: 'lmgate3', kind: 'gate', name: 'Gate 3', detail: 'Gate', alt: 'entrance exit', e: 66.4, n: -139.5, test: /(^|\s)gate 3\b/, r: 60, snap: 'gate', snapR: 25 },
+    { id: 'lmgate4', kind: 'gate', name: 'Gate 4', detail: 'Gate', alt: 'entrance exit', e: 156.0, n: 304.2, test: /(^|\s)gate 4\b/, r: 60, snap: 'gate', snapR: 25 },
+    { id: 'lmmain', kind: 'entrance', name: 'Main Entrance', detail: 'Clementi Road', alt: 'entrance', e: 235.8, n: 32.7 },
     { id: 'lmbus', kind: 'bus', name: 'Bus Stop', detail: 'Outside the Main Entrance', alt: 'Ngee Ann Poly bus stop Clementi Road',
-      px: 569, py: 1078, r: 120, test: /ngee ann/, not: /^opp\b/ },
-    carPark('A', 793, 1023), carPark('B', 942, 985), carPark('C', 900, 807), carPark('D', 816, 594),
-    carPark('E', 535, 138), carPark('F', 365, 238), carPark('G', 408, 413), carPark('H', 166, 440),
-    carPark('J', 340, 562), carPark('K', 110, 661), carPark('L', 329, 678), carPark('M', 443, 513),
-    carPark('N', 567, 605), carPark('O', 346, 958), carPark('P', 588, 810), carPark('R', 408, 836),
-    { id: 'lmmakan', kind: 'food', name: 'Makan Place', detail: 'Food', alt: 'canteen food court', px: 422, py: 580, test: /makan place/, r: 80 },
-    { id: 'lmfoodclub', kind: 'food', name: 'Food Club', detail: 'Food', alt: 'canteen food court', px: 826, py: 735, test: /food club/, r: 80 },
-    { id: 'lmmunch', kind: 'food', name: 'Munch', detail: 'Food', alt: 'canteen', px: 440, py: 957, test: /^munch\b/, r: 80 },
-    { id: 'lmconvention', kind: 'facility', name: 'Convention Centre', detail: 'Blk 68 · LT 68A–E', alt: 'Blk 68 LT 68A LT 68B LT 68C LT 68D LT 68E convention ctr',
-      px: 553, py: 725, test: /convention/, block: '68', r: 90 },
-    { id: 'lmsports', kind: 'facility', name: 'Sports Complex', detail: 'Sports', alt: 'gym', px: 1080, py: 945, test: /sports complex/, r: 100 },
-    { id: 'lmmainfield', kind: 'facility', name: 'Main Field', detail: 'Sports', alt: 'field track', px: 1081, py: 1005, test: /main field/, r: 100 },
-    { id: 'lmpool', kind: 'facility', name: 'Swimming Pool', detail: 'Sports', alt: '', px: 990, py: 865, test: /swimming pool/, r: 80 },
-    { id: 'lmadminfield', kind: 'facility', name: 'Admin Field', detail: 'Field', alt: '', px: 567, py: 1000, test: /admin field/, r: 100 },
-    { id: 'lmtraining', kind: 'facility', name: 'Training Field', detail: 'Field', alt: '', px: 260, py: 498, test: /training field/, r: 100 },
-    { id: 'lmsolar', kind: 'facility', name: 'Solar Tech Centre', detail: 'Building', alt: '', px: 611, py: 336, test: /solar tech/, r: 80 },
-    { id: 'lmaerospace', kind: 'facility', name: 'Aerospace Hub', detail: 'Building', alt: '', px: 470, py: 410, test: /aerospace hub/, r: 100 },
-    { id: 'lmhouse', kind: 'facility', name: 'The House', detail: 'Building', alt: 'LT 71A LT 71B LT 71C LT 71D', px: 352, py: 790, test: /^the house$/, r: 80 },
-    { id: 'lmmusicbox', kind: 'facility', name: 'Music Box', detail: 'Building', alt: 'musicbox', px: 475, py: 915, test: /music\s*box/, r: 80 }
+      e: 234.8, n: -9.6, real: true, test: /^ngee ann poly/, not: /^opp\b/, r: 60 },
+    carPark('A', 234.2, 104.8), carPark('B', 223.9, 186.1), carPark('C', 137.5, 180.4), carPark('D', 20.3, 150.5),
+    carPark('E', -223.9, 35.3), carPark('F', -191.5, -69.3), carPark('G', -101.8, -63.2), carPark('H', -115.1, -188.7),
+    carPark('J', -35.3, -109.2), carPark('K', -13.9, -233.0), carPark('L', 23.6, -121.2), carPark('M', -49.0, -54.5),
+    carPark('N', 4.9, 5.3), carPark('O', 153.3, -112.1), carPark('P', 113.2, 14.6), carPark('R', 108.5, -82.2),
+    { id: 'lmmakan', kind: 'food', name: 'Makan Place', detail: 'Food', alt: 'canteen food court', e: -30.5, n: -68.4, test: /makan place/, r: 80 },
+    { id: 'lmfoodclub', kind: 'food', name: 'Food Club', detail: 'Food', alt: 'canteen food court', e: 81.4, n: 147.0, test: /food club/, r: 80 },
+    { id: 'lmmunch', kind: 'food', name: 'Munch', detail: 'Food', alt: 'canteen', e: 141.3, n: -49.8, real: true, test: /^munch\b/, r: 60 },
+    { id: 'lmmusicbox', kind: 'facility', name: 'Music Box', detail: 'Building', alt: 'musicbox', e: 155.2, n: -69.3, real: true, test: /music\s*box/, r: 60 },
+    { id: 'lmconvention', kind: 'facility', name: 'Convention Centre', detail: 'Blk 68 \u00b7 LT 68A\u2013E', alt: 'Blk 68 LT 68A LT 68B LT 68C LT 68D LT 68E convention ctr',
+      e: 56.1, n: -6.0, real: true, test: /convention/, block: '68', r: 60 },
+    { id: 'lmsports', kind: 'facility', name: 'Sports Complex', detail: 'Sports', alt: 'gym', e: 197.7, n: 263.6, test: /sports complex/, r: 100 },
+    { id: 'lmmainfield', kind: 'facility', name: 'Main Field', detail: 'Sports', alt: 'field track', e: 226.9, n: 253.9, real: true, test: /main field/, r: 80, flat: true },
+    { id: 'lmpool', kind: 'facility', name: 'Swimming Pool', detail: 'Sports', alt: '', e: 156.2, n: 225.9, test: /swimming pool/, r: 80 },
+    { id: 'lmadminfield', kind: 'facility', name: 'Admin Field', detail: 'Field', alt: '', e: 181.1, n: -14.7, real: true, test: /admin field/, r: 60, flat: true },
+    { id: 'lmtraining', kind: 'facility', name: 'Training Field', detail: 'Field', alt: '', e: -85.6, n: -140.1, real: true, test: /training field/, r: 80, flat: true },
+    { id: 'lmsolar', kind: 'facility', name: 'Solar Tech Centre', detail: 'Building', alt: '', e: -131.6, n: 60.3, test: /solar tech/, r: 80 },
+    { id: 'lmaerospace', kind: 'facility', name: 'Aerospace Hub', detail: 'Building', alt: '', e: -109.3, n: -27.9, test: /aerospace hub/, r: 100 },
+    { id: 'lmhouse', kind: 'facility', name: 'The House', detail: 'Building', alt: 'LT 71A LT 71B LT 71C LT 71D', e: 67.1, n: -109.7, test: /^the house$/, r: 80 }
   ];
 
   // Not Ngee Ann, but close enough to the campus to turn up in the same box.
   var NOT_NP = /\b(sim hq|suss|university of social sciences|far east flora|maju camp|children'?s aid|melrose|king albert|kap)\b|^opp\b/;
 
-  var CENTRE = toXY(1.33312541737433, 103.772690459158);
-  var FALLBACK_RADIUS = 450;    // metres, when the two maps could not be lined up
-  var HULL_MARGIN = 25;         // metres around the outermost places of the official map
-  var MAX_FROM_CENTRE = 700;
+  var FALLBACK_RADIUS = 450;    // metres from the centre, when there is nothing to measure against
+  var HULL_MARGIN = 35;         // metres around the outermost places of the official map
+  var MAX_FROM_CENTRE = 650;
 
-  // ---- Lining the two maps up -----------------------------------------------------------------
+  // ---- Helpers ----------------------------------------------------------------------------------
+
+  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
 
   function blockNumber(item) {
     var m = /^block (\d+)(?![0-9a-z])/.exec(item.key);
@@ -106,156 +143,9 @@
     return '';
   }
 
-  // z = px - i*py ; w = east + i*north ; w = c*z + t   (turn and scale c, shift t)
-  function similarity(z1, w1, z2, w2) {
-    var dzx = z1.x - z2.x, dzy = z1.y - z2.y;
-    var den = dzx * dzx + dzy * dzy;
-    if (den < 1e-9) { return null; }
-    var dwx = w1.x - w2.x, dwy = w1.y - w2.y;
-    var c = { x: (dwx * dzx + dwy * dzy) / den, y: (dwy * dzx - dwx * dzy) / den };
-    var t = { x: w1.x - (c.x * z1.x - c.y * z1.y), y: w1.y - (c.x * z1.y + c.y * z1.x) };
-    return { c: c, t: t };
-  }
-
-  function applySim(m, z) {
-    return { x: m.c.x * z.x - m.c.y * z.y + m.t.x, y: m.c.x * z.y + m.c.y * z.x + m.t.y };
-  }
-
-  function fitSimilarity(pairs) {
-    var n = pairs.length, zx = 0, zy = 0, wx = 0, wy = 0, i;
-    for (i = 0; i < n; i++) { zx += pairs[i].z.x; zy += pairs[i].z.y; wx += pairs[i].w.x; wy += pairs[i].w.y; }
-    zx /= n; zy /= n; wx /= n; wy /= n;
-    var num = { x: 0, y: 0 }, den = 0;
-    for (i = 0; i < n; i++) {
-      var a = { x: pairs[i].z.x - zx, y: pairs[i].z.y - zy };
-      var b = { x: pairs[i].w.x - wx, y: pairs[i].w.y - wy };
-      num.x += a.x * b.x + a.y * b.y;          // conj(a) * b
-      num.y += a.x * b.y - a.y * b.x;
-      den += a.x * a.x + a.y * a.y;
-    }
-    if (den < 1e-9) { return null; }
-    var c = { x: num.x / den, y: num.y / den };
-    return { c: c, t: { x: wx - (c.x * zx - c.y * zy), y: wy - (c.x * zy + c.y * zx) } };
-  }
-
-  // Full affine (the official map may be a little stretched): e = a*px + b*py + tx, n = c*px + d*py + ty.
-  function solve(A, b) {
-    var n = b.length, i, j, k;
-    var M = [];
-    for (i = 0; i < n; i++) { M.push(A[i].slice().concat([b[i]])); }
-    for (i = 0; i < n; i++) {
-      var piv = i;
-      for (j = i + 1; j < n; j++) { if (Math.abs(M[j][i]) > Math.abs(M[piv][i])) { piv = j; } }
-      if (Math.abs(M[piv][i]) < 1e-9) { return null; }
-      var tmp = M[i]; M[i] = M[piv]; M[piv] = tmp;
-      for (j = i + 1; j < n; j++) {
-        var f = M[j][i] / M[i][i];
-        for (k = i; k <= n; k++) { M[j][k] -= f * M[i][k]; }
-      }
-    }
-    var x = new Array(n);
-    for (i = n - 1; i >= 0; i--) {
-      var s = M[i][n];
-      for (j = i + 1; j < n; j++) { s -= M[i][j] * x[j]; }
-      x[i] = s / M[i][i];
-    }
-    return x;
-  }
-
-  function fitAffine(pairs) {
-    var A = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], be = [0, 0, 0], bn = [0, 0, 0], i, r, c;
-    for (i = 0; i < pairs.length; i++) {
-      var row = [pairs[i].p.x, pairs[i].p.y, 1];
-      for (r = 0; r < 3; r++) {
-        for (c = 0; c < 3; c++) { A[r][c] += row[r] * row[c]; }
-        be[r] += row[r] * pairs[i].w.x;
-        bn[r] += row[r] * pairs[i].w.y;
-      }
-    }
-    var e = solve(A, be), n = solve(A, bn);
-    if (!e || !n) { return null; }
-    return { e: e, n: n };
-  }
-
-  function applyAffine(m, p) {
-    return { x: m.e[0] * p.x + m.e[1] * p.y + m.e[2], y: m.n[0] * p.x + m.n[1] * p.y + m.n[2] };
-  }
-
-  function dist(a, b) { return Math.hypot(a.x - b.x, a.y - b.y); }
-
-  // anchors: [{ p: {x: px, y: py}, cands: [{x, y} metres] }]. Returns { map(px, py) -> {x, y}, rms, used } or null.
-  function lineUp(anchors) {
-    var list = anchors.filter(function (a) { return a.cands.length > 0; });
-    if (list.length < 5) { return null; }
-    var i, j, k, l;
-    function zOf(a) { return { x: a.p.x, y: -a.p.y }; }
-    var best = null;
-    for (i = 0; i < list.length; i++) {
-      for (j = i + 1; j < list.length; j++) {
-        var za = zOf(list[i]), zb = zOf(list[j]);
-        if (dist(za, zb) < 150) { continue; }
-        for (k = 0; k < list[i].cands.length; k++) {
-          for (l = 0; l < list[j].cands.length; l++) {
-            var m = similarity(za, list[i].cands[k], zb, list[j].cands[l]);
-            if (!m) { continue; }
-            var s = Math.hypot(m.c.x, m.c.y);
-            if (s < 0.25 || s > 1.2) { continue; }
-            var count = 0, sum = 0;
-            for (var q = 0; q < list.length; q++) {
-              var at = applySim(m, zOf(list[q])), near = 1e9;
-              for (var r = 0; r < list[q].cands.length; r++) { near = Math.min(near, dist(at, list[q].cands[r])); }
-              if (near <= 25) { count++; sum += near * near; }
-            }
-            if (!best || count > best.count || (count === best.count && sum < best.sum)) {
-              best = { m: m, count: count, sum: sum };
-            }
-          }
-        }
-      }
-    }
-    if (!best || best.count < 5) { return null; }
-
-    function pairsFor(apply, limit) {
-      var out = [];
-      list.forEach(function (a) {
-        var at = apply(a), near = null, nd = 1e9;
-        a.cands.forEach(function (c) { var d = dist(at, c); if (d < nd) { nd = d; near = c; } });
-        if (near && nd <= limit) { out.push({ a: a, z: zOf(a), p: a.p, w: near }); }
-      });
-      return out;
-    }
-
-    var model = best.m, pairs = [], round;
-    for (round = 0; round < 4; round++) {
-      pairs = pairsFor(function (a) { return applySim(model, zOf(a)); }, round === 0 ? 25 : 18);
-      if (pairs.length < 5) { return null; }
-      var refit = fitSimilarity(pairs);
-      if (!refit) { return null; }
-      model = refit;
-    }
-    function rmsOf(apply) {
-      var s = 0;
-      pairs.forEach(function (pr) { s += Math.pow(dist(apply(pr), pr.w), 2); });
-      return Math.sqrt(s / pairs.length);
-    }
-    var simMap = function (p) { return applySim(model, { x: p.x, y: -p.y }); };
-    var rms = rmsOf(function (pr) { return simMap(pr.p); });
-    var chosen = simMap, kind = 'similarity';
-    if (pairs.length >= 12) {
-      var aff = fitAffine(pairs);
-      if (aff) {
-        var affMap = function (p) { return applyAffine(aff, p); };
-        var det = aff.e[0] * aff.n[1] - aff.e[1] * aff.n[0];
-        var sx = Math.hypot(aff.e[0], aff.n[0]), sy = Math.hypot(aff.e[1], aff.n[1]);
-        var affRms = rmsOf(function (pr) { return affMap(pr.p); });
-        // Only worth it when it is clearly closer and has not turned the map over or squashed it.
-        if (affRms < rms * 0.8 && sy / sx > 0.8 && sy / sx < 1.25 && Math.abs(det) > 0.01) {
-          chosen = affMap; rms = affRms; kind = 'affine';
-        }
-      }
-    }
-    if (rms > 20) { return null; }
-    return { map: function (px, py) { return chosen({ x: px, y: py }); }, rms: rms, used: pairs.length, kind: kind };
+  function median(list) {
+    var s = list.slice().sort(function (a, b) { return a - b; }), n = s.length;
+    return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2;
   }
 
   // ---- Inside the campus ----------------------------------------------------------------------
@@ -298,53 +188,98 @@
 
   // ---- Put it together ------------------------------------------------------------------------
 
-  // raw: the places read from OpenStreetMap ({id, name, alt, detail, lat, lng}).
-  // Returns { places, fit } - places is what the app searches, fit says how the maps were lined up.
+  // The blocks OpenStreetMap has too say whether the whole map sits where it was read. Normally the
+  // two agree to a few metres and nothing moves; if the places are all off the same way, by more
+  // than the maps differ among themselves, everything is moved by that much.
+  function calibrate(items) {
+    var dx = [], dy = [];
+    Object.keys(BLOCKS).forEach(function (b) {
+      var at = { x: BLOCKS[b][0], y: BLOCKS[b][1] }, best = null, bd = 1e9;
+      items.forEach(function (it) {
+        if (blockNumber(it) !== b) { return; }
+        var d = dist(it, at);
+        if (d < bd) { bd = d; best = it; }
+      });
+      if (best && bd <= 120) { dx.push(best.x - at.x); dy.push(best.y - at.y); }
+    });
+    var res = { n: dx.length, x: 0, y: 0, applied: false };
+    if (dx.length < 8) { return res; }
+    var mx = median(dx), my = median(dy);
+    var spread = median(dx.map(function (v, i) { return Math.hypot(v - mx, dy[i] - my); }));
+    res.x = mx; res.y = my; res.spread = spread;
+    if (Math.hypot(mx, my) > 15 && Math.hypot(mx, my) <= 150 && spread <= 12) {
+      res.applied = true;
+    } else {
+      res.x = 0; res.y = 0;
+    }
+    return res;
+  }
+
+  // Pairs (place, candidate) taken nearest first, each candidate used once.
+  function assign(specs, cands, radiusOf) {
+    var pairs = [];
+    specs.forEach(function (s) {
+      cands.forEach(function (c) {
+        var d = dist(s.at, c);
+        if (d <= radiusOf(s)) { pairs.push({ s: s, c: c, d: d }); }
+      });
+    });
+    pairs.sort(function (a, b) { return a.d - b.d; });
+    var usedS = {}, usedC = {}, out = [];
+    pairs.forEach(function (pr) {
+      if (usedS[pr.s.id] || usedC[pr.c.i]) { return; }
+      usedS[pr.s.id] = true; usedC[pr.c.i] = true;
+      out.push(pr);
+    });
+    return out;
+  }
+
+  // raw: the places read from OpenStreetMap ({id, name, alt, detail, lat, lng}; "snap" ones are
+  // car park areas, gates and bus stops, which only position things).
+  // Returns { places, calib }: the places the app searches and shows.
   function build(raw) {
-    var items = [];
+    var items = [], snaps = [];
     (raw || []).forEach(function (p) {
       if (!p || typeof p.lat !== 'number' || typeof p.lng !== 'number') { return; }
       var xy = toXY(p.lat, p.lng);
-      items.push({ p: p, key: norm(p.name), x: xy.x, y: xy.y });
+      if (p.snap) { snaps.push({ i: snaps.length, kind: p.snap, x: xy.x, y: xy.y }); }
+      if (p.name) { items.push({ p: p, key: norm(p.name), x: xy.x, y: xy.y }); }
     });
 
-    // Anchors: the blocks both maps have.
-    var anchors = [];
-    function addAnchor(block, px, py, test) {
-      var cands = [];
-      items.forEach(function (it) {
-        if (blockNumber(it) === block || (test && test.test(it.key))) { cands.push({ x: it.x, y: it.y }); }
-      });
-      anchors.push({ p: { x: px, y: py }, cands: cands });
-    }
-    SCHOOLS.forEach(function (s) { addAnchor(s.block, s.px, s.py, s.test); });
-    ANCHORS.forEach(function (a) { addAnchor(a.block, a.px, a.py, null); });
-    var fit = lineUp(anchors);
+    var calib = calibrate(items);
+    function at(e, n) { return { x: e + calib.x, y: n + calib.y }; }
 
     var out = [], taken = {};
 
-    function place(spec, at, fromOsm) {
+    function place(spec, pos, extra) {
+      var look = lookOf(spec.name, spec.detail);
+      var kind = spec.kind || look.kind;
+      var color = spec.color || COLORS[kind] || COLORS.other;
+      var ll = toLL(pos.x, pos.y);
       var p = {
         id: spec.id, name: spec.name, alt: spec.alt || '', detail: spec.detail || '',
-        lat: at.lat, lng: at.lng, kind: spec.kind, lm: 1, osm: fromOsm ? 1 : 0
+        lat: ll.lat, lng: ll.lng, kind: kind, color: color, ink: inkFor(color),
+        mark: spec.mark || '', lm: 1
       };
-      if (spec.color) { p.color = spec.color; p.num = spec.num; }
       if (spec.block) { p.block = spec.block; }
-      if (spec.mark) { p.mark = spec.mark; }
+      if (spec.school) { p.school = 1; }
+      if (spec.flat) { p.flat = 1; }
+      if (spec.tiles) { p.tiles = 1; }
+      if (extra) { Object.keys(extra).forEach(function (k) { p[k] = extra[k]; }); }
       return p;
     }
 
+    // The OpenStreetMap entry of the same thing: by block number, or by name, near where it is.
     function claim(spec, expected, radius) {
       var found = [];
       items.forEach(function (it) {
         if (taken[it.p.id]) { return; }
-        var hit = false;
-        if (spec.block && blockNumber(it) === spec.block) { hit = true; }
-        if (!hit && spec.test && spec.test.test(it.key) && !(spec.not && spec.not.test(it.key))) { hit = true; }
+        var byBlock = !!(spec.block && blockNumber(it) === spec.block);
+        var hit = byBlock || !!(spec.test && spec.test.test(it.key) && !(spec.not && spec.not.test(it.key)));
         if (!hit) { return; }
-        var d = expected ? dist(it, expected) : dist(it, CENTRE);
-        if (d > (expected ? radius : FALLBACK_RADIUS)) { return; }
-        found.push({ it: it, d: d, byBlock: !!(spec.block && blockNumber(it) === spec.block) });
+        var d = dist(it, expected);
+        if (d > radius) { return; }
+        found.push({ it: it, d: d, byBlock: byBlock });
       });
       found.sort(function (a, b) {
         if (a.byBlock !== b.byBlock) { return a.byBlock ? -1 : 1; }
@@ -355,39 +290,55 @@
     }
 
     var corners = [];
-    function expectedAt(px, py) { return fit ? fit.map(px, py) : null; }
 
+    // The schools and the other numbered blocks of the official map.
     SCHOOLS.forEach(function (s) {
-      var exp = expectedAt(s.px, s.py);
-      if (exp) { corners.push(exp); }
-      var spec = { id: '', name: s.name, alt: s.alt, detail: s.detail, kind: 'block', color: s.color, num: s.num, block: s.block, test: s.test };
-      var found = claim(spec, exp, 90);
-      if (found) {
-        spec.id = found.p.id;
-        out.push(place(spec, { lat: found.p.lat, lng: found.p.lng }, true));
-      } else if (exp) {
-        spec.id = 'lmblk' + s.block;
-        out.push(place(spec, toLL(exp.x, exp.y), false));
+      var base = BLOCKS[s.block];
+      var pos = at(base[0], base[1]);
+      var spec = { id: 'lmblk' + s.block, name: 'Blk ' + s.block, alt: s.alt, detail: s.detail, kind: 'block', color: s.color,
+                   mark: s.block, block: s.block, test: s.test, school: true, tiles: true };
+      corners.push(pos);
+      var found = claim(spec, pos, 120);
+      // The place read off the tiles stands, unless OpenStreetMap has the block clearly elsewhere
+      // (which would mean the reading is wrong, not the map).
+      if (found && dist(found, pos) > 40 && dist(found, pos) <= 120 && /^block \d+$/.test(found.key)) {
+        pos = { x: found.x, y: found.y };
       }
+      out.push(place(spec, pos));
     });
-    ANCHORS.forEach(function (a) {
-      var exp = expectedAt(a.px, a.py);
-      if (exp) { corners.push(exp); }
-    });
+    Object.keys(BLOCKS).forEach(function (b) { corners.push(at(BLOCKS[b][0], BLOCKS[b][1])); });
+
+    var carSpecs = [], gateSpecs = [];
+    var made = {};
     OTHERS.forEach(function (o) {
-      var exp = expectedAt(o.px, o.py);
-      if (exp) { corners.push(exp); }
-      var spec = { id: o.id, name: o.name, alt: o.alt, detail: o.detail, kind: o.kind, mark: o.mark, block: null, test: o.test, not: o.not };
-      var found = (o.test || o.block) ? claim({ block: o.block, test: o.test, not: o.not }, exp, o.r || 90) : null;
-      if (found) {
-        out.push(place(spec, { lat: found.p.lat, lng: found.p.lng }, true));
-      } else if (exp) {
-        out.push(place(spec, toLL(exp.x, exp.y), false));
+      var pos = at(o.e, o.n);
+      corners.push(pos);
+      var spec = { id: o.id, name: o.name, alt: o.alt, detail: o.detail, kind: o.kind, mark: o.mark, block: o.block || null,
+                   test: o.test, not: o.not, flat: o.flat, tiles: !!(o.real && !o.flat) };
+      var found = (o.test || o.block) ? claim(spec, pos, o.r || 90) : null;
+      var p;
+      if (found && !o.real) {
+        p = place(spec, { x: found.x, y: found.y }, { osm: 1 });
+      } else {
+        p = place(spec, pos);
+        if (o.snap) { (o.snap === 'parking' ? carSpecs : gateSpecs).push({ id: o.id, at: pos, r: o.snapR, p: p }); }
       }
+      made[o.id] = p;
+      out.push(p);
+    });
+
+    // Car park areas and gates OpenStreetMap has, but does not name: the nearest one (nearest pair
+    // first) to a car park or gate of the official map is taken as it.
+    [[carSpecs, 'parking'], [gateSpecs, 'gate']].forEach(function (group) {
+      var cands = snaps.filter(function (c) { return c.kind === group[1]; });
+      assign(group[0], cands, function (s) { return s.r; }).forEach(function (pr) {
+        var ll = toLL(pr.c.x, pr.c.y);
+        pr.s.p.lat = ll.lat; pr.s.p.lng = ll.lng; pr.s.p.osm = 1;
+      });
     });
 
     // What is left of OpenStreetMap's list: only what is on the campus.
-    var poly = fit ? hull(corners) : null;
+    var poly = hull(corners);
     var lmKeys = {};
     out.forEach(function (l) { lmKeys[norm(l.name)] = true; });
     var rest = [];
@@ -395,32 +346,30 @@
       if (taken[it.p.id]) { return; }
       if (NOT_NP.test(it.key)) { return; }
       var here = { x: it.x, y: it.y };
-      if (poly) {
-        if (!nearHull(poly, here, HULL_MARGIN) || dist(here, CENTRE) > MAX_FROM_CENTRE) { return; }
-      } else if (dist(here, CENTRE) > FALLBACK_RADIUS) {
-        return;
-      }
+      if (!nearHull(poly, here, HULL_MARGIN) || dist(here, { x: 0, y: 0 }) > MAX_FROM_CENTRE) { return; }
       if (lmKeys[it.key]) {
         var twin = out.some(function (l) {
-          var xy = toXY(l.lat, l.lng);
-          return norm(l.name) === it.key && dist(xy, here) < 150;
+          return norm(l.name) === it.key && dist(toXY(l.lat, l.lng), here) < 150;
         });
         if (twin) { return; }
       }
-      rest.push(it.p);
+      var look = lookOf(it.p.name, it.p.detail);
+      var copy = {
+        id: it.p.id, name: it.p.name, alt: it.p.alt || '', detail: it.p.detail || '',
+        lat: it.p.lat, lng: it.p.lng, kind: look.kind, color: look.color, ink: look.ink, mark: look.mark
+      };
+      if (look.kind === 'block') { copy.block = look.mark; }
+      rest.push(copy);
     });
 
     var places = out.concat(rest);
     places.sort(function (a, b) { return a.name.localeCompare(b.name); });
-    return {
-      places: places,
-      fit: fit ? { rms: fit.rms, used: fit.used, kind: fit.kind } : null
-    };
+    return { places: places, calib: { n: calib.n, x: calib.x, y: calib.y, applied: calib.applied } };
   }
 
   root.NPLandmarks = {
-    build: build, norm: norm, toXY: toXY, toLL: toLL, lineUp: lineUp, hull: hull, nearHull: nearHull,
-    SCHOOLS: SCHOOLS, ANCHORS: ANCHORS, OTHERS: OTHERS
+    build: build, norm: norm, toXY: toXY, toLL: toLL, hull: hull, nearHull: nearHull, lookOf: lookOf, inkFor: inkFor,
+    calibrate: calibrate, COLORS: COLORS, BLOCKS: BLOCKS, SCHOOLS: SCHOOLS, OTHERS: OTHERS
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = root.NPLandmarks; }
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

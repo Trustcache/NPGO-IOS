@@ -28,16 +28,17 @@
   .me-beam.on { opacity: 1; }
   .me-dot { position: absolute; left: 32px; top: 32px; box-sizing: border-box; width: 20px; height: 20px; border-radius: 50%; background: #0a84ff; border: 3px solid #fff;
             box-shadow: 0 0 0 1px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.4); }
-  .np-label { font-weight: 600; font-size: 13px; color: #111; background: rgba(255,255,255,.94); border: none; border-radius: 10px;
-              box-shadow: 0 1px 6px rgba(0,0,0,.3); padding: 4px 9px; max-width: 220px; white-space: normal; text-align: center; }
+  .np-label { font-size: 13px; line-height: 1.2; color: #111; background: #fff; border: none; border-radius: 10px;
+              box-shadow: 0 1px 6px rgba(0,0,0,.3); padding: 5px 10px; white-space: nowrap; text-align: center; }
   .np-label::before { display: none; }
-  /* The marks from Ngee Ann's own campus map: blocks and gates from zoom 16, car parks and food from 17. */
+  .np-label b { display: block; font-weight: 700; font-size: 14px; }
+  .np-label span { display: block; font-weight: 500; font-size: 11px; color: #636366; margin-top: 1px; }
+  /* The marks from Ngee Ann's own campus map: blocks, gates and the bus stop from zoom 16, car parks and food from 17. */
   .lm { background: none; border: none; display: none; }
   .z16 .lm-a, .z17 .lm-b { display: block; }
-  .lm-dot { box-sizing: border-box; display: flex; align-items: center; justify-content: center; border-radius: 50%;
-            box-shadow: 0 1px 4px rgba(0,0,0,.4); border: 2px solid #fff; }
-  .lm-dot svg { width: 70%; height: 70%; display: block; }
-  .lm-car { background: #fff; border: 2px solid #111; color: #111; font-weight: 700; font-size: 12px; line-height: 1; }
+  .lm svg, .pin svg { display: block; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
+  /* While the picture of the map is taken, nothing is drawn over it. */
+  .snap .leaflet-marker-pane, .snap .leaflet-shadow-pane, .snap .leaflet-tooltip-pane, .snap .leaflet-overlay-pane { visibility: hidden !important; }
   #toast { position: fixed; left: 50%; bottom: calc(var(--bottom, 0px) + 84px); transform: translateX(-50%); z-index: 1000;
            max-width: 80%; padding: 9px 14px; border-radius: 16px; background: rgba(30,30,30,.86); color: #fff; font-weight: 500;
            opacity: 0; pointer-events: none; transition: opacity .2s; text-align: center; }
@@ -49,6 +50,7 @@
 <div id="toast"></div>
 <script src="leaflet.js"></script>
 <script src="landmarks.js"></script>
+<script src="outline.js"></script>
 <script>
 (function () {
   'use strict';
@@ -78,7 +80,7 @@
     doubleClickZoom: false      // replaced by the double tap below
   });
   map.attributionControl.setPrefix(false);
-  L.tileLayer(TILES, {
+  var tileLayer = L.tileLayer(TILES, {
     minZoom: 11,
     maxZoom: 19,
     maxNativeZoom: 19,
@@ -162,22 +164,27 @@
       if (!name && tags.ref && tags.building) {
         name = /[A-Za-z]/.test(tags.ref) ? tags.ref : 'Block ' + tags.ref;
       }
-      if (!name) { continue; }
+      // Car park areas, gates and bus stops are kept even without a name: they only say where
+      // the car parks, gates and bus stop of Ngee Ann's own map really are.
+      var snap = tags.amenity === 'parking' ? 'parking' : (/^(gate|lift_gate)$/.test(tags.barrier || '') ? 'gate' : (tags.highway === 'bus_stop' ? 'bus' : ''));
+      if (!name && !snap) { continue; }
       var lat = el.type === 'node' ? el.lat : (el.center && el.center.lat);
       var lng = el.type === 'node' ? el.lon : (el.center && el.center.lon);
       if (typeof lat !== 'number' || typeof lng !== 'number') { continue; }
       if (!DEFAULT_BOUNDS.contains([lat, lng])) { continue; }
-      var key = name.toLowerCase() + '|' + lat.toFixed(3) + '|' + lng.toFixed(3);
+      var key = (name ? name.toLowerCase() : el.type.charAt(0) + el.id) + '|' + lat.toFixed(3) + '|' + lng.toFixed(3);
       if (seen[key]) { continue; }
       seen[key] = true;
-      list.push({
+      var entry = {
         id: el.type.charAt(0) + el.id,
         name: name,
         alt: tags['name:zh'] || tags.alt_name || tags.short_name || tags.ref || '',
         detail: kindOf(tags),
         lat: lat,
         lng: lng
-      });
+      };
+      if (snap) { entry.snap = snap; }
+      list.push(entry);
     }
     list.sort(function (a, b) { return a.name.localeCompare(b.name); });
     return list;
@@ -191,7 +198,6 @@
     byId = {};
     for (var i = 0; i < places.length; i++) { byId[places[i].id] = places[i]; }
     var b = DEFAULT_BOUNDS;
-    if (fresh) { shapes = {}; haveShapes = false; }
     drawMarkers(places);
     post({
       type: 'places',
@@ -201,14 +207,14 @@
       source: raw,
       bounds: [b.getSouth(), b.getWest(), b.getNorth(), b.getEast()]
     });
-    askForShapes();
   }
 
   // The app downloads the places natively (no browser cross-origin rules, proper identification,
   // several servers) and hands the answer to npIngest.
   function boxQuery(b) {
     var box = '(' + b.getSouth() + ',' + b.getWest() + ',' + b.getNorth() + ',' + b.getEast() + ')';
-    return '[out:json][timeout:25];(nwr["name"]' + box + ';nwr["ref"]["building"]' + box + ';);out center tags;';
+    return '[out:json][timeout:25];(nwr["name"]' + box + ';nwr["ref"]["building"]' + box + ';nwr["amenity"="parking"]' + box +
+      ';nwr["barrier"~"^(gate|lift_gate)$"]' + box + ';node["highway"="bus_stop"]' + box + ';);out center tags;';
   }
 
   window.npBoxQuery = function () { return boxQuery(DEFAULT_BOUNDS); };
@@ -221,7 +227,7 @@
     return list.length;
   };
 
-  function load() { post({ type: 'load' }); }
+  function load(force) { post({ type: 'load', force: !!force }); }
 
   window.npReload = function () { if (places.length === 0) { load(); } };
 
@@ -231,49 +237,77 @@
     return L.divIcon({ className: 'pin', html: '<div class="pin-body"></div>', iconSize: [30, 38], iconAnchor: [15, 35] });
   }
 
-  // A pin in a school's colour with its number, as on Ngee Ann's own map.
-  function teardrop(color, label, w, h) {
-    var size = label.length > 1 ? 10 : 12;
-    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 30 38">' +
-      '<path d="M15 37C15 37 2 23 2 14.5A13 13 0 0 1 28 14.5C28 23 15 37 15 37Z" fill="' + color + '" stroke="#fff" stroke-width="1.5"/>' +
-      '<circle cx="15" cy="14.5" r="8" fill="#fff"/>' +
-      '<text x="15" y="' + (14.5 + size * 0.36) + '" text-anchor="middle" font-size="' + size + '" font-weight="700" fill="#111" ' +
-      'font-family="-apple-system, Helvetica, Arial, sans-serif">' + label + '</text></svg>';
+  function esc(text) {
+    return String(text).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; });
   }
 
-  function schoolPin(place) {
-    return L.divIcon({ className: 'pin', html: teardrop(place.color, String(place.num), 30, 38), iconSize: [30, 38], iconAnchor: [15, 37] });
+  // ---- How a place looks: the same everywhere (map, chosen pin, search list) -------------------
+  // A coloured circle with the block's number, the car park's letter, or a sign for what it is.
+  // The colour of a school is its colour on Ngee Ann's own map; the number is the block's, the one
+  // on the building ("Blk 72").
+
+  var GLYPHS = {
+    gate: '<path d="M5 20V10a7 7 0 0 1 14 0v10"/><path d="M12 3v17M3 20h18"/>',
+    bus: '<rect x="5" y="4" width="14" height="13" rx="3"/><path d="M5 11h14M8 17v3M16 17v3"/><circle cx="9" cy="14" r="0.6"/><circle cx="15" cy="14" r="0.6"/>',
+    entrance: '<path d="M4 12h12M11 6l6 6-6 6"/><path d="M20 5v14"/>',
+    food: '<path d="M8 4v7M5.5 4v5a2.5 2.5 0 0 0 5 0V4M8 11v9"/><path d="M16 20V4c-2 1.5-3 4-3 7h3"/>',
+    facility: '<path d="M5 20V5.5a1 1 0 0 1 1-1h8a1 1 0 0 1 1 1V20M15 10h3a1 1 0 0 1 1 1v9M3 20h18"/><path d="M8.5 8.5h3M8.5 12h3M8.5 15.5h3"/>',
+    other: '<path d="M12 21s-6-5.6-6-10.5a6 6 0 0 1 12 0C18 15.4 12 21 12 21z"/><circle cx="12" cy="10.5" r="2"/>'
+  };
+
+  function badgeSvg(p, w, tail) {
+    var color = p.color || '#8e8e93', ink = p.ink || '#ffffff';
+    var shape = tail
+      ? '<path d="M20 53C20 53 3 36 3 20A17 17 0 0 1 37 20C37 36 20 53 20 53Z" fill="' + color + '" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>'
+      : '<circle cx="20" cy="20" r="17" fill="' + color + '" stroke="#fff" stroke-width="3"/>';
+    var inner;
+    if (p.mark) {
+      var n = String(p.mark).length, size = n > 2 ? 14 : (n > 1 ? 17 : 20);
+      inner = '<text x="20" y="20" dy="0.36em" text-anchor="middle" font-size="' + size + '" font-weight="700" fill="' + ink + '" ' +
+        'font-family="-apple-system, Helvetica, Arial, sans-serif">' + esc(p.mark) + '</text>';
+    } else {
+      inner = '<g transform="translate(9 9) scale(0.9167)" fill="none" stroke="' + ink + '" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">' +
+        (GLYPHS[p.kind] || GLYPHS.other) + '</g>';
+    }
+    return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + (tail ? w * 1.4 : w) + '" viewBox="0 0 40 ' + (tail ? 56 : 40) + '">' + shape + inner + '</svg>';
+  }
+
+  // The chosen place: the same badge, on a pin.
+  function selectedIcon(p) {
+    return L.divIcon({ className: 'pin', html: badgeSvg(p, 40, true), iconSize: [40, 56], iconAnchor: [20, 54] });
+  }
+
+  // Name on the first line, what it is under it (unless the name already says it: "Car Park F").
+  function labelHtml(p) {
+    var html = '<b>' + esc(p.name) + '</b>';
+    if (p.detail && String(p.name).toLowerCase().indexOf(String(p.detail).toLowerCase()) < 0) { html += '<span>' + esc(p.detail) + '</span>'; }
+    return html;
   }
 
   // ---- The marks of Ngee Ann's own map, always on the map ---------------------------------------
 
   var markerLayer = L.layerGroup().addTo(map);
-  var ICONS = {
-    gate: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linejoin="round"><rect x="3.5" y="6" width="7" height="12" rx="1.2"/><rect x="13.5" y="6" width="7" height="12" rx="1.2"/></svg>',
-    bus: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="4" width="14" height="13" rx="3"/><path d="M5 11h14M8 17v3M16 17v3"/><circle cx="9" cy="14" r="0.6"/><circle cx="15" cy="14" r="0.6"/></svg>',
-    entrance: '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12h12M11 6l6 6-6 6"/><path d="M20 5v14"/></svg>',
-    food: '<svg viewBox="0 0 24 24" fill="none" stroke="#3a2a00" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 4v7M5.5 4v5a2.5 2.5 0 0 0 5 0V4M8 11v9"/><path d="M16 20V4c-2 1.5-3 4-3 7h3"/></svg>'
-  };
+  var markerById = {};
+  var hiddenMark = null;
+
+  // The chosen place has its own pin: its small mark underneath would show below the tip.
+  function selectMark(id) {
+    if (hiddenMark) { hiddenMark.setOpacity(1); hiddenMark = null; }
+    var m = id ? markerById[id] : null;
+    if (m) { m.setOpacity(0); hiddenMark = m; }
+  }
 
   function markIcon(p) {
-    if (p.color) {
-      return L.divIcon({ className: 'lm lm-a', html: teardrop(p.color, String(p.num), 24, 30), iconSize: [24, 30], iconAnchor: [12, 29] });
-    }
-    function dot(cls, size, inner, style) {
-      return L.divIcon({ className: 'lm ' + cls, html: '<div class="lm-dot' + (style ? ' ' + style : '') + '" style="width:' + size + 'px;height:' + size + 'px;' +
-        (style === 'lm-car' ? '' : (p.kind === 'food' ? 'background:#f7c948;' : 'background:#111;')) + '">' + inner + '</div>',
-        iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
-    }
-    if (p.kind === 'gate') { return dot('lm-a', 28, ICONS.gate); }
-    if (p.kind === 'bus') { return dot('lm-a', 28, ICONS.bus); }
-    if (p.kind === 'entrance') { return dot('lm-a', 28, ICONS.entrance); }
-    if (p.kind === 'car' && p.mark) { return dot('lm-b', 22, p.mark, 'lm-car'); }
-    if (p.kind === 'food') { return dot('lm-b', 24, ICONS.food); }
-    return null;
+    var big = p.kind === 'gate' || p.kind === 'bus' || p.kind === 'entrance' || (p.kind === 'block' && p.school);
+    if (!big && p.kind !== 'car' && p.kind !== 'food') { return null; }
+    var w = big ? 30 : 26;
+    return L.divIcon({ className: 'lm ' + (big ? 'lm-a' : 'lm-b'), html: badgeSvg(p, w, false), iconSize: [w, w], iconAnchor: [w / 2, w / 2] });
   }
 
   function drawMarkers(list) {
     markerLayer.clearLayers();
+    markerById = {};
+    hiddenMark = null;
     list.forEach(function (p) {
       if (!p.lm) { return; }
       var icon = markIcon(p);
@@ -284,6 +318,7 @@
         post({ type: 'pick', id: p.id });
       });
       marker.addTo(markerLayer);
+      markerById[p.id] = marker;
     });
   }
 
@@ -295,87 +330,107 @@
   map.on('zoomend', syncZoomClasses);
   syncZoomClasses();
 
-  // ---- The building of a school, filled in its colour ---------------------------------------------
+  // ---- The whole building of the chosen place, filled in its colour -------------------------------
+  // The outline is not taken from another map: the app takes a picture of this very map (with the
+  // pins hidden for a moment), reads the building's name off it, and the building under that name
+  // is traced from the picture. So what is filled is exactly the building that is drawn.
 
-  var shapes = {};          // block number -> [[lat, lng], ...]
-  var haveShapes = false;
+  var outlineToken = 0;      // changes with every choice, so an old answer is ignored
+  var outlineCache = {};     // place id -> [[lat, lng], ...]
+  var pendingShot = null;
   var shapeLayer = null;
 
   function clearShape() {
     if (shapeLayer) { map.removeLayer(shapeLayer); shapeLayer = null; }
   }
 
-  function showShape(place) {
+  function showOutline(place, ring) {
     clearShape();
-    if (!place || !place.color || !place.block) { return; }
-    var pts = shapes[place.block];
-    if (!pts || pts.length < 3) { return; }
-    shapeLayer = L.polygon(pts, {
-      color: place.color, weight: 3, opacity: 0.95, fillColor: place.color, fillOpacity: 0.5, interactive: false
+    shapeLayer = L.polygon(ring, {
+      color: place.color, weight: 3, opacity: 0.95, fillColor: place.color, fillOpacity: 0.45, lineJoin: 'round', interactive: false
     }).addTo(map);
   }
 
-  // Once the places are known, the app is asked to download the outlines of the buildings around
-  // the campus (only the first time, and again after a fresh download of the places).
-  function askForShapes() {
-    if (haveShapes) { return; }
-    var s = 90, w = 190, n = -90, e = -190, any = false;
-    places.forEach(function (p) {
-      if (!p.lm || !p.color || !p.osm) { return; }
-      any = true;
-      s = Math.min(s, p.lat); n = Math.max(n, p.lat); w = Math.min(w, p.lng); e = Math.max(e, p.lng);
-    });
-    if (!any) { return; }
-    haveShapes = true;
-    post({ type: 'needShapes', box: [s - 0.0015, w - 0.0015, n + 0.0015, e + 0.0015] });
+  function wantsOutline(p) {
+    return !p.flat && (p.kind === 'block' || p.kind === 'food' || p.kind === 'facility');
   }
 
-  function ringArea(xy) {
-    var a = 0;
-    for (var i = 0; i < xy.length; i++) { var j = (i + 1) % xy.length; a += xy[i].x * xy[j].y - xy[j].x * xy[i].y; }
-    return Math.abs(a / 2);
-  }
-
-  function ringDistance(point, xy) {
-    var inside = false, best = 1e9, i, j;
-    for (i = 0, j = xy.length - 1; i < xy.length; j = i++) {
-      var a = xy[i], b = xy[j];
-      if ((a.y > point.y) !== (b.y > point.y) && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x) { inside = !inside; }
-      var dx = b.x - a.x, dy = b.y - a.y, len2 = dx * dx + dy * dy;
-      var t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / len2));
-      best = Math.min(best, Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy)));
+  // Once the tiles of the view are all in.
+  function waitForTiles(done) {
+    var finished = false, timer = null;
+    function finish() {
+      if (finished) { return; }
+      finished = true;
+      clearTimeout(timer);
+      done();
     }
-    return inside ? 0 : best;
+    timer = setTimeout(finish, 3500);
+    if (tileLayer.isLoading && tileLayer.isLoading()) {
+      tileLayer.once('load', function () { setTimeout(finish, 120); });
+    } else {
+      setTimeout(finish, 150);
+    }
   }
 
-  // data is an Overpass answer with the building outlines ("out geom"). The outline each school's
-  // place sits in (or, failing that, the nearest one within 30 m) is kept.
-  window.npShapes = function (data) {
-    var rings = [];
-    ((data && data.elements) || []).forEach(function (el) {
-      if (el.type !== 'way' || !el.geometry || el.geometry.length < 4) { return; }
-      var ll = el.geometry.map(function (g) { return [g.lat, g.lon]; });
-      var xy = ll.map(function (c) { return window.NPLandmarks.toXY(c[0], c[1]); });
-      rings.push({ ll: ll, xy: xy, area: ringArea(xy) });
-    });
-    var found = {}, count = 0;
-    places.forEach(function (p) {
-      if (!p.lm || !p.color || !p.osm) { return; }
-      var at = window.NPLandmarks.toXY(p.lat, p.lng), pick = null, pickDistance = 1e9, pickArea = 0;
-      rings.forEach(function (ring) {
-        var d = ringDistance(at, ring.xy);
-        if (d < pickDistance || (d === 0 && pickDistance === 0 && ring.area < pickArea)) {
-          pick = ring; pickDistance = d; pickArea = ring.area;
-        }
+  function takePicture(place, token) {
+    waitForTiles(function () {
+      if (token !== outlineToken || map.getZoom() < 18) { return; }
+      document.body.classList.add('snap');
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          if (token !== outlineToken) { document.body.classList.remove('snap'); return; }
+          pendingShot = { token: token, place: place, center: map.getCenter(), zoom: map.getZoom(), size: map.getSize() };
+          post({ type: 'snapshot', token: token });
+          setTimeout(function () { document.body.classList.remove('snap'); }, 1500);
+        });
       });
-      if (pick && pickDistance <= 30) {
-        found[p.block] = pick.ll.map(function (c) { return [Math.round(c[0] * 1e6) / 1e6, Math.round(c[1] * 1e6) / 1e6]; });
-        count++;
-      }
     });
-    shapes = found;
-    post({ type: 'shapes', shapes: found });
-    return count;
+  }
+
+  // The app has the picture: the pins can come back.
+  window.npSnapTaken = function () { document.body.classList.remove('snap'); };
+
+  // url: the picture (a data URL); boxes: the words read off it, {t, x, y, w, h} as fractions of the picture.
+  window.npOutline = function (token, url, boxes) {
+    var shot = pendingShot;
+    if (!shot || shot.token !== token || token !== outlineToken || !url) { return false; }
+    pendingShot = null;
+    var img = new Image();
+    img.onload = function () {
+      if (token !== outlineToken) { return; }
+      try {
+        var w = img.naturalWidth, h = img.naturalHeight;
+        var canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        var ctx = canvas.getContext('2d', { willReadFrequently: true });
+        ctx.drawImage(img, 0, 0);
+        var data = ctx.getImageData(0, 0, w, h).data;
+        var kx = w / shot.size.x, ky = h / shot.size.y;
+        var place = shot.place;
+        var base = map.project(shot.center, shot.zoom).subtract(shot.size.divideBy(2));
+        var here = map.project(L.latLng(place.lat, place.lng), shot.zoom).subtract(base);
+        var ix = here.x * kx, iy = here.y * ky;
+        var words = (boxes || []).map(function (b) { return { t: b.t, x: b.x * w, y: b.y * h, w: b.w * w, h: b.h * h }; });
+        var label = window.NPOutline.findLabel(words, place, ix, iy);
+        var seed = null, reach = 24;
+        if (label) { seed = [label.x + label.w / 2, label.y + label.h / 2]; reach = 44; }
+        else if (place.tiles || place.kind === 'block') { seed = [ix, iy]; }
+        if (!seed) { return; }
+        var perMetre = kx / (156543.03392 * Math.cos(shot.center.lat * Math.PI / 180) / Math.pow(2, shot.zoom));
+        var found = window.NPOutline.trace(data, w, h, seed, {
+          reach: reach, minArea: 60 * perMetre * perMetre, maxArea: 20000 * perMetre * perMetre
+        });
+        if (!found) { return; }
+        var ring = found.ring.map(function (q) {
+          var ll = map.unproject(base.add([q[0] / kx, q[1] / ky]), shot.zoom);
+          return [Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6];
+        });
+        outlineCache[place.id] = ring;
+        showOutline(place, ring);
+      } catch (e) {}
+    };
+    img.src = url;
+    return true;
   };
 
   // quiet: put the pin back without moving the map.
@@ -384,14 +439,33 @@
     if (!place) { return; }
     var at = L.latLng(place.lat, place.lng);
     if (pin) { map.removeLayer(pin); }
-    pin = L.marker(at, { keyboard: false, icon: place.color ? schoolPin(place) : pinIcon() }).addTo(map);
-    showShape(place);
-    pin.bindTooltip(place.name + (place.detail ? ' \u00b7 ' + place.detail : ''),
-      { permanent: true, direction: 'top', offset: [0, -34], className: 'np-label' }).openTooltip();
-    if (!quiet) { map.flyTo(at, 19, { duration: 0.6 }); }
+    pin = L.marker(at, { keyboard: false, icon: selectedIcon(place) }).addTo(map);
+    pin.bindTooltip(labelHtml(place), { permanent: true, direction: 'top', offset: [0, -56], className: 'np-label' }).openTooltip();
+    var token = ++outlineToken;
+    pendingShot = null;
+    clearShape();
+    selectMark(place.id);
+    var cached = outlineCache[place.id];
+    if (cached) { showOutline(place, cached); }
+    if (quiet) { return; }
+    var needs = wantsOutline(place) && !cached;
+    if (needs) {
+      if (map.getZoom() === 19 && map.getCenter().distanceTo(at) < 1) {
+        takePicture(place, token);
+      } else {
+        var started = false;
+        var start = function () { if (started) { return; } started = true; map.off('moveend', start); takePicture(place, token); };
+        map.on('moveend', start);
+        setTimeout(start, 1800);
+      }
+    }
+    map.flyTo(at, 19, { duration: 0.6 });
   };
 
   window.npClearPin = function () {
+    outlineToken++;
+    pendingShot = null;
+    selectMark(null);
     if (pin) { map.removeLayer(pin); pin = null; }
     clearShape();
   };
@@ -401,6 +475,7 @@
   var routeLayer = null;
 
   window.npClearRoute = function () {
+    selectMark(null);
     if (routeLayer) { map.removeLayer(routeLayer); routeLayer = null; }
   };
 
@@ -417,8 +492,11 @@
     }
     if (points.length < 2) { return; }
     // The chosen place is now the end of the route, which has its own marker.
+    outlineToken++;
+    pendingShot = null;
     if (pin) { map.removeLayer(pin); pin = null; }
     clearShape();
+    selectMark(o.endId || null);
     var group = L.layerGroup();
     L.polyline(points, { color: '#ffffff', weight: 10, opacity: 0.92, lineCap: 'round', lineJoin: 'round', interactive: false }).addTo(group);
     var style = { color: '#0a84ff', weight: 6, opacity: 1, lineCap: 'round', lineJoin: 'round', interactive: false };
@@ -431,9 +509,10 @@
       }).addTo(group);
     }
     if (o.end && isFinite(o.end[0]) && isFinite(o.end[1])) {
-      var endMarker = L.marker(o.end, { interactive: false, keyboard: false, zIndexOffset: 600, icon: pinIcon() }).addTo(group);
+      var endPlace = o.endId ? byId[o.endId] : null;
+      var endMarker = L.marker(o.end, { interactive: false, keyboard: false, zIndexOffset: 600, icon: endPlace ? selectedIcon(endPlace) : pinIcon() }).addTo(group);
       if (o.endName) {
-        endMarker.bindTooltip(String(o.endName), { permanent: true, direction: 'top', offset: [0, -34], className: 'np-label' }).openTooltip();
+        endMarker.bindTooltip(endPlace ? labelHtml(endPlace) : '<b>' + esc(o.endName) + '</b>', { permanent: true, direction: 'top', offset: [0, endPlace ? -56 : -34], className: 'np-label' }).openTooltip();
       }
     }
     group.addTo(map);
@@ -497,12 +576,13 @@
   var cache = window.NP_CACHE;
   var cached = cache && Array.isArray(cache.places) && cache.places.length > 0;
   if (cached) {
-    if (cache.shapes && typeof cache.shapes === 'object') { shapes = cache.shapes; haveShapes = true; }
     useList(cache.places, false);
   }
   var age = cached ? (Date.now() / 1000 - (cache.savedAt || 0)) : Infinity;
   post({ type: 'ready' });
-  if (age > CACHE_MAX_AGE) { load(); }
+  // A list saved by an older version has no car park areas, gates or bus stops in it: fetch again.
+  var current = cached && cache.version >= 2;
+  if (age > CACHE_MAX_AGE || (cached && !current)) { load(true); }
 })();
 </script>
 </body>

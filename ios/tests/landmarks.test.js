@@ -3,109 +3,160 @@
 const assert = require('assert');
 const L = require('../NPGo/CampusMap/landmarks.js');
 
-// A made-up "real" campus: the official picture turned 94 degrees, 0.55 m a pixel.
-const theta = (90 + 4) * Math.PI / 180, s = 0.55;
-// The rule the code assumes (no mirror image): east = p*px + q*py, north = q*px - p*py.
-function truth2(px, py) {
-  const p = s * Math.cos(theta), q = s * Math.sin(theta);
-  return { x: p * (px - 620) + q * (py - 800), y: q * (px - 620) - p * (py - 800) };
-}
-let seed = 7;
-function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
-function noise(m) { return (rnd() - 0.5) * 2 * m; }
 let nid = 0;
 function osm(name, x, y, extra) {
   const ll = L.toLL(x, y);
   return Object.assign({ id: 'w' + (++nid), name: name, alt: '', detail: 'Building', lat: ll.lat, lng: ll.lng }, extra || {});
 }
-function at(px, py, e) { const t = truth2(px, py); return { x: t.x + noise(e || 0), y: t.y + noise(e || 0) }; }
+function metres(p, x, y) { const a = L.toXY(p.lat, p.lng); return Math.hypot(a.x - x, a.y - y); }
+let seed = 7;
+function rnd() { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+function noise(m) { return (rnd() - 0.5) * 2 * m; }
 
-const raw = [];
-L.SCHOOLS.forEach(s0 => { const t = at(s0.px, s0.py, 3); raw.push(osm('Block ' + s0.block, t.x, t.y)); });
-L.ANCHORS.forEach(a => { const t = at(a.px, a.py, 3); raw.push(osm(a.block % 2 ? 'Blk ' + a.block + ' Something' : 'Block ' + a.block, t.x, t.y)); });
-// Flats across the road with the same block numbers.
-['4', '7', '35', '52', '16', '72'].forEach((n, i) => raw.push(osm('Block ' + n, 380 + i * 30, -420 - i * 20)));
-// Duplicate named after the school, next to Blk 72.
-{ const t = at(457.6, 801.9, 6); raw.push(osm('School of Business & Accountancy', t.x, t.y, { detail: 'University' })); }
-// Bus stops: the campus one and the one on the other side of the road.
-{ const t = at(569, 1078, 2); raw.push(osm('Ngee Ann Poly', t.x, t.y, { detail: 'Bus stop' })); const o = at(569, 1130, 0); raw.push(osm('Opp Ngee Ann Poly', o.x, o.y, { detail: 'Bus stop' })); }
-raw.push(osm('King Albert Park', 600, 800, { detail: 'Bus stop' }));
-raw.push(osm('King Albert Park Residences', 650, 820, { detail: 'Residential' }));
-raw.push(osm('Bugis Junction', 5000, 0));
-{ const t = at(440, 957, 3); raw.push(osm('Munch', t.x, t.y, { detail: 'Fast food' })); }
-{ const t = at(495, 1084, 2); raw.push(osm('Gate 2', t.x, t.y)); }
-{ const t = at(900, 700, 0); raw.push(osm('Blk 56 Teaching Hub', t.x, t.y)); }
-{ const t = at(450, 1500, 0); raw.push(osm('SIM HQ', t.x + 160, t.y + 160)); }
+// What OpenStreetMap has: the blocks of the official map (a few metres off), a school under its own
+// name, flats across the road with the same block numbers, and some things that are not on campus.
+function sampleRaw(shift) {
+  const dx = shift ? shift[0] : 0, dy = shift ? shift[1] : 0, raw = [];
+  Object.keys(L.BLOCKS).forEach(b => {
+    const c = L.BLOCKS[b];
+    raw.push(osm((+b % 2 ? 'Blk ' : 'Block ') + b, c[0] + dx + noise(3), c[1] + dy + noise(3)));
+  });
+  ['4', '7', '35', '52', '16', '72'].forEach((n, i) => raw.push(osm('Block ' + n, 380 + i * 30, -420 - i * 20)));
+  raw.push(osm('School of Business & Accountancy', L.BLOCKS['72'][0] + dx + 4, L.BLOCKS['72'][1] + dy + 4, { detail: 'University' }));
+  raw.push(osm('Ngee Ann Poly', 236 + dx, -8 + dy, { detail: 'Bus stop' }));
+  raw.push(osm('Opp Ngee Ann Poly', 250 + dx, -60 + dy, { detail: 'Bus stop' }));
+  raw.push(osm('King Albert Park', 600, 800, { detail: 'Bus stop' }));
+  raw.push(osm('King Albert Park Residences', 650, 820, { detail: 'Residential' }));
+  raw.push(osm('Bugis Junction', 5000, 0));
+  raw.push(osm('Munch', 155 + dx, -69 + dy, { detail: 'Fast food' }));       // OpenStreetMap has it in the wrong building
+  raw.push(osm('Alumni Clubhouse', 40 + dx, 20 + dy, { detail: 'Restaurant' }));
+  raw.push(osm('Blk 56 Teaching Hub', 90 + dx, 55 + dy));
+  raw.push(osm('SIM HQ', 520, 520));
+  return raw;
+}
 
+const raw = sampleRaw();
 const out = L.build(raw);
-assert(out.fit, 'lined up');
-console.log('fit', out.fit);
-assert(out.fit.rms < 6, 'rms ' + out.fit.rms);
-assert(out.fit.used >= 30, 'used ' + out.fit.used);
-
 const byName = {};
 out.places.forEach(p => { (byName[p.name] = byName[p.name] || []).push(p); });
 function one(n) { assert(byName[n] && byName[n].length === 1, n + ' x' + (byName[n] || []).length); return byName[n][0]; }
-function metres(p, px, py) { const a = L.toXY(p.lat, p.lng), t = truth2(px, py); return Math.hypot(a.x - t.x, a.y - t.y); }
 
+// --- Schools: their colour, and the number printed on the building -------------------------------
 const b72 = one('Blk 72');
-assert.strictEqual(b72.color, '#A4233B'); assert.strictEqual(b72.num, 2); assert.strictEqual(b72.block, '72');
-assert.strictEqual(b72.detail, 'Business & Accountancy'); assert.strictEqual(b72.osm, 1);
-assert(metres(b72, 457.6, 801.9) < 12, 'blk 72 near its building ' + metres(b72, 457.6, 801.9));
+assert.strictEqual(b72.color, '#A4233B'); assert.strictEqual(b72.mark, '72'); assert.strictEqual(b72.kind, 'block');
+assert.strictEqual(b72.block, '72'); assert.strictEqual(b72.detail, 'Business & Accountancy'); assert.strictEqual(b72.ink, '#ffffff');
+assert(metres(b72, 93.1, -62.5) < 1, 'kept where the tiles show it');
 assert(!byName['School of Business & Accountancy'], 'school duplicate absorbed');
 assert(!byName['Block 72'], 'raw block absorbed');
-L.SCHOOLS.forEach(s0 => { const p = one(s0.name); assert.strictEqual(p.color, s0.color); assert(metres(p, s0.px, s0.py) < 12, s0.name); });
+assert.strictEqual(L.SCHOOLS.length, 12);
+L.SCHOOLS.forEach(s => {
+  const p = one('Blk ' + s.block);
+  assert.strictEqual(p.color, s.color); assert.strictEqual(p.mark, s.block);
+  assert(metres(p, L.BLOCKS[s.block][0], L.BLOCKS[s.block][1]) < 1, s.block);
+  assert.strictEqual(p.school, 1); assert.strictEqual(p.tiles, 1);
+});
+// The lime green school gets dark writing, the black ones white.
+assert.strictEqual(one('Blk 34').ink, '#111111'); assert.strictEqual(one('Blk 1').ink, '#ffffff');
+// The number is the block's own: never a legend number.
+assert(out.places.every(p => p.kind !== 'block' || (p.mark && /^\d+$/.test(p.mark))), 'every block shows its block number');
 
-// Block 7 is the one on campus, not the flats.
-assert(metres(one('Blk 7'), 879.9, 924.6) < 12);
+// --- Other blocks: the same badge in grey ---------------------------------------------------------
+const b4 = out.places.find(p => /^(Blk|Block) 4$/.test(p.name) && metres(p, L.BLOCKS['4'][0], L.BLOCKS['4'][1]) < 10);
+assert(b4, 'Blk 4 stays'); assert.strictEqual(b4.kind, 'block'); assert.strictEqual(b4.mark, '4'); assert.strictEqual(b4.color, L.COLORS.block); assert(!b4.school);
+// The flats across the road are off the campus.
+assert(!out.places.some(p => metres(p, 380, -420) < 5), 'flats dropped');
 
-// Gates, bus stop, car parks, entrance are placed without any OpenStreetMap help.
-const g3 = one('Gate 3'); assert.strictEqual(g3.osm, 0); assert(metres(g3, 293, 806) < 8, 'gate 3 ' + metres(g3, 293, 806));
-const g4 = one('Gate 4'); assert(metres(g4, 1139, 850) < 8, 'gate 4');
-const g2 = one('Gate 2'); assert.strictEqual(g2.osm, 1); assert(metres(g2, 495, 1084) < 8);
-const bus = one('Bus Stop'); assert.strictEqual(bus.osm, 1); assert(metres(bus, 569, 1078) < 8);
-assert(!byName['Ngee Ann Poly'] && !byName['Opp Ngee Ann Poly'], 'bus stops of OSM');
+// --- Gates, bus stop, car parks, food -------------------------------------------------------------
+const bus = one('Bus Stop'); assert.strictEqual(bus.kind, 'bus'); assert.strictEqual(bus.color, L.COLORS.bus);
+assert(!byName['Ngee Ann Poly'] && !byName['Opp Ngee Ann Poly'], 'bus stops of OpenStreetMap absorbed');
+const gate = one('Gate 3'); assert.strictEqual(gate.kind, 'gate'); assert.strictEqual(gate.mark, ''); assert.strictEqual(gate.color, L.COLORS.gate);
 assert.strictEqual(one('Main Entrance').kind, 'entrance');
-assert.strictEqual(one('Car Park A').mark, 'A');
-assert.strictEqual(out.places.filter(p => p.kind === 'car').length, 16);
+const cars = out.places.filter(p => p.kind === 'car');
+assert.strictEqual(cars.length, 16);
 assert(!byName['Car Park I'] && !byName['Car Park Q']);
-const munch = one('Munch'); assert.strictEqual(munch.osm, 1);
+cars.forEach(c => assert.strictEqual(c.mark, c.name.slice(-1)));
+const munch = one('Munch');
+assert(metres(munch, 141.3, -49.8) < 1, 'Munch is where the tiles label it, not in the Music Box');
+assert(metres(one('Music Box'), 155.2, -69.3) < 1);
+assert.strictEqual(munch.kind, 'food'); assert.strictEqual(munch.color, L.COLORS.food);
+const club = one('Alumni Clubhouse'); assert.strictEqual(club.kind, 'food'); assert.strictEqual(club.mark, '');
 
-// Things off campus are gone, things on campus stay.
+// --- Things off campus are gone, things on campus stay ----------------------------------------
 ['King Albert Park', 'King Albert Park Residences', 'Bugis Junction', 'SIM HQ'].forEach(n => assert(!byName[n], n + ' dropped'));
 assert(byName['Blk 56 Teaching Hub'], 'Blk 56 stays');
-['Block 4', 'Block 35', 'Block 16'].forEach(n => { /* the flats are far outside */ assert(!(byName[n] || []).some(p => Math.hypot(L.toXY(p.lat, p.lng).x - 380, 1) < 1), n); });
-assert(out.places.every(p => { const xy = L.toXY(p.lat, p.lng); return Math.hypot(xy.x, xy.y) < 800; }), 'everything within reach of the campus');
+assert(out.places.every(p => { const xy = L.toXY(p.lat, p.lng); return Math.hypot(xy.x, xy.y) < 700; }));
 
-// Ids are plain letters and digits (the app builds a script from them).
+// --- Every place has a look, and the ids are safe -----------------------------------------------
+out.places.forEach(p => {
+  assert(/^#[0-9a-f]{6}$/i.test(p.color), p.name + ' colour');
+  assert(p.ink === '#ffffff' || p.ink === '#111111', p.name + ' ink');
+  assert(['block', 'gate', 'bus', 'entrance', 'car', 'food', 'facility', 'other'].indexOf(p.kind) >= 0, p.name + ' kind');
+  assert.strictEqual(typeof p.mark, 'string');
+});
 assert(out.places.every(p => /^[A-Za-z0-9]+$/.test(p.id)), 'ids');
 assert.strictEqual(new Set(out.places.map(p => p.id)).size, out.places.length, 'unique ids');
 
-// Without enough to line up, nothing is invented and only the close-by places stay.
-const few = L.build([osm('Block 72', 10, 10), osm('Far away mall', 3000, 3000), osm('Canteen X', 100, 100)]);
-assert.strictEqual(few.fit, null);
-assert(!few.places.some(p => p.name === 'Gate 2'));
-assert(few.places.some(p => p.name === 'Blk 72') || few.places.some(p => p.name === 'Block 72'));
-assert(!few.places.some(p => p.name === 'Far away mall'));
-assert.deepStrictEqual(L.build([]).places, []);
+// --- The look of a plain OpenStreetMap place ------------------------------------------------------
+assert.deepStrictEqual(['kind', 'mark'].map(k => L.lookOf('Block 12', 'Building')[k]), ['block', '12']);
+assert.strictEqual(L.lookOf('Starbucks', 'Cafe').kind, 'food');
+assert.strictEqual(L.lookOf('Surface Parking', 'Parking').kind, 'car');
+assert.strictEqual(L.lookOf('Car Park 3', 'Parking').mark, 'P');
+assert.strictEqual(L.lookOf('Library', 'Library').kind, 'other');
+assert.strictEqual(L.lookOf('Some Hall', 'Building').kind, 'facility');
+assert.strictEqual(L.inkFor('#B2CF53'), '#111111'); assert.strictEqual(L.inkFor('#000000'), '#ffffff'); assert.strictEqual(L.inkFor('#469CBE'), '#ffffff');
 
-// Wrong pairs: a third of the pairs are wrong, and the lining up still holds.
-const raw2 = raw.map(p => Object.assign({}, p));
-raw2.forEach((p, i) => { if (/^(Block|Blk) /.test(p.name) && i % 3 === 0 && i > 5) { p.lat += 0.004; } });
-const out2 = L.build(raw2);
-assert(out2.fit && out2.fit.rms < 6, 'robust');
-assert(metres(out2.places.find(p => p.name === 'Gate 3'), 293, 806) < 8, 'robust gate');
-console.log('landmarks ok,', out.places.length, 'places');
-
-// A picture that is a little stretched (8%) and noisier (8 m): still lined up, and the gates close.
+// --- Nothing from OpenStreetMap: the places of the official map are still there ------------------
 {
-  seed = 99;
-  const stretch = (px, py) => { const t = truth2(px, py); return { x: t.x * 1.0, y: t.y * 1.08 }; };
-  const rawS = [];
-  L.SCHOOLS.concat(L.ANCHORS).forEach(a => { const t = stretch(a.px, a.py); rawS.push(osm('Block ' + a.block, t.x + noise(8), t.y + noise(8))); });
-  const outS = L.build(rawS);
-  assert(outS.fit && outS.fit.rms < 12, 'stretched ' + JSON.stringify(outS.fit));
-  const g = outS.places.find(p => p.name === 'Gate 3'); const t = stretch(293, 806); const a = L.toXY(g.lat, g.lng);
-  assert(Math.hypot(a.x - t.x, a.y - t.y) < 14, 'stretched gate ' + Math.hypot(a.x - t.x, a.y - t.y));
-  console.log('stretched', outS.fit);
+  const bare = L.build([]);
+  assert.strictEqual(bare.places.length, L.SCHOOLS.length + L.OTHERS.length);
+  assert(bare.places.some(p => p.name === 'Gate 2'));
+  assert.strictEqual(bare.calib.applied, false);
 }
+
+// --- Car parks and gates: OpenStreetMap's areas pull them onto the real position -------------------
+{
+  const carF = L.OTHERS.find(o => o.id === 'lmcarf'), carG = L.OTHERS.find(o => o.id === 'lmcarg');
+  const sn = (x, y, kind) => osm('', x, y, { snap: kind, detail: kind === 'parking' ? 'Parking' : 'Gate' });
+  const r = sampleRaw();
+  r.push(sn(carF.e + 12, carF.n - 9, 'parking'));                       // F: 15 m off
+  r.push(sn(carG.e + 15, carG.n + 5, 'parking'));                        // G: 16 m off
+  r.push(sn(carF.e + 200, carF.n + 200, 'parking'));                     // some other car park, far from anything
+  r.push(osm('Car Park B', 220, 190, { detail: 'Parking', snap: 'parking' })); // OpenStreetMap names it
+  r.push(sn(L.OTHERS.find(o => o.id === 'lmgate4').e + 10, L.OTHERS.find(o => o.id === 'lmgate4').n + 5, 'gate'));
+  r.push(sn(L.OTHERS.find(o => o.id === 'lmgate3').e + 60, L.OTHERS.find(o => o.id === 'lmgate3').n, 'gate')); // too far
+  const o2 = L.build(r), by = {};
+  o2.places.forEach(p => { by[p.name] = p; });
+  assert(metres(by['Car Park F'], carF.e + 12, carF.n - 9) < 0.5 && by['Car Park F'].osm === 1, 'F snapped');
+  assert(metres(by['Car Park G'], carG.e + 15, carG.n + 5) < 0.5, 'G snapped');
+  assert(metres(by['Car Park B'], 220, 190) < 0.5, 'B by name');
+  assert(!by['Car Park H'].osm, 'H not moved');
+  assert(by['Gate 4'].osm === 1, 'gate 4 snapped');
+  assert(!by['Gate 3'].osm && metres(by['Gate 3'], L.OTHERS.find(o => o.id === 'lmgate3').e, L.OTHERS.find(o => o.id === 'lmgate3').n) < 0.5, 'gate 3 too far to snap');
+  assert(!o2.places.some(p => p.name === ''), 'unnamed areas are not listed');
+  assert.strictEqual(o2.places.filter(p => p.kind === 'car').length, 16);
+}
+
+// --- Calibration: nothing moves when the maps agree, everything moves when they are all off ----
+{
+  assert.strictEqual(out.calib.applied, false);
+  assert(out.calib.n >= 30, 'blocks matched ' + out.calib.n);
+  const moved = L.build(sampleRaw([40, -30]));
+  assert.strictEqual(moved.calib.applied, true);
+  assert(Math.abs(moved.calib.x - 40) < 4 && Math.abs(moved.calib.y + 30) < 4, JSON.stringify(moved.calib));
+  const g = moved.places.find(p => p.name === 'Gate 3'), o = L.OTHERS.find(x => x.id === 'lmgate3');
+  assert(metres(g, o.e + 40, o.n - 30) < 5, 'gate moved with the rest');
+  // A few blocks wrong (OpenStreetMap has them elsewhere) do not move it.
+  const odd = sampleRaw();
+  odd.slice(0, 6).forEach(p => { p.lat += 0.0008; });
+  assert.strictEqual(L.build(odd).calib.applied, false);
+  // Too few blocks to judge: left alone.
+  assert.strictEqual(L.build([osm('Block 72', 200, 200), osm('Block 4', 210, 210)]).calib.applied, false);
+}
+
+// The campus list is built again at every start from the raw one: the raw list is not changed.
+{
+  const before = JSON.stringify(raw);
+  L.build(raw);
+  assert.strictEqual(JSON.stringify(raw), before);
+}
+console.log('landmarks ok,', out.places.length, 'places');
