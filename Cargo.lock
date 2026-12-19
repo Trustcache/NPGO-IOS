@@ -133,7 +133,7 @@ checksum = "fb5dfbc6d8d2675589ccbe4d0fd61df2419075625f8c1a62325e718e2b0049f9"
 
 [[package]]
 name = "apprewrite-api"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "apprewrite-core",
  "base64 0.22.1",
@@ -145,7 +145,7 @@ dependencies = [
 
 [[package]]
 name = "apprewrite-app"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "android_logger",
  "apprewrite-api",
@@ -169,7 +169,7 @@ dependencies = [
 
 [[package]]
 name = "apprewrite-core"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -185,7 +185,7 @@ dependencies = [
 
 [[package]]
 name = "apprewrite-platform"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "apprewrite-qr-detect",
  "egui",
@@ -203,7 +203,7 @@ dependencies = [
 
 [[package]]
 name = "apprewrite-qr-detect"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "qrcode",
  "wxscan",
@@ -211,7 +211,7 @@ dependencies = [
 
 [[package]]
 name = "apprewrite-service"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "apprewrite-api",
  "apprewrite-core",
@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "apprewrite-theme"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "egui",
  "egui_extras",
@@ -236,7 +236,7 @@ dependencies = [
 
 [[package]]
 name = "apprewrite-ui-contract"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "apprewrite-api",
  "apprewrite-service",
@@ -246,7 +246,7 @@ dependencies = [
 
 [[package]]
 name = "apprewrite-ui-custom"
-version = "4.4.4"
+version = "4.4.5"
 dependencies = [
  "apprewrite-api",
  "apprewrite-service",

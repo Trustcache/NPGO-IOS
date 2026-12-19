@@ -62,17 +62,19 @@
   }
 
   // ---- What is on the official map ------------------------------------------------------------
-  // Metres east and north of the map's centre, as the labels of the tiles put them.
+  // Metres east and north of the map's centre, as the labels of the tiles put them (read off the map
+  // as the app shows it, and checked against the labels in a screen recording of the app: within a
+  // few metres).
 
   var BLOCKS = {
-    '1': [177.1, 76.8], '4': [113.0, 99.1], '5': [173.5, 128.2], '6': [127.4, 130.5], '7': [179.1, 165.2],
-    '8': [126.6, 167.2], '16': [167.2, 259.1], '18': [108.7, 212.9], '20': [71.6, 181.5], '23': [59.7, 108.7],
-    '27': [58.5, 72.0], '31': [5.2, 86.8], '34': [-56.1, 80.4], '35': [-81.6, 58.5], '37': [-106.7, 10.7],
-    '39': [-158.4, 43.4], '40': [-195.4, 14.7], '43': [-245.2, 14.7], '44': [-227.3, -19.5], '46': [-139.3, -51.3],
-    '47': [-146.1, -14.7], '50': [-65.3, -68.1], '51': [-17.9, -34.2], '52': [41.0, -62.9], '53': [23.1, -80.4],
-    '54': [-4.0, -102.3], '56': [94.3, 52.1], '58': [1.6, 40.6], '71': [98.3, -105.1], '72': [93.1, -62.5],
-    '73': [132.1, -23.1], '75': [77.6, -112.2], '80': [-27.9, -154.0], '81': [-32.6, -181.1], '82': [20.7, -175.1],
-    '83': [24.7, -148.5]
+    '1': [469.5, 45.5], '4': [380.0, 76.6], '5': [464.5, 117.2], '6': [400.1, 120.4], '7': [472.3, 168.9],
+    '8': [399.0, 171.7], '16': [455.7, 300.0], '18': [374.0, 235.5], '20': [322.2, 191.6], '23': [305.6, 90.0],
+    '27': [304.0, 38.8], '31': [229.6, 59.4], '34': [144.0, 50.5], '35': [108.4, 19.9], '37': [73.4, -46.8],
+    '39': [1.2, -1.1], '40': [-50.4, -41.2], '43': [-120.0, -41.2], '44': [-95.0, -88.9], '46': [27.9, -133.3],
+    '47': [18.4, -82.2], '50': [131.2, -156.8], '51': [197.3, -109.4], '52': [279.5, -149.5], '53': [254.5, -173.9],
+    '54': [216.7, -204.5], '56': [353.9, 11.0], '58': [224.5, -5.0], '71': [359.5, -208.4], '72': [352.3, -148.9],
+    '73': [406.7, -94.0], '75': [330.6, -218.3], '80': [183.4, -276.7], '81': [176.8, -314.5], '82': [251.2, -306.1],
+    '83': [256.8, -269.0]
   };
 
   // The twelve coloured buildings of its legend. alt: what a student types ("BA", "ICT", ...).
@@ -99,30 +101,30 @@
   // real: read straight off the tiles (kept where the tiles show it). The others were carried over
   // from the official picture; if OpenStreetMap names the same place nearby, its position is used.
   var OTHERS = [
-    { id: 'lmgate2', kind: 'gate', name: 'Gate 2', detail: 'Gate', alt: 'entrance exit', e: 221.4, n: -45.4, test: /(^|\s)gate 2\b/, r: 60, snap: 'gate', snapR: 25 },
-    { id: 'lmgate3', kind: 'gate', name: 'Gate 3', detail: 'Gate', alt: 'entrance exit', e: 66.4, n: -139.5, test: /(^|\s)gate 3\b/, r: 60, snap: 'gate', snapR: 25 },
-    { id: 'lmgate4', kind: 'gate', name: 'Gate 4', detail: 'Gate', alt: 'entrance exit', e: 156.0, n: 304.2, test: /(^|\s)gate 4\b/, r: 60, snap: 'gate', snapR: 25 },
-    { id: 'lmmain', kind: 'entrance', name: 'Main Entrance', detail: 'Clementi Road', alt: 'entrance', e: 235.8, n: 32.7 },
+    { id: 'lmgate2', kind: 'gate', name: 'Gate 2', detail: 'Gate', alt: 'entrance exit', e: 531.3, n: -125.1, test: /(^|\s)gate 2\b/, r: 60, snap: 'gate', snapR: 25 },
+    { id: 'lmgate3', kind: 'gate', name: 'Gate 3', detail: 'Gate', alt: 'entrance exit', e: 315.0, n: -256.4, test: /(^|\s)gate 3\b/, r: 60, snap: 'gate', snapR: 25 },
+    { id: 'lmgate4', kind: 'gate', name: 'Gate 4', detail: 'Gate', alt: 'entrance exit', e: 440.1, n: 362.9, test: /(^|\s)gate 4\b/, r: 60, snap: 'gate', snapR: 25 },
+    { id: 'lmmain', kind: 'entrance', name: 'Main Entrance', detail: 'Clementi Road', alt: 'entrance', e: 551.4, n: -16.1 },
     { id: 'lmbus', kind: 'bus', name: 'Bus Stop', detail: 'Outside the Main Entrance', alt: 'Ngee Ann Poly bus stop Clementi Road',
-      e: 234.8, n: -9.6, real: true, test: /^ngee ann poly/, not: /^opp\b/, r: 60 },
-    carPark('A', 234.2, 104.8), carPark('B', 223.9, 186.1), carPark('C', 137.5, 180.4), carPark('D', 20.3, 150.5),
-    carPark('E', -223.9, 35.3), carPark('F', -191.5, -69.3), carPark('G', -101.8, -63.2), carPark('H', -115.1, -188.7),
-    carPark('J', -35.3, -109.2), carPark('K', -13.9, -233.0), carPark('L', 23.6, -121.2), carPark('M', -49.0, -54.5),
-    carPark('N', 4.9, 5.3), carPark('O', 153.3, -112.1), carPark('P', 113.2, 14.6), carPark('R', 108.5, -82.2),
-    { id: 'lmmakan', kind: 'food', name: 'Makan Place', detail: 'Food', alt: 'canteen food court', e: -30.5, n: -68.4, test: /makan place/, r: 80 },
-    { id: 'lmfoodclub', kind: 'food', name: 'Food Club', detail: 'Food', alt: 'canteen food court', e: 81.4, n: 147.0, test: /food club/, r: 80 },
-    { id: 'lmmunch', kind: 'food', name: 'Munch', detail: 'Food', alt: 'canteen', e: 141.3, n: -49.8, real: true, test: /^munch\b/, r: 60 },
-    { id: 'lmmusicbox', kind: 'facility', name: 'Music Box', detail: 'Building', alt: 'musicbox', e: 155.2, n: -69.3, real: true, test: /music\s*box/, r: 60 },
+      e: 550.0, n: -75.1, real: true, test: /^ngee ann poly/, not: /^opp\b/, r: 60 },
+    carPark('A', 549.2, 84.6), carPark('B', 534.8, 198.1), carPark('C', 414.2, 190.1), carPark('D', 250.6, 148.4),
+    carPark('E', -90.2, -12.4), carPark('F', -45.0, -158.4), carPark('G', 80.2, -149.9), carPark('H', 61.6, -325.1),
+    carPark('J', 173.0, -214.1), carPark('K', 202.9, -386.9), carPark('L', 255.2, -230.9), carPark('M', 153.9, -137.8),
+    carPark('N', 229.1, -54.3), carPark('O', 436.3, -218.2), carPark('P', 380.3, -41.3), carPark('R', 373.7, -176.4),
+    { id: 'lmmakan', kind: 'food', name: 'Makan Place', detail: 'Food', alt: 'canteen food court', e: 179.7, n: -157.2, test: /makan place/, r: 80 },
+    { id: 'lmfoodclub', kind: 'food', name: 'Food Club', detail: 'Food', alt: 'canteen food court', e: 335.9, n: 143.5, test: /food club/, r: 80 },
+    { id: 'lmmunch', kind: 'food', name: 'Munch', detail: 'Food', alt: 'canteen', e: 419.5, n: -131.2, real: true, test: /^munch\b/, r: 60 },
+    { id: 'lmmusicbox', kind: 'facility', name: 'Music Box', detail: 'Building', alt: 'musicbox', e: 438.9, n: -158.4, real: true, test: /music\s*box/, r: 60 },
     { id: 'lmconvention', kind: 'facility', name: 'Convention Centre', detail: 'Blk 68 \u00b7 LT 68A\u2013E', alt: 'Blk 68 LT 68A LT 68B LT 68C LT 68D LT 68E convention ctr',
-      e: 56.1, n: -6.0, real: true, test: /convention/, block: '68', r: 60 },
-    { id: 'lmsports', kind: 'facility', name: 'Sports Complex', detail: 'Sports', alt: 'gym', e: 197.7, n: 263.6, test: /sports complex/, r: 100 },
-    { id: 'lmmainfield', kind: 'facility', name: 'Main Field', detail: 'Sports', alt: 'field track', e: 226.9, n: 253.9, real: true, test: /main field/, r: 80, flat: true },
-    { id: 'lmpool', kind: 'facility', name: 'Swimming Pool', detail: 'Sports', alt: '', e: 156.2, n: 225.9, test: /swimming pool/, r: 80 },
-    { id: 'lmadminfield', kind: 'facility', name: 'Admin Field', detail: 'Field', alt: '', e: 181.1, n: -14.7, real: true, test: /admin field/, r: 60, flat: true },
-    { id: 'lmtraining', kind: 'facility', name: 'Training Field', detail: 'Field', alt: '', e: -85.6, n: -140.1, real: true, test: /training field/, r: 80, flat: true },
-    { id: 'lmsolar', kind: 'facility', name: 'Solar Tech Centre', detail: 'Building', alt: '', e: -131.6, n: 60.3, test: /solar tech/, r: 80 },
-    { id: 'lmaerospace', kind: 'facility', name: 'Aerospace Hub', detail: 'Building', alt: '', e: -109.3, n: -27.9, test: /aerospace hub/, r: 100 },
-    { id: 'lmhouse', kind: 'facility', name: 'The House', detail: 'Building', alt: 'LT 71A LT 71B LT 71C LT 71D', e: 67.1, n: -109.7, test: /^the house$/, r: 80 }
+      e: 300.6, n: -70.1, real: true, test: /convention/, block: '68', r: 60 },
+    { id: 'lmsports', kind: 'facility', name: 'Sports Complex', detail: 'Sports', alt: 'gym', e: 498.3, n: 306.2, test: /sports complex/, r: 100 },
+    { id: 'lmmainfield', kind: 'facility', name: 'Main Field', detail: 'Sports', alt: 'field track', e: 539.0, n: 292.7, real: true, test: /main field/, r: 80, flat: true },
+    { id: 'lmpool', kind: 'facility', name: 'Swimming Pool', detail: 'Sports', alt: '', e: 440.3, n: 253.6, test: /swimming pool/, r: 80 },
+    { id: 'lmadminfield', kind: 'facility', name: 'Admin Field', detail: 'Field', alt: '', e: 475.1, n: -82.2, real: true, test: /admin field/, r: 60, flat: true },
+    { id: 'lmtraining', kind: 'facility', name: 'Training Field', detail: 'Field', alt: '', e: 102.8, n: -257.3, real: true, test: /training field/, r: 80, flat: true },
+    { id: 'lmsolar', kind: 'facility', name: 'Solar Tech Centre', detail: 'Building', alt: '', e: 38.6, n: 22.5, test: /solar tech/, r: 80 },
+    { id: 'lmaerospace', kind: 'facility', name: 'Aerospace Hub', detail: 'Building', alt: '', e: 69.7, n: -100.7, test: /aerospace hub/, r: 100 },
+    { id: 'lmhouse', kind: 'facility', name: 'The House', detail: 'Building', alt: 'LT 71A LT 71B LT 71C LT 71D', e: 316.0, n: -214.8, test: /^the house$/, r: 80 }
   ];
 
   // Not Ngee Ann, but close enough to the campus to turn up in the same box.
@@ -130,7 +132,7 @@
 
   var FALLBACK_RADIUS = 450;    // metres from the centre, when there is nothing to measure against
   var HULL_MARGIN = 35;         // metres around the outermost places of the official map
-  var MAX_FROM_CENTRE = 650;
+  var MAX_FROM_CENTRE = 900;
 
   // ---- Helpers ----------------------------------------------------------------------------------
 
