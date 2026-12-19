@@ -182,7 +182,7 @@ pub fn snapshot(state: &AppState) -> String {
         "ct_home_lead_min": apprewrite_service::state::CT_HOME_LEAD_RANGE.0,
         "ct_home_lead_max": apprewrite_service::state::CT_HOME_LEAD_RANGE.1,
         "map_default_mode": state.map_default_mode(),
-        "map_google": state.map_use_google(),
+        "map_app": state.map_app(),
         "leave_by": state.leave_by_enabled(),
         // 0, 5 and 10 minutes are the segments 0, 1 and 2.
         "leave_by_extra": match state.leave_by_extra_min() { 0 => 0, 5 => 1, _ => 2 },
@@ -289,7 +289,11 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
                 state.set_ct_home_lead_days(u16::try_from(days).unwrap_or(u16::MAX));
             }
         }
-        "map_google" => state.set_map_use_google(flag(value)),
+        "map_app" => {
+            if let Ok(app) = value.trim().parse::<u8>() {
+                state.set_map_app(app);
+            }
+        }
         "leave_by" => state.set_leave_by_enabled(flag(value)),
         "leave_by_extra" => {
             if let Ok(index) = value.parse::<u8>() {
@@ -480,7 +484,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.4.1");
+        assert_eq!(display_version(), "4.4.2");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -690,7 +694,7 @@ mod tests {
         state.set_haptic_pair_gap_ms(55);
         state.set_ct_home_lead_days(7);
         state.set_map_default_mode(0);
-        state.set_map_use_google(false);
+        state.set_map_app(0);
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["haptic_pair_gap"], 55);
         assert_eq!(value["haptic_pair_gap_min"], 10);
@@ -699,15 +703,17 @@ mod tests {
         assert_eq!(value["ct_home_lead_min"], 1);
         assert_eq!(value["ct_home_lead_max"], 365);
         assert_eq!(value["map_default_mode"], 0);
-        assert_eq!(value["map_google"], false);
+        assert_eq!(value["map_app"], 0);
         apply_event(&mut state, "haptic_pair_gap", "32");
         apply_event(&mut state, "ct_home_lead", "10");
         apply_event(&mut state, "map_default_mode", "1");
-        apply_event(&mut state, "map_google", "1");
+        apply_event(&mut state, "map_app", "2");
         assert_eq!(state.haptic_pair_gap_ms(), 32);
         assert_eq!(state.ct_home_lead_days(), 10, "any whole number of days");
         assert_eq!(state.map_default_mode(), 1);
-        assert!(state.map_use_google());
+        assert_eq!(state.map_app(), 2);
+        apply_event(&mut state, "map_app", "maps");
+        assert_eq!(state.map_app(), 2, "rubbish is ignored");
         // Rubbish is ignored; numbers out of range are held to the range.
         apply_event(&mut state, "ct_home_lead", "soon");
         apply_event(&mut state, "haptic_pair_gap", "fast");
@@ -721,12 +727,12 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["ct_home_lead"], 10);
         assert_eq!(value["map_default_mode"], 1);
-        assert_eq!(value["map_google"], true);
+        assert_eq!(value["map_app"], 2);
         // Leave the shared file as found.
         state.set_haptic_pair_gap_ms(55);
         state.set_ct_home_lead_days(7);
         state.set_map_default_mode(0);
-        state.set_map_use_google(false);
+        state.set_map_app(0);
     }
 
     #[test]

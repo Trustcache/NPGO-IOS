@@ -226,7 +226,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         // The page underneath (drawn by the app) owns its own title, so the root's bar is
         // invisible and empty. It is never hidden or shown again: toggling the bar in the middle
         // of a swipe-back is what made the screen flicker and the page vanish. The back button on
-        // Settings reads "More", as in any iOS push.
+        // Settings shows only its arrow: each page's title is the one big title on top.
         let invisibleBar = UINavigationBarAppearance()
         invisibleBar.configureWithTransparentBackground()
         invisibleBar.shadowColor = .clear
@@ -234,7 +234,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         placeholder.navigationItem.scrollEdgeAppearance = invisibleBar
         placeholder.navigationItem.compactAppearance = invisibleBar
         placeholder.navigationItem.largeTitleDisplayMode = .never
-        placeholder.navigationItem.backButtonTitle = "More"
+        placeholder.navigationItem.backButtonDisplayMode = .minimal
         let nav = UINavigationController(rootViewController: placeholder)
         nav.delegate = self
         nav.navigationBar.prefersLargeTitles = true
@@ -432,10 +432,19 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
 
     /// Settings → Developer: a page of this stack. Rust still sees "settings" (nothing to follow).
     func pushDeveloper() {
+        pushSubpage(.developer)
+    }
+
+    /// Settings → Campus Map Preferences: a page of this stack like Developer Options.
+    func pushCampus() {
+        pushSubpage(.campus)
+    }
+
+    private func pushSubpage(_ kind: SettingsPage) {
         guard let nav, !closing, nav.transitionCoordinator == nil,
               nav.topViewController === settingsController
         else { return }
-        let page = SettingsViewController(values: values, page: .developer)
+        let page = SettingsViewController(values: values, page: kind)
         developerController = page
         nav.pushViewController(page, animated: true)
     }
@@ -622,6 +631,8 @@ private enum SettingsRowKind {
     /// A row that opens a pop-up menu of day counts (the presets, then "Custom…" which asks for a
     /// number). The value is a whole number of days.
     case daysMenu(key: String, title: String, presets: [Int])
+    /// A row that opens a pop-up menu of named choices; the value is the choice's number.
+    case optionMenu(key: String, title: String, options: [MenuOption])
     case themes
     case picture(title: String, remove: Bool)
     case text(key: String, title: String, placeholder: String)
@@ -650,14 +661,44 @@ private func dayWord(_ days: Int) -> String {
     days == 1 ? "1 day" : "\(days) days"
 }
 
+/// One choice of a pop-up menu row.
+struct MenuOption {
+    let code: Int
+    let name: String
+}
+
 private enum SettingsPage {
     case main
     case developer
+    case campus
 }
 
 private func buildSettingsSections(_ values: NativeSettingsValues, page: SettingsPage = .main) -> [SettingsSection] {
     let storage = values.string("storage_dir")
     let leadDays = dayWord(max(values.int("ct_home_lead", 7), 1))
+    if page == .campus {
+        return [
+            SettingsSection(
+                id: "map_mode", header: nil,
+                footer: "At NP, the map shows the walking route. Elsewhere it shows your Travel Method.",
+                rows: [
+                    SettingsRow(id: "map_default_mode", kind: .segmented(key: "map_default_mode", title: "Travel Method", options: ["Driving", "Public Transport"])),
+                    SettingsRow(
+                        id: "map_app",
+                        kind: .optionMenu(key: "map_app", title: "Preferred Maps", options: MapApp.available().map { MenuOption(code: $0.rawValue, name: $0.name) })
+                    ),
+                ]
+            ),
+            SettingsSection(
+                id: "leave_by", header: nil,
+                footer: "Home shows when to leave for your next class. Extra Buffer Time is added so you arrive early.",
+                rows: [
+                    SettingsRow(id: "leave_by", kind: .toggle(key: "leave_by", title: "Show Leave-By on Home")),
+                    SettingsRow(id: "leave_by_extra", kind: .segmented(key: "leave_by_extra", title: "Extra Buffer Time", options: ["None", "5 min", "10 min"])),
+                ]
+            ),
+        ]
+    }
     if page == .developer {
         return [
             SettingsSection(
@@ -726,22 +767,9 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
             footer: "A CT/Exam Card will appear on your home tab " + leadDays + " before your CT/Exam.",
             rows: [SettingsRow(id: "ct_home_lead", kind: .daysMenu(key: "ct_home_lead", title: "Exam Timetable Visibility", presets: [1, 3, 7]))]
         ),
-        SettingsSection(
-            id: "map_mode", header: nil,
-            footer: "At NP, the Campus Map shows the walking route. Elsewhere, it shows your preferred Travel Method.",
-            rows: [
-                SettingsRow(id: "map_default_mode", kind: .segmented(key: "map_default_mode", title: "Campus Map Preferences", options: ["Driving", "Public Transport"])),
-                SettingsRow(id: "map_google", kind: .toggle(key: "map_google", title: "Open Directions in Google Maps")),
-            ]
-        ),
-        SettingsSection(
-            id: "leave_by", header: nil,
-            footer: "Home counts down to when you should leave for your next class, worked out from where you are when you open the app, the way there (walking on campus, or your Campus Map travel method) and the bus or traffic at that hour. Extra Time is spare time on top.",
-            rows: [
-                SettingsRow(id: "leave_by", kind: .toggle(key: "leave_by", title: "Show Leave-By on Home")),
-                SettingsRow(id: "leave_by_extra", kind: .segmented(key: "leave_by_extra", title: "Extra Time", options: ["None", "5 min", "10 min"])),
-            ]
-        ),
+        SettingsSection(id: "campus_page", header: nil, footer: nil, rows: [
+            SettingsRow(id: "campus_page", kind: .page(title: "Campus Map Preferences", action: "campus")),
+        ]),
         SettingsSection(id: "security", header: "Security", footer: "Ask for biometrics (or your passcode) every time you open NP Stop!", rows: [
             SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Biometrics")),
         ]),
@@ -769,8 +797,13 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         self.page = page
         self.sections = buildSettingsSections(values, page: page)
         super.init(nibName: nil, bundle: nil)
-        title = page == .developer ? "Developer Options" : "Settings"
+        switch page {
+        case .developer: title = "Developer Options"
+        case .campus: title = "Campus Map Preferences"
+        case .main: title = "Settings"
+        }
         navigationItem.largeTitleDisplayMode = .always
+        navigationItem.backButtonDisplayMode = .minimal
     }
 
     /// The table is the page's whole view, so the large title follows its scrolling.
@@ -957,7 +990,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         case .toggle: identifier = "toggle"
         case .segmented: identifier = "segmented"
         case .slider: identifier = "slider"
-        case .daysMenu: identifier = "menu"
+        case .daysMenu, .optionMenu: identifier = "menu"
         case .preview: identifier = "preview"
         case .themes, .info, .picture, .page: identifier = "value"
         case .text: identifier = "text"
@@ -1071,6 +1104,23 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
                 }
                 self?.refreshPreview()
             }
+        case let .optionMenu(key, title, options):
+            guard let cell = cell as? SettingsMenuCell else { return }
+            let current = values.int(key)
+            cell.textLabel?.text = title
+            cell.textLabel?.textColor = .label
+            // A choice that is no longer there (an app taken off the phone) shows as the first.
+            cell.detailTextLabel?.text = (options.first { $0.code == current } ?? options.first)?.name
+            cell.imageView?.image = nil
+            cell.separatorInset = Self.rowSeparatorInset
+            let chosen = options.contains { $0.code == current } ? current : (options.first?.code ?? current)
+            cell.setMenu(UIMenu(children: options.map { option in
+                UIAction(title: option.name, state: option.code == chosen ? .on : .off) { [weak self] _ in
+                    Haptics.selection()
+                    self?.values.set(key, option.code)
+                    NativeSettings.shared.change(key, String(option.code))
+                }
+            }))
         case let .daysMenu(key, title, presets):
             guard let cell = cell as? SettingsMenuCell else { return }
             let days = max(values.int(key, 7), 1)
@@ -1185,6 +1235,8 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             Haptics.light()
             if action == "developer" {
                 NativeSettings.shared.pushDeveloper()
+            } else if action == "campus" {
+                NativeSettings.shared.pushCampus()
             } else if action == "diagnostics" {
                 NativeSettings.shared.change("open_diagnostics", "")
             }
@@ -1593,6 +1645,7 @@ final class ThemesViewController: UIViewController, UICollectionViewDataSource, 
         super.init(nibName: nil, bundle: nil)
         title = "Themes"
         navigationItem.largeTitleDisplayMode = .always
+        navigationItem.backButtonDisplayMode = .minimal
     }
 
     required init?(coder: NSCoder) {

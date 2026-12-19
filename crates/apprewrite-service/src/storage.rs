@@ -422,8 +422,12 @@ pub struct SettingsFile {
     pub show_tentative_exams: bool,
     /// What the campus map plans by when the student is away from the campus: 0 car, 1 bus / MRT.
     pub map_default_mode: u8,
-    /// Whether the campus map hands directions to Google Maps instead of Apple Maps.
+    /// Whether the campus map hands directions to Google Maps instead of Apple Maps. Only read
+    /// for a student who never chose a maps app (see `map_app`).
     pub map_use_google: bool,
+    /// The maps app directions open in: 0 Apple Maps, 1 Google Maps, 2 Waze, 3 Citymapper. None
+    /// until the student chooses one.
+    pub map_app: Option<u8>,
     /// iOS: whether a notification says when to leave for the next class.
     pub leave_by_enabled: bool,
     /// iOS: minutes of spare time wanted on top of the travel time (0, 5 or 10).
@@ -487,6 +491,7 @@ impl Default for SettingsFile {
             show_tentative_exams: true,
             map_default_mode: 0,
             map_use_google: false,
+            map_app: None,
             leave_by_enabled: true,
             leave_by_extra_min: 5,
         }
@@ -1071,6 +1076,7 @@ mod tests {
             show_tentative_exams: true,
             map_default_mode: 0,
             map_use_google: false,
+            map_app: None,
             leave_by_enabled: true,
             leave_by_extra_min: 5,
         };
@@ -1304,6 +1310,7 @@ mod tests {
             show_tentative_exams: true,
             map_default_mode: 0,
             map_use_google: false,
+            map_app: None,
             leave_by_enabled: true,
             leave_by_extra_min: 5,
         };
@@ -1430,6 +1437,7 @@ mod tests {
             show_tentative_exams: true,
             map_default_mode: 0,
             map_use_google: false,
+            map_app: None,
             leave_by_enabled: true,
             leave_by_extra_min: 5,
             },

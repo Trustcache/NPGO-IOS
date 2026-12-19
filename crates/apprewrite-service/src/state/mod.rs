@@ -70,6 +70,9 @@ pub const HAPTIC_STRENGTH_RANGE: (u8, u8) = (10, 100);
 pub const HAPTIC_PAIR_GAP_RANGE: (u16, u16) = (10, 300);
 /// Fewest and most days before a test that its card can show on Home.
 pub const CT_HOME_LEAD_RANGE: (u16, u16) = (1, 365);
+
+/// The last maps app code: 0 Apple Maps, 1 Google Maps, 2 Waze, 3 Citymapper.
+pub const MAP_APP_MAX: u8 = 3;
 const NOTIFICATION_PAGE_LABEL: &str = "Notification page";
 const MODULE_ATTENDANCE_LABEL_PREFIX: &str = "Module attendance ";
 
@@ -1423,16 +1426,23 @@ impl AppState {
         self.persist_settings();
     }
 
-    /// Whether the campus map hands directions to Google Maps instead of Apple Maps.
-    pub fn map_use_google(&self) -> bool {
-        self.settings.map_use_google
+    /// The maps app directions open in: 0 Apple Maps, 1 Google Maps, 2 Waze, 3 Citymapper. A
+    /// student who turned on the old "Google Maps" switch and never chose keeps Google Maps.
+    pub fn map_app(&self) -> u8 {
+        match self.settings.map_app {
+            Some(app) => app.min(MAP_APP_MAX),
+            None if self.settings.map_use_google => 1,
+            None => 0,
+        }
     }
 
-    pub fn set_map_use_google(&mut self, google: bool) {
-        if self.settings.map_use_google == google {
+    pub fn set_map_app(&mut self, app: u8) {
+        let app = app.min(MAP_APP_MAX);
+        if self.settings.map_app == Some(app) {
             return;
         }
-        self.settings.map_use_google = google;
+        self.settings.map_app = Some(app);
+        self.settings.map_use_google = app == 1;
         self.persist_settings();
     }
 
@@ -7970,9 +7980,15 @@ mod tests {
         assert_eq!(state.ct_home_lead_days(), 1);
         state.set_ct_home_lead_days(1000);
         assert_eq!(state.ct_home_lead_days(), 365);
-        assert!(!state.map_use_google());
-        state.set_map_use_google(true);
-        assert!(state.map_use_google());
+        assert_eq!(state.map_app(), 0, "Apple Maps until another is chosen");
+        state.set_map_app(1);
+        assert_eq!(state.map_app(), 1);
+        state.set_map_app(3);
+        assert_eq!(state.map_app(), 3);
+        state.set_map_app(9);
+        assert_eq!(state.map_app(), MAP_APP_MAX, "anything past the last app is the last app");
+        state.set_map_app(0);
+        assert_eq!(state.map_app(), 0);
         assert!(state.leave_by_enabled(), "leave-by reminders are on until switched off");
         assert_eq!(state.leave_by_extra_min(), 5);
         state.set_leave_by_extra_min(10);

@@ -45,14 +45,6 @@ pub fn ui(
             target: Screen::Balance,
         },
         FeatureRow {
-            symbol: "map.fill",
-            fallback: Icon::Info,
-            tint: Color32::from_rgb(255, 59, 48),
-            title: "Campus Map",
-            badge: 0,
-            target: Screen::Map,
-        },
-        FeatureRow {
             symbol: "gearshape.fill",
             fallback: Icon::Gear,
             tint: Color32::from_rgb(142, 142, 147),
@@ -61,6 +53,21 @@ pub fn ui(
             target: Screen::Settings,
         },
     ];
+    // On iPhone the Campus Map opens from the map button on Home (and from a class's place), and its
+    // settings are in Settings → Campus Map Preferences. Elsewhere it keeps its row here.
+    if !apprewrite_platform::HAS_NATIVE_NAV {
+        features.insert(
+            2,
+            FeatureRow {
+                symbol: "map.fill",
+                fallback: Icon::Info,
+                tint: Color32::from_rgb(255, 59, 48),
+                title: "Campus Map",
+                badge: 0,
+                target: Screen::Map,
+            },
+        );
+    }
     // On iPhone, Diagnostics & RE facts lives in Settings → Developer. Elsewhere there is no
     // native Settings page to hold it, so it keeps its row here.
     if !apprewrite_platform::HAS_NATIVE_NAV {

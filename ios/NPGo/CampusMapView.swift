@@ -175,8 +175,42 @@ enum CampusPrefs {
     }
 
     static var defaultMode: Away = .car
-    /// Hand directions to Google Maps instead of Apple Maps.
-    static var useGoogle = false
+    /// The maps app "Tap for Directions" opens (Apple Maps when the chosen one is not installed).
+    static var mapApp: MapApp = .apple
+}
+
+/// The maps apps directions can be handed to. The numbers are the ones Rust stores.
+enum MapApp: Int, CaseIterable {
+    case apple = 0
+    case google = 1
+    case waze = 2
+    case citymapper = 3
+
+    var name: String {
+        switch self {
+        case .apple: return "Apple Maps"
+        case .google: return "Google Maps"
+        case .waze: return "Waze"
+        case .citymapper: return "Citymapper"
+        }
+    }
+
+    /// Apple Maps is always there, and Google Maps opens in the browser when its app is not; the
+    /// others are offered only when the phone has them (see LSApplicationQueriesSchemes).
+    var installed: Bool {
+        switch self {
+        case .apple, .google:
+            return true
+        case .waze:
+            return URL(string: "waze://").map { UIApplication.shared.canOpenURL($0) } ?? false
+        case .citymapper:
+            return URL(string: "citymapper://").map { UIApplication.shared.canOpenURL($0) } ?? false
+        }
+    }
+
+    static func available() -> [MapApp] {
+        allCases.filter { $0.installed }
+    }
 }
 
 /// How far from the middle of the campus still counts as being at Ngee Ann, in metres.
@@ -1283,9 +1317,28 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         guard travelMode != .walk, let ends = directionsEnds else { return }
         Haptics.light()
         let fromHere = routeFrom.place == nil
-        if CampusPrefs.useGoogle {
+        let app = CampusPrefs.mapApp.installed ? CampusPrefs.mapApp : MapApp.apple
+        switch app {
+        case .google:
             openInGoogleMaps(start: fromHere ? nil : ends.start, end: ends.end)
             return
+        case .waze:
+            let text = String(format: "waze://?ll=%.6f,%.6f&navigate=yes", ends.end.latitude, ends.end.longitude)
+            if let url = URL(string: text) {
+                UIApplication.shared.open(url)
+            }
+            return
+        case .citymapper:
+            var text = String(format: "citymapper://directions?endcoord=%.6f,%.6f", ends.end.latitude, ends.end.longitude)
+            if !fromHere {
+                text += String(format: "&startcoord=%.6f,%.6f", ends.start.latitude, ends.start.longitude)
+            }
+            if let url = URL(string: text) {
+                UIApplication.shared.open(url)
+            }
+            return
+        case .apple:
+            break
         }
         let source = fromHere
             ? MKMapItem.forCurrentLocation()
@@ -1532,7 +1585,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
                 : "\(time) drive · \(distance) · Tap for Directions"
         case .transit:
             let lead = estimate ? "About \(time)" : "\(time)"
-            return "\(lead) by bus / MRT · \(distance) · Tap for Directions"
+            return "\(lead) by Bus / MRT · \(distance) · Tap for Directions"
         }
     }
 

@@ -96,7 +96,7 @@ unsafe extern "C" {
     );
     fn npgo_ios_set_haptics_enabled(enabled: bool);
     fn npgo_ios_set_haptics_strength(percent: i32);
-    fn npgo_ios_set_ui_prefs(pair_gap_millis: i32, map_default_mode: i32, map_google: bool);
+    fn npgo_ios_set_ui_prefs(pair_gap_millis: i32, map_default_mode: i32, map_app: i32);
     fn npgo_ios_set_face_id_lock(enabled: bool);
     fn npgo_ios_pick_profile_picture() -> bool;
     fn npgo_ios_remove_profile_picture() -> bool;
@@ -1231,9 +1231,9 @@ pub fn set_haptics_strength(percent: u8) {
 
 /// The pause between the two clicks of the QR hold (milliseconds) and what the campus map plans
 /// by away from the campus (0 car, 1 bus / MRT).
-pub fn set_ui_prefs(pair_gap_millis: u16, map_default_mode: u8, map_google: bool) {
+pub fn set_ui_prefs(pair_gap_millis: u16, map_default_mode: u8, map_app: u8) {
     // SAFETY: plain integer and boolean arguments.
-    unsafe { npgo_ios_set_ui_prefs(i32::from(pair_gap_millis), i32::from(map_default_mode), map_google) };
+    unsafe { npgo_ios_set_ui_prefs(i32::from(pair_gap_millis), i32::from(map_default_mode), i32::from(map_app)) };
 }
 
 /// Ask for Face ID (or the passcode) before the app shows anything, or stop asking.
