@@ -117,6 +117,11 @@ pub struct NpgoApp {
     /// The class countdown last handed to the system, and when the classes were last looked at.
     countdown_sent: Option<String>,
     countdown_checked: Option<std::time::Instant>,
+    /// The last "leave by" request sent to Swift, and when.
+    leave_by_sent: Option<(String, std::time::Instant)>,
+    leave_by_checked: Option<std::time::Instant>,
+    /// When a "leave by" notification asked for Home and the app has not yet gone there.
+    home_wanted_since: Option<std::time::Instant>,
 }
 
 /// What kind of change brought the current screen in. Switching between the tab-bar pages
@@ -227,6 +232,9 @@ impl NpgoApp {
             more_scroll_epoch: 0,
             countdown_sent: None,
             countdown_checked: None,
+            leave_by_sent: None,
+            leave_by_checked: None,
+            home_wanted_since: None,
         }
     }
 
@@ -271,6 +279,42 @@ impl NpgoApp {
         }
     }
 
+    /// Tell Swift which classes to work out a "leave by" notification for. It is sent when the
+    /// classes (or the settings) change, and again every quarter of an hour the app is open so the
+    /// journey times (traffic, the next bus) and where the phone is are looked at afresh.
+    fn leave_by(&mut self, ctx: &egui::Context) {
+        use std::time::Duration;
+        if !cfg!(target_os = "ios") {
+            return;
+        }
+        // The classes of the week are copied to look at them, so this is not done every frame.
+        if self.leave_by_checked.is_some_and(|at| at.elapsed() < Duration::from_secs(5)) {
+            return;
+        }
+        self.leave_by_checked = Some(std::time::Instant::now());
+        ctx.request_repaint_after(Duration::from_secs(30));
+        let enabled = self.state.is_logged_in() && self.state.leave_by_enabled();
+        let legs = if enabled {
+            crate::leave_by::legs(&screens::held_classes(&self.state), chrono::Local::now())
+        } else {
+            Vec::new()
+        };
+        let json = crate::leave_by::payload(
+            enabled,
+            self.state.leave_by_extra_min(),
+            self.state.map_default_mode(),
+            &legs,
+        );
+        let stale = self
+            .leave_by_sent
+            .as_ref()
+            .is_none_or(|(sent, at)| *sent != json || at.elapsed() > Duration::from_secs(15 * 60));
+        if stale {
+            apprewrite_platform::plan_leave_by(&json);
+            self.leave_by_sent = Some((json, std::time::Instant::now()));
+        }
+    }
+
     /// Keep the widgets' data current and open the scanner when a widget asked for it.
     fn widgets_and_deep_links(&mut self) {
         if apprewrite_platform::take_scan_request() {
@@ -282,6 +326,18 @@ impl NpgoApp {
                 self.state.start_attendance_scan();
             } else if since.elapsed() > std::time::Duration::from_secs(20) {
                 self.scan_wanted_since = None;
+            }
+        }
+        // A "leave by" notification was tapped: Home, where its countdown card is.
+        if apprewrite_platform::take_home_request() {
+            self.home_wanted_since = Some(std::time::Instant::now());
+        }
+        if let Some(since) = self.home_wanted_since {
+            if self.state.is_logged_in() {
+                self.home_wanted_since = None;
+                self.state.switch_tab(apprewrite_api::Screen::Home);
+            } else if since.elapsed() > std::time::Duration::from_secs(20) {
+                self.home_wanted_since = None;
             }
         }
         // The Action Button's "Show Student Barcode": Home, with the student barcode popped out
@@ -1270,6 +1326,7 @@ impl eframe::App for NpgoApp {
         self.native_settings.sync(&mut self.state, ui.ctx());
         self.native_sheets.sync(&mut self.state, ui.ctx());
         self.class_countdown(ui.ctx());
+        self.leave_by(ui.ctx());
         self.native_settings.sync_library(&self.state);
 
         // The side-by-side tablet layout is for hosts without the native glass bar: on iOS the

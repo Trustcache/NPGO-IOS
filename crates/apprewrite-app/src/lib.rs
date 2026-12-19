@@ -10,6 +10,7 @@ pub mod app;
 pub mod class_countdown;
 pub mod color_themes;
 pub mod kit;
+pub mod leave_by;
 pub mod loaders;
 pub mod native_info;
 pub mod native_notifications;

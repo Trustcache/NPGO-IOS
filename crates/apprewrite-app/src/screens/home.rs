@@ -83,6 +83,11 @@ pub fn ui(
         return None;
     }
     let mut open_class: Option<UiClass> = None;
+    // When it is nearly time to set off for the next class, the countdown to it comes first.
+    if let Some(card) = crate::leave_by::card(&crate::leave_by::plans(), &classes, now.timestamp()) {
+        leave_by_card(ui, &card);
+        ui.add_space(10.0);
+    }
     if let Some(class) = hero {
         let (scan, open) = next_up(ui, class, today, state.home_hero_mark(class));
         if scan {
@@ -198,6 +203,60 @@ fn next_test_within(
                     .is_none_or(|end| end > now_minutes)
         })
         .min_by(|a, b| a.date.cmp(&b.date).then_with(|| a.start.cmp(&b.start)))
+}
+
+/// "LEAVE IN 12m 04s" for the next class, then "LEAVE NOW" once it is time, counting down to the
+/// class. It follows the colours of the class card, and keeps its seconds live.
+fn leave_by_card(ui: &mut egui::Ui, card: &crate::leave_by::Card) {
+    use crate::leave_by::Phase;
+    let accent = theme::palette().hero_fill();
+    let now = matches!(card.phase, Phase::GoNow(_));
+    let fill = if now { accent } else { theme::surface().lerp_to_gamma(accent, 0.14) };
+    let strong = if now { egui::Color32::WHITE } else { theme::text_strong() };
+    let soft = if now { theme::primary_soft() } else { theme::muted() };
+    let seconds = match card.phase {
+        Phase::Before(seconds) | Phase::GoNow(seconds) => seconds,
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .corner_radius(egui::CornerRadius::same(theme::RADIUS_CARD))
+        .stroke(egui::Stroke::new(1.0, accent.gamma_multiply(0.55)))
+        .inner_margin(egui::Margin::symmetric(16, 12))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let leave_at = chrono::DateTime::from_timestamp(card.plan.leave_at, 0)
+                .map(|time| time.with_timezone(&Local).format("%H:%M").to_string())
+                .unwrap_or_default();
+            ui.label(
+                egui::RichText::new(if now { "LEAVE NOW".to_owned() } else { format!("LEAVE BY {leave_at}") })
+                    .font(theme::font_semi(12.5))
+                    .color(soft),
+            );
+            ui.add_space(2.0);
+            let counted = format_countdown(seconds).unwrap_or_else(|| "0m 00s".to_owned());
+            ui.label(
+                egui::RichText::new(if now { format!("{counted} until class") } else { format!("in {counted}") })
+                    .font(theme::font_bold(26.0))
+                    .color(strong),
+            );
+            ui.add_space(3.0);
+            widgets::truncated_text(
+                ui,
+                &format!(
+                    "{} · {} {}",
+                    card.plan.subject.trim(),
+                    crate::leave_by::travel_text(card.plan.travel_seconds),
+                    crate::leave_by::how(&card.plan.mode)
+                ),
+                theme::font_semi(15.0),
+                strong,
+            );
+            if !card.plan.location.trim().is_empty() {
+                widgets::truncated_text(ui, card.plan.location.trim(), theme::font_body(14.0), soft);
+            }
+            // Keep the seconds live while the screen is idle.
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        });
 }
 
 /// A card for the next test, red like its day in the month view. True when it was tapped.

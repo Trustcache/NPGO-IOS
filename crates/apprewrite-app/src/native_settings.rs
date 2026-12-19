@@ -183,6 +183,9 @@ pub fn snapshot(state: &AppState) -> String {
         "ct_home_lead_max": apprewrite_service::state::CT_HOME_LEAD_RANGE.1,
         "map_default_mode": state.map_default_mode(),
         "map_google": state.map_use_google(),
+        "leave_by": state.leave_by_enabled(),
+        // 0, 5 and 10 minutes are the segments 0, 1 and 2.
+        "leave_by_extra": match state.leave_by_extra_min() { 0 => 0, 5 => 1, _ => 2 },
         "haptic_strength_min": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.0,
         "haptic_strength_max": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.1,
         "face_id": state.face_id_lock(),
@@ -287,6 +290,12 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
             }
         }
         "map_google" => state.set_map_use_google(flag(value)),
+        "leave_by" => state.set_leave_by_enabled(flag(value)),
+        "leave_by_extra" => {
+            if let Ok(index) = value.parse::<u8>() {
+                state.set_leave_by_extra_min(match index { 0 => 0, 1 => 5, _ => 10 });
+            }
+        }
         "map_default_mode" => {
             if let Ok(mode) = value.parse::<u8>() {
                 state.set_map_default_mode(mode);
@@ -471,7 +480,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.3.3");
+        assert_eq!(display_version(), "4.4");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -718,6 +727,30 @@ mod tests {
         state.set_ct_home_lead_days(7);
         state.set_map_default_mode(0);
         state.set_map_use_google(false);
+    }
+
+    #[test]
+    fn the_leave_by_switch_and_spare_time_reach_the_app_and_back() {
+        let mut state = state();
+        state.set_leave_by_enabled(true);
+        state.set_leave_by_extra_min(5);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["leave_by"], true);
+        assert_eq!(value["leave_by_extra"], 1, "5 minutes is the middle segment");
+        apply_event(&mut state, "leave_by_extra", "2");
+        assert_eq!(state.leave_by_extra_min(), 10);
+        apply_event(&mut state, "leave_by_extra", "0");
+        assert_eq!(state.leave_by_extra_min(), 0);
+        apply_event(&mut state, "leave_by_extra", "later");
+        assert_eq!(state.leave_by_extra_min(), 0, "rubbish is ignored");
+        apply_event(&mut state, "leave_by", "0");
+        assert!(!state.leave_by_enabled());
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["leave_by"], false);
+        assert_eq!(value["leave_by_extra"], 0);
+        // Leave the shared file as found.
+        state.set_leave_by_enabled(true);
+        state.set_leave_by_extra_min(5);
     }
 
     #[test]

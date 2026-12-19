@@ -1388,6 +1388,41 @@ impl AppState {
         self.persist_settings();
     }
 
+    /// Whether a notification says when to leave for the next class (iOS).
+    pub fn leave_by_enabled(&self) -> bool {
+        self.settings.leave_by_enabled
+    }
+
+    pub fn set_leave_by_enabled(&mut self, on: bool) {
+        if self.settings.leave_by_enabled == on {
+            return;
+        }
+        self.settings.leave_by_enabled = on;
+        self.persist_settings();
+    }
+
+    /// Spare minutes wanted on top of the travel time: 0, 5 or 10.
+    pub fn leave_by_extra_min(&self) -> u8 {
+        match self.settings.leave_by_extra_min {
+            0 => 0,
+            1..=7 => 5,
+            _ => 10,
+        }
+    }
+
+    pub fn set_leave_by_extra_min(&mut self, minutes: u8) {
+        let minutes = match minutes {
+            0 => 0,
+            1..=7 => 5,
+            _ => 10,
+        };
+        if self.settings.leave_by_extra_min == minutes {
+            return;
+        }
+        self.settings.leave_by_extra_min = minutes;
+        self.persist_settings();
+    }
+
     /// Whether the campus map hands directions to Google Maps instead of Apple Maps.
     pub fn map_use_google(&self) -> bool {
         self.settings.map_use_google
@@ -2414,7 +2449,11 @@ impl AppState {
     /// True while a worker call (or a browser round-trip) is outstanding. The
     /// frame loop uses this to keep repainting so replies actually drain.
     pub fn has_pending_work(&self) -> bool {
-        !self.pending.is_empty() || self.sso.pending || self.linked.busy()
+        // The CT & Exam list and the OAL classes are read quietly in the background; a screen the
+        // student opens must not wait behind them.
+        self.pending.values().any(|call| !call.timetable_tests && !call.oal_classes)
+            || self.sso.pending
+            || self.linked.busy()
     }
 
     fn request_pending(&self, label: &str) -> bool {
@@ -2696,6 +2735,11 @@ impl AppState {
     /// needs it to tell the student's real common tests from classes that merely share a title
     /// or a server tag with one.
     pub fn ensure_ct_list(&mut self) {
+        // The student's schedule is what Home is waiting for; the CT list (a page read and then
+        // the list itself) is fetched once that has arrived rather than competing with it.
+        if self.is_live() && (!self.home_auto_loaded || self.request_pending(HOME_REFRESH_LABEL)) {
+            return;
+        }
         self.ensure_timetable_tests();
     }
 
@@ -7929,6 +7973,16 @@ mod tests {
         assert!(!state.map_use_google());
         state.set_map_use_google(true);
         assert!(state.map_use_google());
+        assert!(state.leave_by_enabled(), "leave-by reminders are on until switched off");
+        assert_eq!(state.leave_by_extra_min(), 5);
+        state.set_leave_by_extra_min(10);
+        assert_eq!(state.leave_by_extra_min(), 10);
+        state.set_leave_by_extra_min(0);
+        assert_eq!(state.leave_by_extra_min(), 0);
+        state.set_leave_by_extra_min(3);
+        assert_eq!(state.leave_by_extra_min(), 5, "anything else is held to 0, 5 or 10");
+        state.set_leave_by_enabled(false);
+        assert!(!state.leave_by_enabled());
         state.set_show_tentative_exams(false);
         assert!(!state.show_tentative_exams());
         state.set_map_default_mode(1);

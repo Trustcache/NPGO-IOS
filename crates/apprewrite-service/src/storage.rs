@@ -424,6 +424,10 @@ pub struct SettingsFile {
     pub map_default_mode: u8,
     /// Whether the campus map hands directions to Google Maps instead of Apple Maps.
     pub map_use_google: bool,
+    /// iOS: whether a notification says when to leave for the next class.
+    pub leave_by_enabled: bool,
+    /// iOS: minutes of spare time wanted on top of the travel time (0, 5 or 10).
+    pub leave_by_extra_min: u8,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -483,6 +487,8 @@ impl Default for SettingsFile {
             show_tentative_exams: true,
             map_default_mode: 0,
             map_use_google: false,
+            leave_by_enabled: true,
+            leave_by_extra_min: 5,
         }
     }
 }
@@ -1065,6 +1071,8 @@ mod tests {
             show_tentative_exams: true,
             map_default_mode: 0,
             map_use_google: false,
+            leave_by_enabled: true,
+            leave_by_extra_min: 5,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1296,6 +1304,8 @@ mod tests {
             show_tentative_exams: true,
             map_default_mode: 0,
             map_use_google: false,
+            leave_by_enabled: true,
+            leave_by_extra_min: 5,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1420,6 +1430,8 @@ mod tests {
             show_tentative_exams: true,
             map_default_mode: 0,
             map_use_google: false,
+            leave_by_enabled: true,
+            leave_by_extra_min: 5,
             },
         )
         .unwrap();

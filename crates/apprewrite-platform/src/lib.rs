@@ -116,6 +116,50 @@ pub fn take_barcode_request() -> bool {
     BARCODE_REQUEST.swap(false, std::sync::atomic::Ordering::AcqRel)
 }
 
+/// A "leave by" notification was tapped (`com.apprewrite.npgo://home`): the app should come up
+/// on Home, where its countdown card is.
+static HOME_REQUEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Remember that Home was asked for from outside the app.
+pub fn request_home() {
+    HOME_REQUEST.store(true, std::sync::atomic::Ordering::Release);
+    wake_ui();
+}
+
+/// Take the pending Home request, if any.
+pub fn take_home_request() -> bool {
+    HOME_REQUEST.swap(false, std::sync::atomic::Ordering::AcqRel)
+}
+
+/// The leave-by plan Swift worked out (a JSON array), kept for Home's countdown card.
+static LEAVE_PLAN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
+
+/// Keep the plan Swift reports and wake the UI to show it.
+pub fn set_leave_plan(json: &str) {
+    match LEAVE_PLAN.lock() {
+        Ok(mut slot) => *slot = json.to_owned(),
+        Err(poisoned) => *poisoned.into_inner() = json.to_owned(),
+    }
+    wake_ui();
+}
+
+/// The latest plan: a JSON array, or an empty string before there is one.
+pub fn leave_plan_json() -> String {
+    match LEAVE_PLAN.lock() {
+        Ok(slot) => slot.clone(),
+        Err(poisoned) => poisoned.into_inner().clone(),
+    }
+}
+
+/// Ask Swift to work out, schedule and report the "leave by" notifications for the classes in
+/// `json` (see the app's `leave_by`). iOS only; elsewhere nothing plans them.
+pub fn plan_leave_by(json: &str) {
+    #[cfg(target_os = "ios")]
+    ios::plan_leave_by(json);
+    #[cfg(not(target_os = "ios"))]
+    let _ = json;
+}
+
 /// Hand the home-screen widgets their data (a JSON snapshot). iOS only; elsewhere nothing
 /// reads it.
 pub fn publish_widget_snapshot(json: &str) {

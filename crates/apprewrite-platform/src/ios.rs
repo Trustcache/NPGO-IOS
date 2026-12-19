@@ -48,6 +48,7 @@ unsafe extern "C" {
     fn npgo_ios_stored_npgo_cookies() -> *mut c_char;
     fn npgo_ios_widget_publish(json: *const c_char);
     fn npgo_ios_class_countdown(json: *const c_char);
+    fn npgo_ios_plan_leave_by(json: *const c_char);
     fn npgo_ios_clear_npgo_session_cookies() -> bool;
     fn npgo_ios_restore_npgo_session_cookies(header: *const c_char) -> bool;
     fn npgo_ios_export_identity_cookies() -> *mut c_char;
@@ -363,6 +364,13 @@ pub fn set_class_countdown(json: &str) {
     unsafe { npgo_ios_class_countdown(text.as_ptr()) };
 }
 
+pub fn plan_leave_by(json: &str) {
+    let Ok(text) = CString::new(json) else {
+        return;
+    };
+    unsafe { npgo_ios_plan_leave_by(text.as_ptr()) };
+}
+
 pub fn start_web_session_probe() -> super::WebSessionProbe {
     let (tx, rx) = std::sync::mpsc::channel();
     let _ = std::thread::Builder::new()
@@ -538,6 +546,11 @@ pub extern "C" fn npgo_ios_on_open_url(uri: *const c_char) {
         super::request_scan();
         return;
     }
+    // A "leave by" notification: Home, where its countdown is.
+    if uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://home")) {
+        super::request_home();
+        return;
+    }
     // The Action Button's "Show Student Barcode".
     if uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://barcode")) {
         super::request_barcode();
@@ -549,6 +562,13 @@ pub extern "C" fn npgo_ios_on_open_url(uri: *const c_char) {
         crate::scan::accept_external_scan(&uri_text);
         super::wake_ui();
     }
+}
+
+/// Swift's plan for the "leave by" notifications: a JSON array.
+#[unsafe(no_mangle)]
+pub extern "C" fn npgo_ios_on_leave_plan(json: *const c_char) {
+    let text = unsafe { cstr_to_string(json) };
+    super::set_leave_plan(&text);
 }
 
 #[unsafe(no_mangle)]

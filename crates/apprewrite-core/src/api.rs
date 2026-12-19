@@ -1152,11 +1152,16 @@ impl ApiClient {
     /// student Home schedule on a fresh session (verified HTTP 200 with the
     /// catalogue apiVersion); an earlier `Support_AppSubmission role required`
     /// was a stale-session artifact, not a wrong-action signal.
+    ///
+    /// The four reads do not depend on each other, so they are sent together (the school's own
+    /// page loads them at once too): the first load costs one round trip, not four.
     pub async fn home_refresh(&self) -> Result<HomeRefresh> {
-        let finish = self.finish_date_time(FINISH_HOME, false).await?;
-        let card = self.card_info().await?;
-        let reminder = self.home_unread_reminder().await?;
-        let schedule = self.user_schedule().await?;
+        let (finish, card, reminder, schedule) = tokio::try_join!(
+            self.finish_date_time(FINISH_HOME, false),
+            self.card_info(),
+            self.home_unread_reminder(),
+            self.user_schedule(),
+        )?;
         Ok(HomeRefresh {
             finish,
             card,
