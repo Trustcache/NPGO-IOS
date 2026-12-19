@@ -485,6 +485,8 @@ public func npgo_ios_copy_to_clipboard(_ text: UnsafePointer<CChar>?) -> Bool {
 @_cdecl("npgo_ios_open_url")
 public func npgo_ios_open_url(_ urlPtr: UnsafePointer<CChar>?) -> Bool {
     guard let urlPtr, let url = URL(string: String(cString: urlPtr)) else { return false }
+    // NPal Student pages (CCA points) open inside the app, where the school sign-in is kept.
+    if showNpalPage(url, title: "CCA Points") { return true }
     DispatchQueue.main.async {
         UIApplication.shared.open(url, options: [:], completionHandler: nil)
     }
