@@ -49,6 +49,11 @@ struct CampusPlace {
     let nameKey: String
     /// The words of `key`, split at anything that is not a letter or a digit.
     let words: [String]
+    /// The colour and the number (1 to 12) of a school's building on Ngee Ann's own campus map.
+    let color: UIColor?
+    let number: Int
+    /// What a place of that map is: "block", "gate", "bus", "entrance", "car", "food" or "facility".
+    let kind: String
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, let name = json["name"] as? String, !name.isEmpty,
@@ -67,6 +72,9 @@ struct CampusPlace {
         self.key = key
         self.nameKey = campusSearchKey(name)
         self.words = campusWords(key)
+        self.color = (json["color"] as? String).flatMap { UIColor(campusHex: $0) }
+        self.number = (json["num"] as? NSNumber)?.intValue ?? 0
+        self.kind = json["kind"] as? String ?? ""
     }
 
     var coordinate: CLLocationCoordinate2D {
@@ -82,6 +90,21 @@ struct CampusPlace {
             }
             return token.count >= 3 && token.contains(where: { $0.isLetter }) && key.contains(token)
         }
+    }
+}
+
+private extension UIColor {
+    /// "#A4233B" (a colour of the campus map file).
+    convenience init?(campusHex text: String) {
+        var hex = text
+        if hex.hasPrefix("#") { hex.removeFirst() }
+        guard hex.count == 6, let value = UInt32(hex, radix: 16) else { return nil }
+        self.init(
+            red: CGFloat((value >> 16) & 0xFF) / 255,
+            green: CGFloat((value >> 8) & 0xFF) / 255,
+            blue: CGFloat(value & 0xFF) / 255,
+            alpha: 1
+        )
     }
 }
 
@@ -352,8 +375,10 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     }
 
     private func saveCache(_ body: [String: Any]) {
+        // What is kept is the list as OpenStreetMap gave it ("source"): the page makes the campus
+        // list of it again at every start.
         guard let url = campusPlacesURL(),
-              let places = body["places"], let bounds = body["bounds"]
+              let places = body["source"] ?? body["places"], let bounds = body["bounds"]
         else { return }
         let saved: [String: Any] = [
             "savedAt": Date().timeIntervalSince1970,
@@ -364,6 +389,18 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
               let data = try? JSONSerialization.data(withJSONObject: saved)
         else { return }
         try? data.write(to: url, options: .atomic)
+    }
+
+    /// The building outlines of the schools, kept next to the places.
+    private func saveShapes(_ shapes: [String: Any]) {
+        guard let url = campusPlacesURL(), let data = try? Data(contentsOf: url),
+              var saved = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        else { return }
+        saved["shapes"] = shapes
+        guard JSONSerialization.isValidJSONObject(saved),
+              let out = try? JSONSerialization.data(withJSONObject: saved)
+        else { return }
+        try? out.write(to: url, options: .atomic)
     }
 
     // MARK: View
@@ -765,7 +802,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         case .denied, .restricted:
             let alert = UIAlertController(
                 title: "Location is off",
-                message: "Allow location for NP Stop! in Settings to see where you are on the campus map.",
+                message: "Allow location for NP Stop! in Settings to see where you are on the Campus Map.",
                 preferredStyle: .alert
             )
             alert.addAction(UIAlertAction(title: "Not now", style: .cancel))
@@ -810,6 +847,16 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             startPendingDestination()
         case "load":
             loadPlaces()
+        case "pick":
+            // A mark on the map was tapped (a gate, the bus stop, a school's pin, ...).
+            guard let id = body["id"] as? String, let place = places.first(where: { $0.id == id }) else { return }
+            pick(place)
+        case "needShapes":
+            fetchShapes(box: (body["box"] as? [NSNumber])?.map { $0.doubleValue })
+        case "shapes":
+            if let shapes = body["shapes"] as? [String: Any] {
+                saveShapes(shapes)
+            }
         default:
             break
         }
@@ -849,6 +896,25 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
                     self.finishLoad(failedWith: count > 0 ? nil : "no places in the answer")
                 }
             }
+        }
+    }
+
+    /// The outlines of the buildings around the schools, so a school's building can be filled with
+    /// its colour. Asked for once; the page keeps them with the places.
+    private func fetchShapes(box: [Double]?) {
+        guard let box, box.count == 4, box.allSatisfy({ $0.isFinite }),
+              box[0] > 1.0, box[0] < 1.6, box[1] > 103.0, box[1] < 104.5,
+              box[2] > box[0], box[3] > box[1], box[2] - box[0] < 0.05, box[3] - box[1] < 0.05
+        else { return }
+        let area = "(\(box[0]),\(box[1]),\(box[2]),\(box[3]))"
+        let query = "[out:json][timeout:40];way[\"building\"]\(area);out geom;"
+        fetchOverpass(query) { [weak self] result in
+            guard let self, case .success(let text) = result else { return }
+            self.webView.callAsyncJavaScript(
+                "return window.npShapes(JSON.parse(text));",
+                arguments: ["text": text],
+                in: nil, in: .page, completionHandler: nil
+            )
         }
     }
 
@@ -1179,7 +1245,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             return
         }
         placeTitle.text = place.name
-        placeDetail.text = place.detail.isEmpty ? "Ngee Ann campus" : place.detail
+        placeDetail.text = place.detail.isEmpty ? "Ngee Ann Campus" : place.detail
         fade(placeCard, in: true)
     }
 
@@ -1675,12 +1741,12 @@ final class CampusSearchResultsController: UITableViewController {
         if !items.isEmpty {
             message.text = nil
         } else if failed {
-            message.text = "The campus places could not be loaded.\nCheck your connection and try again."
+            message.text = "The Campus places could not be loaded.\nCheck your connection and try again."
                 + (detail.isEmpty ? "" : "\n(\(detail))")
         } else if !hasPlaces {
-            message.text = "Loading the campus places…"
+            message.text = "Loading the Campus places…"
         } else {
-            message.text = "Nothing on the Ngee Ann campus matches “\(query)”."
+            message.text = "Nothing on the Ngee Ann Campus matches “\(query)”."
         }
         if isViewLoaded {
             tableView.reloadData()
@@ -1697,8 +1763,9 @@ final class CampusSearchResultsController: UITableViewController {
         if let place = items[indexPath.row] {
             content.text = place.name
             content.secondaryText = place.detail.isEmpty ? nil : place.detail
-            content.image = UIImage(systemName: "mappin.circle.fill")
-            content.imageProperties.tintColor = NativeSettings.shared.theme.primary
+            let icon = CampusSearchResultsController.icon(for: place)
+            content.image = icon.image
+            content.imageProperties.tintColor = icon.coloured ? nil : NativeSettings.shared.theme.primary
         } else {
             content.text = "My location"
             content.secondaryText = "Where you are now"
@@ -1715,6 +1782,41 @@ final class CampusSearchResultsController: UITableViewController {
         cell.contentConfiguration = content
         cell.backgroundColor = .clear
         return cell
+    }
+
+    /// A school's coloured badge with its number (as on Ngee Ann's own map), or a symbol for what the
+    /// place is.
+    private static func icon(for place: CampusPlace) -> (image: UIImage?, coloured: Bool) {
+        if let color = place.color, place.number > 0 {
+            return (badge(number: place.number, color: color), true)
+        }
+        let symbol: String
+        switch place.kind {
+        case "gate": symbol = "door.left.hand.open"
+        case "bus": symbol = "bus.fill"
+        case "entrance": symbol = "arrow.right.square.fill"
+        case "car": symbol = "parkingsign.circle.fill"
+        case "food": symbol = "fork.knife.circle.fill"
+        default: symbol = "mappin.circle.fill"
+        }
+        return (UIImage(systemName: symbol) ?? UIImage(systemName: "mappin.circle.fill"), false)
+    }
+
+    private static func badge(number: Int, color: UIColor) -> UIImage {
+        let size = CGSize(width: 30, height: 30)
+        return UIGraphicsImageRenderer(size: size).image { _ in
+            color.setFill()
+            UIBezierPath(ovalIn: CGRect(origin: .zero, size: size)).fill()
+            UIColor.white.setFill()
+            UIBezierPath(ovalIn: CGRect(x: 5, y: 5, width: 20, height: 20)).fill()
+            let text = "\(number)" as NSString
+            let attributes: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: number > 9 ? 11 : 13, weight: .bold),
+                .foregroundColor: UIColor.black,
+            ]
+            let box = text.size(withAttributes: attributes)
+            text.draw(at: CGPoint(x: (size.width - box.width) / 2, y: (size.height - box.height) / 2), withAttributes: attributes)
+        }.withRenderingMode(.alwaysOriginal)
     }
 
     override func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {

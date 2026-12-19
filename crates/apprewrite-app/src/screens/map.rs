@@ -19,7 +19,7 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState) -> Option<Screen> {
     ui.add_space(12.0);
     widgets::body(
         ui,
-        "The campus map with search and your location is part of the iPhone app. Here it opens OneMap in the browser.",
+        "The Campus Map with search and your location is part of the iPhone app. Here it opens OneMap in the browser.",
     );
     ui.add_space(12.0);
     if widgets::glass_button_labelled(ui, "Open OneMap", "", "Open OneMap") {
