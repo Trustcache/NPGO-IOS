@@ -4,13 +4,14 @@ import MapKit
 import UIKit
 import UserNotifications
 
-// MARK: - "Leave by" notifications
+// MARK: - "Leave by" for Home
 //
 // Rust decides which classes need one (the next ones, skipping a class in the same place as the
 // one before it) and sends them here as JSON, with the student's two settings (spare minutes,
 // and whether away from campus they drive or take public transport). This file works out how long
-// each way takes, schedules a notification for the moment to leave, and reports the plan back to
-// Rust, which shows it as the countdown card on Home. Tapping the notification opens Home.
+// each way takes and reports the plan back to Rust, which shows it as the countdown card on Home.
+// (Version 4.4.0 also scheduled a notification for it; a notification is fixed when it is set, so
+// it could be wrong by the time it rang. They are no longer made, and any left over are removed.)
 //
 // How long the way takes:
 //  - From the class before: a walk across campus from its building to this one, starting when
@@ -22,51 +23,14 @@ import UserNotifications
 //    minutes to park.
 // The student's chosen spare minutes are taken off the class start.
 //
-// The plan is made whenever the app is open (and every 15 minutes it stays open), from where the
-// phone is then. iOS runs nothing while the app is closed, so a notification set the night before
-// is only as good as the phone's position at the last look.
-
-@_cdecl("npgo_leaveby_boot")
-public func npgo_leaveby_boot() {
-    // Called as the app finishes launching, so a tap on a notification that started the app is
-    // delivered here.
-    UNUserNotificationCenter.current().delegate = LeaveByNotifications.shared
-}
+// The plan is made whenever the app is open, and again every 5 minutes it stays open, from where
+// the phone is then.
 
 @_cdecl("npgo_ios_plan_leave_by")
 public func npgo_ios_plan_leave_by(_ json: UnsafePointer<CChar>?) {
     let text = json.map { String(cString: $0) } ?? ""
     DispatchQueue.main.async {
         LeaveBy.shared.update(text)
-    }
-}
-
-final class LeaveByNotifications: NSObject, UNUserNotificationCenterDelegate {
-    static let shared = LeaveByNotifications()
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        willPresent notification: UNNotification,
-        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
-    ) {
-        // A "leave by" reminder is worth a banner even with the app open; the lesson reminders keep
-        // behaving as before (silent while the app is on screen).
-        if notification.request.identifier.hasPrefix(LeaveBy.idPrefix) {
-            completionHandler([.banner, .sound, .list])
-        } else {
-            completionHandler([])
-        }
-    }
-
-    func userNotificationCenter(
-        _ center: UNUserNotificationCenter,
-        didReceive response: UNNotificationResponse,
-        withCompletionHandler completionHandler: @escaping () -> Void
-    ) {
-        if response.notification.request.identifier.hasPrefix(LeaveBy.idPrefix) {
-            npgo_ios_on_open_url("com.apprewrite.npgo://home")
-        }
-        completionHandler()
     }
 }
 
@@ -118,7 +82,7 @@ final class LeaveBy: NSObject, CLLocationManagerDelegate {
         generation += 1
         let mine = generation
         guard request.enabled, !request.legs.isEmpty else {
-            clearScheduled(keeping: [], alsoDelivered: !request.enabled)
+            clearScheduled(keeping: [], alsoDelivered: true)
             report([])
             return
         }
@@ -394,53 +358,9 @@ final class LeaveBy: NSObject, CLLocationManagerDelegate {
     // MARK: Notifications and the plan for Home
 
     private func finish(_ planned: [Planned]) {
-        let center = UNUserNotificationCenter.current()
-        let now = Date()
-        var keep = Set<String>()
-        var requests: [UNNotificationRequest] = []
-        for item in planned where item.leaveAt > now.addingTimeInterval(5) {
-            let id = LeaveBy.idPrefix + LeaveBy.safe(item.leg.key)
-            keep.insert(id)
-            let content = UNMutableNotificationContent()
-            content.title = item.leg.label.isEmpty
-                ? "Time to leave for \(item.leg.subject)"
-                : "Time to leave for your \(item.leg.label)"
-            content.body = body(for: item)
-            content.sound = .default
-            content.threadIdentifier = "leaveby"
-            let parts = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: item.leaveAt)
-            let trigger = UNCalendarNotificationTrigger(dateMatching: parts, repeats: false)
-            requests.append(UNNotificationRequest(identifier: id, content: content, trigger: trigger))
-        }
-        center.getPendingNotificationRequests { pending in
-            let stale = pending.map(\.identifier).filter { $0.hasPrefix(LeaveBy.idPrefix) && !keep.contains($0) }
-            if !stale.isEmpty {
-                center.removePendingNotificationRequests(withIdentifiers: stale)
-            }
-            for request in requests {
-                center.add(request, withCompletionHandler: nil)
-            }
-        }
+        // The plan is only for Home's card; a notification from version 4.4.0 is taken away.
+        clearScheduled(keeping: [], alsoDelivered: true)
         report(planned)
-    }
-
-    private func body(for item: Planned) -> String {
-        let formatter = DateFormatter()
-        formatter.dateFormat = "HH:mm"
-        let start = formatter.string(from: Date(timeIntervalSince1970: TimeInterval(item.leg.start)))
-        let minutes = max(Int((item.travel / 60).rounded(.up)), 1)
-        let how: String
-        switch item.mode {
-        case "walk": how = "walk"
-        case "drive": how = "drive"
-        case "transit": how = "by public transport"
-        default: how = "to get there"
-        }
-        var text = "\(item.leg.subject) starts at \(start) in \(item.leg.location). About \(minutes) min \(how)."
-        if item.heldToClassEnd {
-            text += " Head straight there when your class ends."
-        }
-        return text
     }
 
     /// Take every "leave by" notification away (the feature is off, or there is nothing to plan).

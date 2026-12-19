@@ -91,7 +91,6 @@ void npgo_ios_on_native_settings_event(const char *key, const char *value);
 void npgo_ios_on_insets_or_theme_changed(void);
 void npgo_ios_on_open_url(const char *uri);
 void npgo_ios_on_leave_plan(const char *json);
-void npgo_leaveby_boot(void);
 void npgo_ios_on_sso_callback(const char *uri, const char *cookies);
 void npgo_ios_on_web_session(const char *cookies, const char *url, const char *name);
 void npgo_ios_on_sso_cancelled(void);

@@ -736,9 +736,9 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
         ),
         SettingsSection(
             id: "leave_by", header: nil,
-            footer: "A notification tells you when to leave for your next class, worked out from where you are, the way there (walking on campus, or your Campus Map travel method) and the bus or traffic at that hour. Extra Time is spare time on top. Tapping it opens Home, which counts down to leaving.",
+            footer: "Home counts down to when you should leave for your next class, worked out from where you are when you open the app, the way there (walking on campus, or your Campus Map travel method) and the bus or traffic at that hour. Extra Time is spare time on top.",
             rows: [
-                SettingsRow(id: "leave_by", kind: .toggle(key: "leave_by", title: "Leave-By Reminders")),
+                SettingsRow(id: "leave_by", kind: .toggle(key: "leave_by", title: "Show Leave-By on Home")),
                 SettingsRow(id: "leave_by_extra", kind: .segmented(key: "leave_by_extra", title: "Extra Time", options: ["None", "5 min", "10 min"])),
             ]
         ),

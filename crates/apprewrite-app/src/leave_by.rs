@@ -1,11 +1,10 @@
-//! "Leave by": a notification that says when to set off for the next class, and the countdown
-//! card on Home that it opens.
+//! "Leave by": the countdown card on Home that says when to set off for the next class.
 //!
 //! Rust decides *which* classes need one and sends them to Swift ([`payload`]). Swift knows where
 //! the places are and how long the way takes (it walks the campus legs, and asks Apple Maps for a
-//! car or public transport journey that arrives in time), schedules the notification for the
-//! moment to leave, and reports its plan back ([`plans`]). Home shows the plan as a countdown
-//! card ([`card`]), and tapping the notification opens Home, where that card is.
+//! car or public transport journey that arrives in time) and reports its plan back ([`plans`]).
+//! Home shows the plan as a countdown card ([`card`]). There is no notification: one is fixed when
+//! it is set, and would be wrong if the student's position had changed by the time it rang.
 //!
 //! Which classes: those that start in the next 36 hours, have a place, and are not a test or exam
 //! the school has only pencilled in (seat 0). A class in the same place as the one before it needs

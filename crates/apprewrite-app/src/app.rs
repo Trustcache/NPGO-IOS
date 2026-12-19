@@ -280,7 +280,7 @@ impl NpgoApp {
     }
 
     /// Tell Swift which classes to work out a "leave by" notification for. It is sent when the
-    /// classes (or the settings) change, and again every quarter of an hour the app is open so the
+    /// classes (or the settings) change, and again every five minutes the app is open so the
     /// journey times (traffic, the next bus) and where the phone is are looked at afresh.
     fn leave_by(&mut self, ctx: &egui::Context) {
         use std::time::Duration;
@@ -308,7 +308,7 @@ impl NpgoApp {
         let stale = self
             .leave_by_sent
             .as_ref()
-            .is_none_or(|(sent, at)| *sent != json || at.elapsed() > Duration::from_secs(15 * 60));
+            .is_none_or(|(sent, at)| *sent != json || at.elapsed() > Duration::from_secs(5 * 60));
         if stale {
             apprewrite_platform::plan_leave_by(&json);
             self.leave_by_sent = Some((json, std::time::Instant::now()));
