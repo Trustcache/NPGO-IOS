@@ -11,7 +11,7 @@ func isNpalUrl(_ url: URL) -> Bool {
     return host == "npalstudent.np.edu.sg"
 }
 
-private func npalUserAgent() -> String {
+func npalUserAgent() -> String {
     let parts = UIDevice.current.systemVersion.split(separator: ".").compactMap { Int($0) }
     let major = parts.first ?? 18
     let minor = parts.count > 1 ? parts[1] : 0
@@ -268,7 +268,7 @@ func showNpalPage(_ url: URL, title: String) -> Bool {
             UIApplication.shared.open(url, options: [:], completionHandler: nil)
             return
         }
-        presenter.present(NpalPageViewController(url: url, title: title), animated: true)
+        presenter.present(CcaPointsViewController(url: url), animated: true)
     }
     return true
 }
