@@ -42,9 +42,16 @@ jobs:
           chmod +x ios/build_ipa.sh
           ./ios/build_ipa.sh
 
+      - name: Read the app version
+        id: ver
+        run: |
+          VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          test -n "$VERSION"
+          echo "v=$VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Upload NpStop!-Unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: "NpStop!-Unsigned"
-          path: "ios/build/NpStop!-Unsigned.ipa"
+          name: "NpStop!-Unsigned-${{ steps.ver.outputs.v }}"
+          path: "ios/build/NpStop!-Unsigned-${{ steps.ver.outputs.v }}.ipa"
           if-no-files-found: error

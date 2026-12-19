@@ -256,6 +256,74 @@
     return { ring: ring, area: area, touchesEdge: touches };
   }
 
-  root.NPOutline = { trace: trace, fillMask: fillMask, contour: contour, FILL: FILL };
+  // ---- The words the map writes on its buildings ("Blk 16") -----------------------------------------
+  // The app reads the words off the tile pictures and hands them over as boxes {t, x, y, w, h} in
+  // picture pixels. These find the building a label belongs to.
+
+  function squash(text) { return String(text || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+  var BLK = /^(?:b[l1i|]k|block)\.?$/i, BLK_NUM = /^(?:b[l1i|]k|block)\.?\s*(\d{1,3}[a-z]?)$/i, NUM = /^\d{1,3}[a-z]?$/i;
+
+  // The block labels: [{n: '16', x, y, w, h}] with the centre of each label. A label the reader
+  // split in two ("Blk", "16") is put back together.
+  function blockLabels(boxes) {
+    var out = [], list = boxes || [], i, j;
+    for (i = 0; i < list.length; i++) {
+      var b = list[i], t = String(b.t || '').trim(), m = BLK_NUM.exec(t);
+      if (m) { out.push({ n: m[1].toUpperCase(), x: b.x + b.w / 2, y: b.y + b.h / 2, w: b.w, h: b.h }); continue; }
+      if (!BLK.test(t)) { continue; }
+      for (j = 0; j < list.length; j++) {
+        var c = list[j], ct = String(c.t || '').trim();
+        if (j !== i && NUM.test(ct) && Math.abs(c.y + c.h / 2 - (b.y + b.h / 2)) < b.h * 0.7 &&
+            c.x >= b.x + b.w * 0.5 && c.x - (b.x + b.w) < b.h * 2) {
+          out.push({ n: ct.toUpperCase(), x: (b.x + c.x + c.w) / 2, y: b.y + b.h / 2, w: c.x + c.w - b.x, h: b.h });
+          break;
+        }
+      }
+    }
+    return out;
+  }
+
+  // Where the label of a place is, nearest to (cx, cy): {x, y, w, h} (the centre), or null. A block
+  // is found by its number, any other place by its name.
+  function findLabel(boxes, place, cx, cy) {
+    var best = null, bd = 1e18, d;
+    if (place.kind === 'block' && place.mark) {
+      var want = String(place.mark).toUpperCase();
+      blockLabels(boxes).forEach(function (l) {
+        if (l.n !== want) { return; }
+        d = Math.hypot(l.x - cx, l.y - cy);
+        if (d < bd) { bd = d; best = l; }
+      });
+      return best;
+    }
+    var nameKey = squash(place.name);
+    if (nameKey.length < 4) { return null; }
+    (boxes || []).forEach(function (b) {
+      var t = squash(b.t);
+      if (!t) { return; }
+      var ok = t === nameKey || (t.length >= 5 && nameKey.indexOf(t) === 0) || (t.length >= 6 && t.indexOf(nameKey) >= 0);
+      if (!ok) { return; }
+      d = Math.hypot(b.x + b.w / 2 - cx, b.y + b.h / 2 - cy);
+      if (d < bd) { bd = d; best = { x: b.x + b.w / 2, y: b.y + b.h / 2, w: b.w, h: b.h }; }
+    });
+    return best;
+  }
+
+  // Is the point inside the ring ([[x, y], ...])?
+  function pointInRing(ring, x, y) {
+    var inside = false, i, j = ring.length - 1;
+    for (i = 0; i < ring.length; i++) {
+      var xi = ring[i][0], yi = ring[i][1], xj = ring[j][0], yj = ring[j][1];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) { inside = !inside; }
+      j = i;
+    }
+    return inside;
+  }
+
+  root.NPOutline = {
+    trace: trace, fillMask: fillMask, contour: contour, FILL: FILL,
+    squash: squash, blockLabels: blockLabels, findLabel: findLabel, pointInRing: pointInRing
+  };
   if (typeof module !== 'undefined' && module.exports) { module.exports = root.NPOutline; }
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

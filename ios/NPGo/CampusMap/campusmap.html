@@ -297,10 +297,11 @@
     if (m) { m.setOpacity(0); hiddenMark = m; }
   }
 
-  // Every block and every named place of the campus map has a mark, so any of them can be tapped.
+  // The marks are for what is not a block: a gate, the bus stop, a car park, a place to eat, a facility.
+  // A block has none (the map writes its number on it): tap the building, or search it.
   function markIcon(p) {
-    var big = p.kind === 'gate' || p.kind === 'bus' || p.kind === 'entrance' || (p.kind === 'block' && p.school);
-    if (!big && p.kind !== 'car' && p.kind !== 'food' && p.kind !== 'block' && !(p.kind === 'facility' && p.lm && !p.flat)) { return null; }
+    var big = p.kind === 'gate' || p.kind === 'bus' || p.kind === 'entrance';
+    if (!big && p.kind !== 'car' && p.kind !== 'food' && !(p.kind === 'facility' && p.lm && !p.flat)) { return null; }
     var w = big ? 30 : 26;
     return L.divIcon({ className: 'lm ' + (big ? 'lm-a' : 'lm-b'), html: badgeSvg(p, w, false), iconSize: [w, w], iconAnchor: [w / 2, w / 2] });
   }
@@ -332,16 +333,39 @@
 
   // ---- The whole building of the chosen place, filled in its colour -------------------------------
   // The outline is not taken from another map: the app downloads the map's own tile pictures round
-  // the place, and the building drawn there is traced from them. So what is filled is exactly the
-  // building the map shows. (Nothing is hidden or redrawn on the map for this.)
+  // the place, reads the words on them ("Blk 16") and the building drawn there is traced from them.
+  // So what is filled is exactly the building the map shows, and the label on it says which one it
+  // is. (Nothing is hidden or redrawn on the map for this.) A tap on a building does the same from
+  // the tapped spot: the building under the finger is chosen, named by the label on it.
 
   var TILE_ZOOM = 19;
-  var outlineToken = 0;      // changes with every choice, so an old answer is ignored
+  var seq = 0;               // numbers every request, so an old answer is ignored
+  var outlineToken = 0;      // the request of the chosen place
+  var tapToken = 0;          // the request of the last tap on the map
+  var jobs = {};             // request number -> what was asked
   var outlineCache = {};     // place id -> [[lat, lng], ...]
+  var anchors = {};          // place id -> [lat, lng]: where the label of its building is
+  var extra = {};            // buildings chosen by a tap that are not in the list
+  var buildingSeq = 0;
   var shapeLayer = null;
+  var tapDot = null;
+
+  function findPlace(id) { return byId[id] || extra[id] || null; }
 
   function clearShape() {
     if (shapeLayer) { map.removeLayer(shapeLayer); shapeLayer = null; }
+  }
+
+  function removeTapDot() {
+    if (tapDot) { map.removeLayer(tapDot); tapDot = null; }
+  }
+
+  // Everything asked and not yet answered is dropped.
+  function cancelJobs() {
+    outlineToken = ++seq;
+    tapToken = ++seq;
+    jobs = {};
+    removeTapDot();
   }
 
   function showOutline(place, ring) {
@@ -367,24 +391,36 @@
     return { lat: Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI, lng: x / n * 360 - 180 };
   }
 
-  // The app is asked for the nine tiles round the place (3 x 3, the place in the middle one).
-  function requestTiles(place, token) {
+  // The app is asked for the nine tiles round a spot (3 x 3, the spot in the middle one) and for the
+  // words on them. tap: the spot is where the map was tapped, not a place of the list.
+  function requestTiles(place, tap) {
+    var token = ++seq;
+    if (tap) { tapToken = token; } else { outlineToken = token; }
     var t = tileXY(place.lat, place.lng, TILE_ZOOM);
-    pendingTiles = { token: token, place: place, x0: Math.floor(t.x) - 1, y0: Math.floor(t.y) - 1, at: t };
-    post({ type: 'tiles', token: token, z: TILE_ZOOM, x0: pendingTiles.x0, y0: pendingTiles.y0 });
+    var job = { token: token, place: place, tap: !!tap, x0: Math.floor(t.x) - 1, y0: Math.floor(t.y) - 1, at: t, words: [] };
+    jobs[token] = job;
+    post({ type: 'tiles', token: token, z: TILE_ZOOM, x0: job.x0, y0: job.y0, fx: (t.x - job.x0) / 3, fy: (t.y - job.y0) / 3 });
   }
-  var pendingTiles = null;
 
   // urls: nine data URLs (row by row), or null for a tile that could not be had.
-  window.npTiles = function (token, z, x0, y0, urls) {
-    var job = pendingTiles;
-    if (!job || job.token !== token || token !== outlineToken || job.x0 !== x0 || job.y0 !== y0 || !Array.isArray(urls) || urls.length !== 9) { return false; }
-    pendingTiles = null;
+  // words: what was read off the pictures, {t, x, y, w, h} as fractions of the whole 3 x 3 picture.
+  window.npTiles = function (token, z, x0, y0, urls, words) {
+    var job = jobs[token];
+    if (!job) { return false; }
+    delete jobs[token];
+    function current() { return job.token === (job.tap ? tapToken : outlineToken); }
+    if (!current() || job.x0 !== x0 || job.y0 !== y0 || !Array.isArray(urls) || urls.length !== 9) {
+      if (job.tap) { removeTapDot(); }
+      return false;
+    }
+    job.words = Array.isArray(words) ? words : [];
     var images = new Array(9), left = 9;
     function done() {
       if (--left > 0) { return; }
-      if (token !== outlineToken) { return; }
-      try { traceFrom(job, images); } catch (e) {}
+      if (!current()) { return; }
+      var ok = false;
+      try { ok = traceFrom(job, images); } catch (e) {}
+      if (!ok && job.tap) { removeTapDot(); }
     }
     urls.forEach(function (url, i) {
       if (!url) { done(); return; }
@@ -396,54 +432,158 @@
     return true;
   };
 
+  function pxLL(job, size, x, y) {
+    var ll = tileLL(job.x0 + x / size, job.y0 + y / size, TILE_ZOOM);
+    return [Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6];
+  }
+
+  // Draws the building; true if there was one.
   function traceFrom(job, images) {
+    var O = window.NPOutline;
     var size = 0;
     images.forEach(function (img) { if (img && img.naturalWidth > size) { size = img.naturalWidth; } });
-    if (!size) { return; }
+    if (!size) { return false; }
     var w = size * 3, canvas = document.createElement('canvas');
     canvas.width = w; canvas.height = w;
     var ctx = canvas.getContext('2d', { willReadFrequently: true });
     images.forEach(function (img, i) { if (img) { ctx.drawImage(img, (i % 3) * size, Math.floor(i / 3) * size, size, size); } });
     var data = ctx.getImageData(0, 0, w, w).data;
     var place = job.place;
+    var boxes = job.words.map(function (b) { return { t: String(b.t || ''), x: b.x * w, y: b.y * w, w: b.w * w, h: b.h * w }; });
     var seed = [(job.at.x - job.x0) * size, (job.at.y - job.y0) * size];
-    // Metres in a picture pixel, to say how far from the place a building may be and how big it is.
+    // Metres in a picture pixel, to say how far from the spot a building may be and how big it is.
     var mPerPx = 156543.03392 * Math.cos(place.lat * Math.PI / 180) / Math.pow(2, TILE_ZOOM) * 256 / size;
-    var exact = place.tiles || place.kind === 'block';
-    var found = window.NPOutline.trace(data, w, w, seed, {
-      reach: Math.round((exact ? 10 : 16) / mPerPx), open: Math.max(2, Math.round(1.8 / mPerPx)),
-      minArea: 60 / (mPerPx * mPerPx), maxArea: 20000 / (mPerPx * mPerPx)
-    });
-    if (!found) { return; }
-    var ring = found.ring.map(function (q) {
-      var ll = tileLL(job.x0 + q[0] / size, job.y0 + q[1] / size, TILE_ZOOM);
-      return [Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6];
-    });
+    var opts = { open: Math.max(2, Math.round(1.8 / mPerPx)), minArea: 60 / (mPerPx * mPerPx), maxArea: 20000 / (mPerPx * mPerPx) };
+    var found = null, label = null;
+    if (job.tap) {
+      // The building under the finger; a spot a little off it (on its edge line, on the grass beside
+      // it) still counts, the more so the further the map is zoomed out.
+      var mPerPoint = 156543.03392 * Math.cos(place.lat * Math.PI / 180) / Math.pow(2, map.getZoom());
+      opts.reach = Math.round(Math.min(12, Math.max(3, 8 * mPerPoint)) / mPerPx);
+      found = O.trace(data, w, w, seed, opts);
+    } else {
+      // The label on the building says which one it is: the place's own position can be some metres
+      // off (and then lies in the building next door), the label is on the building itself.
+      label = O.findLabel(boxes, place, seed[0], seed[1]);
+      if (label && Math.hypot(label.x - seed[0], label.y - seed[1]) * mPerPx > 80) { label = null; }
+      if (label) {
+        opts.reach = Math.round(5 / mPerPx);
+        found = O.trace(data, w, w, [label.x, label.y], opts);
+        if (!found) { label = null; }
+      }
+      if (!found) {
+        opts.reach = Math.round((place.tiles || place.kind === 'block' ? 10 : 16) / mPerPx);
+        found = O.trace(data, w, w, seed, opts);
+      }
+    }
+    if (!found) { return false; }
+    var ring = found.ring.map(function (q) { return pxLL(job, size, q[0], q[1]); });
+    if (job.tap) { return finishTap(job, found, ring, boxes, size, seed); }
     outlineCache[place.id] = ring;
+    if (label) {
+      anchors[place.id] = pxLL(job, size, label.x, label.y);
+      if (pin) { pin.setLatLng(anchors[place.id]); }
+    }
     showOutline(place, ring);
+    return true;
   }
+
+  // The tapped building: a place of the list if its label (or its only place) is on it, else just
+  // "Building". It is chosen exactly as if it had been picked from the search.
+  function finishTap(job, found, ring, boxes, size, tapPx) {
+    var O = window.NPOutline;
+    var place = null, at = null, i, d, bd = 1e18;
+    function pxOf(p) {
+      var t = tileXY(p.lat, p.lng, TILE_ZOOM);
+      return [(t.x - job.x0) * size, (t.y - job.y0) * size];
+    }
+    // 1. A block label on the building ("Blk 16").
+    var label = null;
+    O.blockLabels(boxes).forEach(function (l) {
+      if (!O.pointInRing(found.ring, l.x, l.y)) { return; }
+      d = Math.hypot(l.x - tapPx[0], l.y - tapPx[1]);
+      if (d < bd) { bd = d; label = l; }
+    });
+    var number = null;
+    if (label) {
+      number = label.n;
+      for (i = 0; i < places.length; i++) {
+        if (places[i].kind === 'block' && String(places[i].mark).toUpperCase() === number) { place = places[i]; break; }
+      }
+      at = pxLL(job, size, label.x, label.y);
+    } else {
+      // 2. The name of a place written on the building ("Makan Place").
+      for (i = 0; i < places.length; i++) {
+        var p = places[i];
+        if (p.kind === 'block' || !wantsOutline(p)) { continue; }
+        var l = O.findLabel(boxes, p, tapPx[0], tapPx[1]);
+        if (!l || !O.pointInRing(found.ring, l.x, l.y)) { continue; }
+        d = Math.hypot(l.x - tapPx[0], l.y - tapPx[1]);
+        if (d < bd) { bd = d; place = p; at = pxLL(job, size, l.x, l.y); }
+      }
+      // 3. The one named place that stands on it.
+      if (!place) {
+        var inside = places.filter(function (q) {
+          if (q.kind === 'block' || !wantsOutline(q)) { return false; }
+          var c = pxOf(q);
+          return O.pointInRing(found.ring, c[0], c[1]);
+        });
+        if (inside.length === 1) { place = inside[0]; }
+      }
+    }
+    if (!place) {
+      // Not in the list: the building itself, at the tapped spot (or the middle of it).
+      var cx = 0, cy = 0;
+      found.ring.forEach(function (q) { cx += q[0]; cy += q[1]; });
+      var spot = O.pointInRing(found.ring, tapPx[0], tapPx[1]) ? tapPx : [cx / found.ring.length, cy / found.ring.length];
+      var where = at || pxLL(job, size, spot[0], spot[1]);
+      place = {
+        id: 't' + (++buildingSeq), name: number ? 'Blk ' + number : 'Building', alt: '', detail: number ? 'Building' : '',
+        lat: where[0], lng: where[1], kind: number ? 'block' : 'facility', color: '#8e8e93', ink: '#ffffff', mark: number || '', tmp: 1
+      };
+      extra[place.id] = place;
+    }
+    outlineCache[place.id] = ring;
+    if (at) { anchors[place.id] = at; }
+    removeTapDot();
+    if (place.tmp) {
+      post({ type: 'pickNew', place: { id: place.id, name: place.name, alt: '', detail: place.detail, lat: place.lat, lng: place.lng,
+        kind: place.kind, color: place.color, ink: place.ink, mark: place.mark } });
+    } else {
+      post({ type: 'pick', id: place.id });
+    }
+    return true;
+  }
+
+  // A tap on the map (not on a mark): the building under it is chosen. Not while a walk is shown, and
+  // not so far out that a building is a speck.
+  map.on('click', function (e) {
+    if (routeLayer || map.getZoom() < 16 || !window.NPOutline) { return; }
+    if (tapToken) { delete jobs[tapToken]; }
+    removeTapDot();
+    tapDot = L.circleMarker(e.latlng, { radius: 7, weight: 2, color: '#ffffff', fillColor: '#8e8e93', fillOpacity: 0.9, interactive: false }).addTo(map);
+    requestTiles({ lat: e.latlng.lat, lng: e.latlng.lng }, true);
+  });
 
   // quiet: put the pin back without moving the map.
   window.npFocus = function (id, quiet) {
-    var place = byId[id];
+    var place = findPlace(id);
     if (!place) { return; }
-    var at = L.latLng(place.lat, place.lng);
+    cancelJobs();
+    var at = anchors[place.id] ? L.latLng(anchors[place.id]) : L.latLng(place.lat, place.lng);
     if (pin) { map.removeLayer(pin); }
     pin = L.marker(at, { keyboard: false, icon: selectedIcon(place) }).addTo(map);
     pin.bindTooltip(labelHtml(place), { permanent: true, direction: 'top', offset: [0, -56], className: 'np-label' }).openTooltip();
-    var token = ++outlineToken;
-    pendingTiles = null;
     clearShape();
     selectMark(place.id);
     var cached = outlineCache[place.id];
     if (cached) { showOutline(place, cached); }
-    else if (wantsOutline(place)) { requestTiles(place, token); }
+    else if (wantsOutline(place)) { requestTiles(place, false); }
     if (!quiet) { map.flyTo(at, 19, { duration: 0.6 }); }
   };
 
   window.npClearPin = function () {
-    outlineToken++;
-    pendingTiles = null;
+    cancelJobs();
     selectMark(null);
     if (pin) { map.removeLayer(pin); pin = null; }
     clearShape();
@@ -471,8 +611,7 @@
     }
     if (points.length < 2) { return; }
     // The chosen place is now the end of the route, which has its own marker.
-    outlineToken++;
-    pendingTiles = null;
+    cancelJobs();
     if (pin) { map.removeLayer(pin); pin = null; }
     clearShape();
     selectMark(o.endId || null);

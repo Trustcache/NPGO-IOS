@@ -1,6 +1,7 @@
 import CoreLocation
 import MapKit
 import UIKit
+import Vision
 import WebKit
 
 // The campus map: OneMap's own map tiles (Singapore Land Authority) shown with Leaflet in a web
@@ -849,8 +850,14 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
                let z = (body["z"] as? NSNumber)?.intValue,
                let x0 = (body["x0"] as? NSNumber)?.intValue,
                let y0 = (body["y0"] as? NSNumber)?.intValue {
-                sendTiles(token: token, z: z, x0: x0, y0: y0)
+                let fx = (body["fx"] as? NSNumber)?.doubleValue ?? 0.5
+                let fy = (body["fy"] as? NSNumber)?.doubleValue ?? 0.5
+                sendTiles(token: token, z: z, x0: x0, y0: y0, fx: fx, fy: fy)
             }
+        case "pickNew":
+            // A building tapped on the map that is not in the list: it is chosen like any place.
+            guard let json = body["place"] as? [String: Any], let place = CampusPlace(json: json) else { return }
+            pick(place)
         default:
             break
         }
@@ -906,7 +913,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     /// The page asks for the nine tiles round a place (3 x 3, row by row, from x0, y0). They are
     /// downloaded here, where no browser rules get in the way, and handed over as pictures; the page
     /// traces the building the map draws there.
-    private func sendTiles(token: Int, z: Int, x0: Int, y0: Int) {
+    private func sendTiles(token: Int, z: Int, x0: Int, y0: Int, fx: Double, fy: Double) {
         let limit = 1 << z
         guard z == 19, x0 >= 0, y0 >= 0, x0 + 2 < limit, y0 + 2 < limit else { return }
         var pictures = [Data?](repeating: nil, count: 9)
@@ -937,15 +944,78 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         }
         group.notify(queue: .main) { [weak self] in
             guard let self else { return }
-            let urls: [Any] = pictures.map { data -> Any in
+            let tiles = pictures
+            let urls: [Any] = tiles.map { data -> Any in
                 if let data { return "data:image/png;base64," + data.base64EncodedString() }
                 return NSNull()
             }
-            self.webView.callAsyncJavaScript(
-                "return window.npTiles ? window.npTiles(token, z, x0, y0, urls) : false;",
-                arguments: ["token": token, "z": z, "x0": x0, "y0": y0, "urls": urls],
-                in: nil, in: .page, completionHandler: nil
-            )
+            // The words the map writes on its buildings ("Blk 16") say which building is which.
+            self.readLabels(tiles: tiles, fx: fx, fy: fy) { words in
+                self.webView.callAsyncJavaScript(
+                    "return window.npTiles ? window.npTiles(token, z, x0, y0, urls, words) : false;",
+                    arguments: ["token": token, "z": z, "x0": x0, "y0": y0, "urls": urls, "words": words],
+                    in: nil, in: .page, completionHandler: nil
+                )
+            }
+        }
+    }
+
+    /// The words on the nine tiles (3 x 3, row by row), each with its box as fractions of the whole
+    /// picture (top left is 0, 0). Only the part round (fx, fy) is read, and enlarged, so it is quick
+    /// and the small print of the map can be read.
+    private func readLabels(tiles: [Data?], fx: Double, fy: Double, done: @escaping ([[String: Any]]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let images: [UIImage?] = tiles.map { data in data.flatMap { UIImage(data: $0) } }
+            let side = Double(images.compactMap { $0?.size.width }.max() ?? 0)
+            guard side > 0 else {
+                DispatchQueue.main.async { done([]) }
+                return
+            }
+            let whole = side * 3
+            let half = whole * 0.3
+            let left = min(max(fx * whole - half, 0), whole - 2 * half).rounded()
+            let top = min(max(fy * whole - half, 0), whole - 2 * half).rounded()
+            let span = (2 * half).rounded()
+            let scale = 3.0
+            let size = CGSize(width: span * scale, height: span * scale)
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 1
+            format.opaque = true
+            let picture = UIGraphicsImageRenderer(size: size, format: format).image { context in
+                UIColor.white.setFill()
+                context.fill(CGRect(origin: .zero, size: size))
+                context.cgContext.interpolationQuality = .high
+                for (index, image) in images.enumerated() {
+                    guard let image else { continue }
+                    let x = (Double(index % 3) * side - left) * scale
+                    let y = (Double(index / 3) * side - top) * scale
+                    image.draw(in: CGRect(x: x, y: y, width: side * scale, height: side * scale))
+                }
+            }
+            guard let cgImage = picture.cgImage else {
+                DispatchQueue.main.async { done([]) }
+                return
+            }
+            let request = VNRecognizeTextRequest()
+            request.recognitionLevel = .accurate
+            request.usesLanguageCorrection = false
+            let handler = VNImageRequestHandler(cgImage: cgImage, orientation: .up, options: [:])
+            try? handler.perform([request])
+            var words: [[String: Any]] = []
+            for item in request.results ?? [] {
+                guard let item = item as? VNRecognizedTextObservation,
+                      let text = item.topCandidates(1).first?.string
+                else { continue }
+                let box = item.boundingBox
+                words.append([
+                    "t": text,
+                    "x": (left + Double(box.minX) * span) / whole,
+                    "y": (top + Double(1 - box.maxY) * span) / whole,
+                    "w": Double(box.width) * span / whole,
+                    "h": Double(box.height) * span / whole,
+                ])
+            }
+            DispatchQueue.main.async { done(words) }
         }
     }
 

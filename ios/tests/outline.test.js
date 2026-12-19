@@ -115,4 +115,33 @@ function bounds(ring) {
   assert.strictEqual(O.trace(g, W, H, [150, 250], { reach: 20 }), null);
 }
 
+// ---- The words on the buildings ----
+{
+  const bx = (t, x, y, w, h) => ({ t, x, y, w: w || 40, h: h || 12 });
+  const boxes = [bx('Blk 16', 100, 200), bx('BIk 15', 300, 210), bx('Blk', 500, 300, 20), bx('7', 524, 301, 10), bx('Block 4', 10, 10),
+    bx('535', 110, 205, 20, 10), bx('Munch', 10, 400), bx('MusicBox', 60, 460, 50), bx('Blk 3', 700, 700), bx('18', 900, 900, 14)];
+  const labels = O.blockLabels(boxes);
+  const byN = n => labels.find(l => l.n === n);
+  assert(byN('16') && byN('16').x === 120 && byN('16').y === 206, 'Blk 16 centre');
+  assert(byN('15'), 'a capital I read for the l still counts');
+  assert(byN('7') && byN('7').x > 500 && byN('7').x < 540, 'a label read in two pieces is put together: ' + JSON.stringify(byN('7')));
+  assert(byN('4') && byN('3'), 'Block 4, Blk 3');
+  assert(!byN('18') && !byN('535') && !byN('1'), 'a number alone is not a block label');
+  assert.strictEqual(labels.length, 5);
+  // the label of a place: nearest of equal ones, by number, never a longer number
+  const two = [bx('Blk 37', 100, 200), bx('Blk 37', 600, 600), bx('Blk 3', 0, 0)];
+  assert.strictEqual(O.findLabel(two, { kind: 'block', mark: '37', name: 'Blk 37' }, 590, 590).x, 620);
+  assert.strictEqual(O.findLabel(two, { kind: 'block', mark: '37', name: 'Blk 37' }, 90, 190).x, 120);
+  assert.strictEqual(O.findLabel(two, { kind: 'block', mark: '3', name: 'Blk 3' }, 500, 500).x, 20);
+  assert.strictEqual(O.findLabel(two, { kind: 'block', mark: '8', name: 'Blk 8' }, 0, 0), null);
+  assert.strictEqual(O.findLabel(boxes, { kind: 'food', mark: '', name: 'Munch' }, 0, 0).x, 30);
+  assert.strictEqual(O.findLabel(boxes, { kind: 'facility', mark: '', name: 'Music Box' }, 0, 0).x, 85);
+  assert.strictEqual(O.findLabel(boxes, { kind: 'facility', mark: '', name: 'Training Field' }, 0, 0), null);
+  assert.strictEqual(O.findLabel([], { kind: 'block', mark: '37', name: 'Blk 37' }, 0, 0), null);
+  // inside a ring
+  const sq = [[0, 0], [10, 0], [10, 10], [0, 10]], el = [[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]];
+  assert(O.pointInRing(sq, 5, 5) && !O.pointInRing(sq, 11, 5) && !O.pointInRing(sq, 5, -1));
+  assert(O.pointInRing(el, 2, 8) && !O.pointInRing(el, 8, 8), 'concave');
+}
+
 console.log('outline ok');

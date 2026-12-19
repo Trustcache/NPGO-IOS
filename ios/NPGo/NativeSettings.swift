@@ -238,6 +238,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         let nav = UINavigationController(rootViewController: placeholder)
         nav.delegate = self
         nav.navigationBar.prefersLargeTitles = true
+        // A little smaller than the system's 34 pt, so "Campus Map Preferences" fits on one line.
+        nav.navigationBar.largeTitleTextAttributes = [.font: UIFont.systemFont(ofSize: 28, weight: .bold)]
         nav.view.backgroundColor = .clear
         // Until a page is pushed there is nothing here to touch: the empty, transparent
         // navigation view must never sit over the app and swallow every swipe and tap.

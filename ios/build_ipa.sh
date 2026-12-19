@@ -6,7 +6,13 @@ IOS_DIR="$ROOT_DIR/ios"
 BUILD_DIR="$IOS_DIR/build"
 DERIVED_DIR="$BUILD_DIR/DerivedData"
 PAYLOAD_DIR="$BUILD_DIR/Payload"
-IPA_PATH="$BUILD_DIR/NpStop!-Unsigned.ipa"
+# The app's version (Cargo.toml) goes in the file name: NpStop!-Unsigned-4.4.7.ipa
+VERSION="$(sed -n 's/^version *= *"\(.*\)"/\1/p' "$ROOT_DIR/Cargo.toml" | head -n 1)"
+if [[ -z "$VERSION" ]]; then
+  echo "Error: could not read the version from Cargo.toml" >&2
+  exit 1
+fi
+IPA_PATH="$BUILD_DIR/NpStop!-Unsigned-$VERSION.ipa"
 
 if [[ "$(uname -s)" != "Darwin" ]]; then
   echo "Error: Building an iOS .ipa requires macOS with Xcode installed." >&2
