@@ -356,6 +356,9 @@
         if (twin) { return; }
       }
       var look = lookOf(it.p.name, it.p.detail);
+      // Car parks: only the lettered ones of Ngee Ann's own map (A to R), not every bay OpenStreetMap
+      // numbers ("CP-34").
+      if (look.kind === 'car' && look.mark === 'P') { return; }
       var copy = {
         id: it.p.id, name: it.p.name, alt: it.p.alt || '', detail: it.p.detail || '',
         lat: it.p.lat, lng: it.p.lng, kind: look.kind, color: look.color, ink: look.ink, mark: look.mark

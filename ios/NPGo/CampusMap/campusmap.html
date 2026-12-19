@@ -38,6 +38,7 @@
   .z16 .lm-a, .z17 .lm-b { display: block; }
   .lm svg, .pin svg { display: block; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0,0,0,.45)); }
   .np-shape { animation: np-fade .25s ease-out; }
+  .np-shape.np-still { animation: none; }
   @keyframes np-fade { from { opacity: 0; } to { opacity: 1; } }
   #toast { position: fixed; left: 50%; bottom: calc(var(--bottom, 0px) + 84px); transform: translateX(-50%); z-index: 1000;
            max-width: 80%; padding: 9px 14px; border-radius: 16px; background: rgba(30,30,30,.86); color: #fff; font-weight: 500;
@@ -289,13 +290,24 @@
   var markerLayer = L.layerGroup().addTo(map);
   var markerById = {};
   var hiddenMark = null;
+  var chosenMarkId = null;
+  var hiddenKinds = {};      // the kinds of mark the student switched off (search still finds them)
 
   // The chosen place has its own pin: its small mark underneath would show below the tip.
   function selectMark(id) {
     if (hiddenMark) { hiddenMark.setOpacity(1); hiddenMark = null; }
+    chosenMarkId = id || null;
     var m = id ? markerById[id] : null;
     if (m) { m.setOpacity(0); hiddenMark = m; }
   }
+
+  // kinds: the kinds of mark to leave off the map ("gate", "car", ...). Only the marks go; the places
+  // stay in the search and can still be chosen.
+  window.npSetHidden = function (kinds) {
+    hiddenKinds = {};
+    (Array.isArray(kinds) ? kinds : []).forEach(function (k) { hiddenKinds[String(k)] = true; });
+    drawMarkers(places);
+  };
 
   // The marks are for what is not a block: a gate, the bus stop, a car park, a place to eat, a facility.
   // A block has none (the map writes its number on it): tap the building, or search it.
@@ -311,6 +323,7 @@
     markerById = {};
     hiddenMark = null;
     list.forEach(function (p) {
+      if (hiddenKinds[p.kind]) { return; }
       var icon = markIcon(p);
       if (!icon) { return; }
       var marker = L.marker([p.lat, p.lng], { icon: icon, keyboard: false, riseOnHover: false, zIndexOffset: -200 });
@@ -321,6 +334,8 @@
       marker.addTo(markerLayer);
       markerById[p.id] = marker;
     });
+    var chosen = chosenMarkId ? markerById[chosenMarkId] : null;
+    if (chosen) { chosen.setOpacity(0); hiddenMark = chosen; }
   }
 
   function syncZoomClasses() {
@@ -352,8 +367,12 @@
 
   function findPlace(id) { return byId[id] || extra[id] || null; }
 
+  var shapeState = null;     // what is drawn: { place, ring }
+  var settleTimer = null;
+
   function clearShape() {
     if (shapeLayer) { map.removeLayer(shapeLayer); shapeLayer = null; }
+    shapeState = null;
   }
 
   function removeTapDot() {
@@ -368,13 +387,25 @@
     removeTapDot();
   }
 
-  function showOutline(place, ring) {
+  // still: no fade (it is drawn again, not shown for the first time).
+  function showOutline(place, ring, still) {
     clearShape();
+    shapeState = { place: place, ring: ring };
     shapeLayer = L.polygon(ring, {
       color: place.color, weight: 3, opacity: 0.95, fillColor: place.color, fillOpacity: 0.45, lineJoin: 'round',
-      interactive: false, className: 'np-shape'
+      interactive: false, className: still ? 'np-shape np-still' : 'np-shape'
     }).addTo(map);
   }
+
+  // When the map has stopped (after a fly-to, a pinch or a drag) the outline is laid down again from
+  // its own coordinates, so it can never be left a little away from the building it is round.
+  function redrawShape() {
+    if (shapeState && shapeLayer) { showOutline(shapeState.place, shapeState.ring, true); }
+  }
+  map.on('moveend zoomend', function () {
+    clearTimeout(settleTimer);
+    settleTimer = setTimeout(redrawShape, 80);
+  });
 
   // Anything that is a building: not a gate, a bus stop, a car park, an entrance or an open field.
   function wantsOutline(p) {
@@ -521,25 +552,17 @@
         d = Math.hypot(l.x - tapPx[0], l.y - tapPx[1]);
         if (d < bd) { bd = d; place = p; at = pxLL(job, size, l.x, l.y); }
       }
-      // 3. The one named place that stands on it.
-      if (!place) {
-        var inside = places.filter(function (q) {
-          if (q.kind === 'block' || !wantsOutline(q)) { return false; }
-          var c = pxOf(q);
-          return O.pointInRing(found.ring, c[0], c[1]);
-        });
-        if (inside.length === 1) { place = inside[0]; }
-      }
+    }
+    if (!place && !number) {
+      // No block label and no place's name written on it: the yellow is a covered walkway or a link
+      // between buildings, not a building to choose.
+      return false;
     }
     if (!place) {
-      // Not in the list: the building itself, at the tapped spot (or the middle of it).
-      var cx = 0, cy = 0;
-      found.ring.forEach(function (q) { cx += q[0]; cy += q[1]; });
-      var spot = O.pointInRing(found.ring, tapPx[0], tapPx[1]) ? tapPx : [cx / found.ring.length, cy / found.ring.length];
-      var where = at || pxLL(job, size, spot[0], spot[1]);
+      // A block the list does not have: made from its label.
       place = {
-        id: 't' + (++buildingSeq), name: number ? 'Blk ' + number : 'Building', alt: '', detail: number ? 'Building' : '',
-        lat: where[0], lng: where[1], kind: number ? 'block' : 'facility', color: '#8e8e93', ink: '#ffffff', mark: number || '', tmp: 1
+        id: 't' + (++buildingSeq), name: 'Blk ' + number, alt: '', detail: 'Building',
+        lat: at[0], lng: at[1], kind: 'block', color: '#8e8e93', ink: '#ffffff', mark: number, tmp: 1
       };
       extra[place.id] = place;
     }

@@ -161,4 +161,11 @@ assert.strictEqual(L.inkFor('#B2CF53'), '#111111'); assert.strictEqual(L.inkFor(
   L.build(raw);
   assert.strictEqual(JSON.stringify(raw), before);
 }
+// Car parks: the lettered ones of the official map only, not OpenStreetMap's numbered bays.
+{
+  const bays = ['CP-1', 'CP-34', 'Surface Parking'].map((n, i) => osm(n, 100 + i * 20, 100, { detail: 'Parking' }));
+  const r = L.build(raw.concat(bays));
+  assert(!r.places.some(p => /^CP-\d|Surface Parking/.test(p.name)), 'no numbered bays in the list');
+  assert(r.places.filter(p => p.kind === 'car').length >= 15 && r.places.every(p => p.kind !== 'car' || /^Car Park [A-Z]$/.test(p.name)), 'the lettered car parks stay');
+}
 console.log('landmarks ok,', out.places.length, 'places');

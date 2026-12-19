@@ -336,6 +336,15 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     private var isLoadingPlaces = false
     private var loadAttempts = 0
     private var pageReady = false
+    /// The kinds of mark the student switched off with the ... button (the search still finds them).
+    private static let hiddenMarksKey = "campus_map_hidden_marks"
+    private var hiddenMarks: Set<String> = {
+        if let saved = UserDefaults.standard.array(forKey: "campus_map_hidden_marks") as? [String] {
+            return Set(saved)
+        }
+        // Car parks are the most numerous and the least wanted: off until asked for.
+        return ["car"]
+    }()
     private var lastLocation: CLLocation?
     private var lastHeading: Double?
     private var shownBottomInset: CGFloat = -1
@@ -349,7 +358,10 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         super.init(nibName: nil, bundle: nil)
         title = "Campus Map"
         navigationItem.largeTitleDisplayMode = .never
-        // No button in the bar: directions start from a place's card (tap a place, then Directions).
+        // The ... button: which kinds of mark are on the map. (Directions start from a place's card.)
+        let filter = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: makeFilterMenu())
+        filter.accessibilityLabel = "Show on the map"
+        navigationItem.rightBarButtonItem = filter
         content.add(WeakScriptHandler(self), name: "np")
         content.addUserScript(
             WKUserScript(source: CampusMapViewController.cacheScript(), injectionTime: .atDocumentStart, forMainFrameOnly: true)
@@ -366,6 +378,80 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         locationManager.stopUpdatingLocation()
         locationManager.stopUpdatingHeading()
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "np")
+    }
+
+    // MARK: Which kinds of mark are on the map
+
+    private enum MarkKind: String, CaseIterable {
+        case gates, bus, car, food, facility
+
+        var title: String {
+            switch self {
+            case .gates: return "Gates & Entrance"
+            case .bus: return "Bus Stop"
+            case .car: return "Car Parks"
+            case .food: return "Food"
+            case .facility: return "Facilities"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .gates: return "door.left.hand.open"
+            case .bus: return "bus"
+            case .car: return "car"
+            case .food: return "fork.knife"
+            case .facility: return "building.2"
+            }
+        }
+
+        /// The kinds the page uses for it.
+        var pageKinds: [String] {
+            switch self {
+            case .gates: return ["gate", "entrance"]
+            case .bus: return ["bus"]
+            case .car: return ["car"]
+            case .food: return ["food"]
+            case .facility: return ["facility"]
+            }
+        }
+    }
+
+    private func makeFilterMenu() -> UIMenu {
+        let actions: [UIAction] = MarkKind.allCases.map { kind in
+            UIAction(
+                title: kind.title,
+                image: UIImage(systemName: kind.symbol),
+                state: hiddenMarks.contains(kind.rawValue) ? .off : .on
+            ) { [weak self] _ in
+                self?.toggleMarks(kind)
+            }
+        }
+        return UIMenu(title: "Show on the Map", children: actions)
+    }
+
+    private func toggleMarks(_ kind: MarkKind) {
+        Haptics.light()
+        if hiddenMarks.contains(kind.rawValue) {
+            hiddenMarks.remove(kind.rawValue)
+        } else {
+            hiddenMarks.insert(kind.rawValue)
+        }
+        UserDefaults.standard.set(Array(hiddenMarks), forKey: CampusMapViewController.hiddenMarksKey)
+        navigationItem.rightBarButtonItem?.menu = makeFilterMenu()
+        pushHiddenMarks()
+    }
+
+    /// Tells the page which kinds of mark to leave off the map (only the marks: search is not filtered).
+    private func pushHiddenMarks() {
+        var kinds: [String] = []
+        for kind in MarkKind.allCases where hiddenMarks.contains(kind.rawValue) {
+            kinds.append(contentsOf: kind.pageKinds)
+        }
+        guard let data = try? JSONSerialization.data(withJSONObject: kinds),
+              let text = String(data: data, encoding: .utf8)
+        else { return }
+        webView.evaluateJavaScript("window.npSetHidden && window.npSetHidden(\(text))", completionHandler: nil)
     }
 
     // MARK: Cache of the campus places
@@ -819,6 +905,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         switch type {
         case "ready":
             pageReady = true
+            pushHiddenMarks()
             if let text = pendingDestination, (searchField.text ?? "").isEmpty {
                 searchField.text = CampusMapViewController.destinationQuery(text)
             }
@@ -1137,8 +1224,12 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        // The keyboard goes; the matches stay to be picked from.
+        // The keyboard goes; the matches stay to be picked from. Whatever else takes the keyboard over
+        // as this field lets go of it (the page underneath) is told to let go as well.
         textField.resignFirstResponder()
+        dismissKeyboard()
+        DispatchQueue.main.async { [weak self] in self?.dismissKeyboard() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in self?.dismissKeyboard() }
         return true
     }
 
