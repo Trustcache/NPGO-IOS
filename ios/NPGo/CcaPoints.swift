@@ -537,12 +537,18 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private let retryButton = UIButton(type: .system)
 
     private var state = CcaState.loading
+    private var failReason = ""
     private var loaded = false
     private var records: [CcaRecord] = []
     private var selectedTerm: String?
     private var startedAt = Date()
     private var missedTicks = 0
     private var headerHeight: CGFloat = 0
+    private var onNpalSince: Date?
+    private var retargeted = false
+    private var lastHost = ""
+    private var lastAnswer = ""
+    private let reasonLabel = UILabel()
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -617,6 +623,11 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         statusStack.spacing = 14
         statusStack.addArrangedSubview(spinner)
         statusStack.addArrangedSubview(statusLabel)
+        reasonLabel.font = .systemFont(ofSize: 12)
+        reasonLabel.textColor = .tertiaryLabel
+        reasonLabel.textAlignment = .center
+        reasonLabel.numberOfLines = 0
+        statusStack.addArrangedSubview(reasonLabel)
         statusStack.addArrangedSubview(retryButton)
         statusStack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(statusStack)
@@ -701,10 +712,13 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         case .failed:
             spinner.stopAnimating()
             statusLabel.text = "Couldn't load your CCA points."
+            reasonLabel.text = failReason
+            reasonLabel.isHidden = failReason.isEmpty
             retryButton.isHidden = false
         default:
             spinner.startAnimating()
             statusLabel.text = "Loading your CCA points…"
+            reasonLabel.isHidden = true
             retryButton.isHidden = true
         }
 
@@ -838,6 +852,10 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         ])
         webView = web
         hideWebView()
+        onNpalSince = nil
+        retargeted = false
+        lastHost = ""
+        lastAnswer = ""
         web.load(URLRequest(url: CcaPointsViewController.pageURL))
         startedAt = Date()
         timer?.invalidate()
@@ -898,7 +916,9 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             checkTimeout()
             return
         }
+        lastHost = host
         if host != CcaPointsViewController.npalHost {
+            onNpalSince = nil
             // The school's sign-in: show it so the person can sign in; the clock waits for them.
             state = .signIn
             showWebView()
@@ -906,6 +926,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             web.evaluateJavaScript(CcaPointsViewController.staySignedIn, completionHandler: nil)
             return
         }
+        if onNpalSince == nil { onNpalSince = Date() }
         if state == .signIn {
             state = .loading
             hideWebView()
@@ -924,7 +945,8 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         }
     }
 
-    private func fail() {
+    private func fail(_ reason: String? = nil) {
+        failReason = reason ?? (lastHost.isEmpty ? "no page loaded" : "stopped at \(lastHost)\(lastAnswer.isEmpty ? "" : " (\(lastAnswer))")")
         stopReading()
         refresh.endRefreshing()
         if loaded {
@@ -941,7 +963,15 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
               let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
               let answer = object["state"] as? String
         else { return }
+        lastAnswer = answer
         switch answer {
+        case "form":
+            // After a sign-in NPal often lands on its home page, not on the CCA page: go to the CCA
+            // page once if no Search button has shown up a few seconds after arriving on NPal.
+            if !retargeted, let since = onNpalSince, Date().timeIntervalSince(since) > 6 {
+                retargeted = true
+                webView?.load(URLRequest(url: CcaPointsViewController.pageURL))
+            }
         case "results":
             let raw = (object["records"] as? [[String: Any]]) ?? []
             records = raw.map { item in
@@ -1011,7 +1041,9 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             return
         }
         decisionHandler(.cancel)
-        webView.load(URLRequest(url: hinted))
+        DispatchQueue.main.async { [weak webView] in
+            webView?.load(URLRequest(url: hinted))
+        }
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -1025,7 +1057,8 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private func navigationFailed(_ error: Error) {
         let code = (error as NSError).code
         // A page that was replaced by another is not a failure.
-        guard code != NSURLErrorCancelled else { return }
-        fail()
+        // (Also WebKit's own "frame load interrupted" 102, which a redirect we replace causes.)
+        guard code != NSURLErrorCancelled, !((error as NSError).domain == "WebKitErrorDomain" && code == 102) else { return }
+        fail("network error \(code)")
     }
 }
