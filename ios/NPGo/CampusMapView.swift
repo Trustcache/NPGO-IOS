@@ -428,7 +428,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
                 self?.toggleMarks(kind)
             }
         }
-        return UIMenu(title: "Show on the Map", children: actions)
+        return UIMenu(title: "Filters", children: actions)
     }
 
     private func toggleMarks(_ kind: MarkKind) {
