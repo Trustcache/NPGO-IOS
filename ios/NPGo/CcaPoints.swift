@@ -981,6 +981,39 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
 
     // MARK: WKNavigationDelegate
 
+    /// The app already knows the Microsoft address you signed in with: add it to Microsoft's sign-in
+    /// link (as `login_hint`) so the page opens on your account instead of asking for the address.
+    func webView(
+        _ webView: WKWebView,
+        decidePolicyFor navigationAction: WKNavigationAction,
+        decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+    ) {
+        let request = navigationAction.request
+        guard navigationAction.targetFrame?.isMainFrame ?? true,
+              request.httpMethod == nil || request.httpMethod == "GET",
+              let url = request.url,
+              let host = url.host?.lowercased(),
+              host == "login.microsoftonline.com" || host == "login.microsoft.com",
+              let email = UserDefaults.standard.string(forKey: "npgo.microsoftEmail"),
+              email.contains("@"), email.count <= 120, !email.contains(" ")
+        else {
+            decisionHandler(.allow)
+            return
+        }
+        let path = url.path.lowercased()
+        let text = url.absoluteString
+        guard path.contains("/authorize") || path.contains("/saml2"),
+              !text.contains("login_hint="), !text.contains("#"),
+              let encoded = email.addingPercentEncoding(withAllowedCharacters: .alphanumerics),
+              let hinted = URL(string: text + (url.query == nil ? "?" : "&") + "login_hint=" + encoded)
+        else {
+            decisionHandler(.allow)
+            return
+        }
+        decisionHandler(.cancel)
+        webView.load(URLRequest(url: hinted))
+    }
+
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         navigationFailed(error)
     }
