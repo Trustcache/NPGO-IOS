@@ -113,12 +113,15 @@
     carPark('N', 229.1, -54.3), carPark('O', 436.3, -218.2), carPark('P', 380.3, -41.3), carPark('R', 373.7, -176.4),
     { id: 'lmmakan', kind: 'food', name: 'Makan Place', detail: 'Food', alt: 'canteen food court Blk 51', e: 179.7, n: -157.2, test: /makan place/, r: 80 },
     { id: 'lmfoodclub', kind: 'food', name: 'Food Club', detail: 'Food', alt: 'FC canteen food court Blk 22', e: 335.9, n: 143.5, test: /food club/, r: 80 },
+    // Blk 75 is the Alumni Clubhouse (the tiles write both on it). OpenStreetMap has the restaurant in the
+    // building next to it, so the place stands where the tiles put the label, as Munch does.
+    { id: 'lmalumni', kind: 'food', name: 'Alumni Clubhouse', detail: 'Restaurant \u00b7 Blk 75', alt: 'alumni club clubhouse Ngee Ann alumni Blk 75', e: 330.6, n: -218.3, real: true, block: '75', test: /alumni\s*club/, r: 80 },
     { id: 'lmmunch', kind: 'food', name: 'Munch', detail: 'Food', alt: 'canteen Blk 73', e: 419.5, n: -131.2, real: true, test: /^munch\b/, r: 60 },
     // Shops and cafes that are not food courts. Each sits at its block (Blk 1 atrium, Food Club in Blk 22,
     // Blk 58); the exact spot inside the building is not known.
     { id: 'lmluckin', kind: 'food', name: 'Luckin Coffee', detail: 'Blk 1 \u00b7 #01-06 \u00b7 Mon\u2013Fri 7:30am\u20136:30pm', alt: 'luckin coffee cafe Blk 1 atrium', e: 462.0, n: 38.0, r: 40 },
-    { id: 'lmcheers', kind: 'food', name: 'Cheers', detail: 'Blk 1 Atrium \u00b7 unmanned, pay in the app', alt: 'convenience store snacks Blk 1 atrium', e: 476.0, n: 52.0, r: 40 },
-    { id: 'lmteawiches', kind: 'food', name: 'Teawiches', detail: 'Blk 1 Atrium \u00b7 next to Cheers', alt: 'tea wiches sandwiches ramen bubble tea', e: 482.0, n: 47.0, r: 40 },
+    { id: 'lmcheers', kind: 'food', glyph: 'store', name: 'Cheers', detail: 'Automated Convenience Store \u00b7 Blk 1 Atrium', alt: 'convenience store unmanned cashless snacks drinks Blk 1 atrium', e: 476.0, n: 52.0, r: 40 },
+    { id: 'lmteawiches', kind: 'food', name: 'Teawiches', detail: 'Blk 1 Atrium \u00b7 Next to Cheers', alt: 'tea wiches sandwiches ramen bubble tea', e: 482.0, n: 47.0, r: 40 },
     { id: 'lmsmashing', kind: 'food', name: 'Smashing Patties', detail: 'Food Club \u00b7 Blk 22 \u00b7 Stall 7', alt: 'smashing patties burger burgers smash patty', e: 331.0, n: 138.0, r: 40 },
     { id: 'lmsmooy', kind: 'food', name: 'Smooy', detail: 'Food Club \u00b7 Blk 22', alt: 'smoomy smooy smoy ice cream gelato dessert', e: 341.0, n: 149.0, r: 40 },
     { id: 'lmcoffeeconnect', kind: 'food', name: 'Coffee Connect', detail: 'Blk 58 \u00b7 HangOut @ UOB (AGILE)', alt: 'coffee tea cafe hangout uob agile', e: 220.0, n: -1.0, r: 40 },
@@ -272,6 +275,7 @@
         mark: spec.mark || '', lm: 1
       };
       if (spec.block) { p.block = spec.block; }
+      if (spec.glyph) { p.glyph = spec.glyph; }
       if (spec.school) { p.school = 1; }
       if (spec.flat) { p.flat = 1; }
       if (spec.tiles) { p.tiles = 1; }
@@ -323,7 +327,7 @@
     OTHERS.forEach(function (o) {
       var pos = at(o.e, o.n);
       corners.push(pos);
-      var spec = { id: o.id, name: o.name, alt: o.alt, detail: o.detail, kind: o.kind, mark: o.mark, block: o.block || null,
+      var spec = { id: o.id, name: o.name, alt: o.alt, detail: o.detail, kind: o.kind, glyph: o.glyph, mark: o.mark, block: o.block || null,
                    test: o.test, not: o.not, flat: o.flat, tiles: !!(o.real && !o.flat) };
       var found = (o.test || o.block) ? claim(spec, pos, o.r || 90) : null;
       var p;

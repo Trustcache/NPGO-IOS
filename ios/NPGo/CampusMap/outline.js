@@ -230,21 +230,50 @@
     if (!(sx >= 0 && sx < w && sy >= 0 && sy < h)) { return null; }
     var mask = fillMask(data, w, h, opts.tol === undefined ? 9 : opts.tol);
     var core = erode(mask, w, h);
-    var start = nearestSet(core, w, h, sx, sy, opts.reach || 24);
-    if (start < 0) { return null; }
-    var comp = component(core, w, h, start);
-    comp = dilateWithin(comp, w, h, mask);
-    comp = fillHoles(comp, w, h);
     var r = opts.open | 0;
-    if (r > 0) {
-      // Opening: what is thinner than 2r + 1 goes (a covered walkway, a railing, a thin bridge to the
-      // next building); the wide part comes back as it was. Kept: the part nearest to the seed.
-      var opened = dilateBox(erodeBox(comp, w, h, r), w, h, r);
-      for (var q = 0; q < opened.length; q++) { opened[q] = opened[q] & comp[q]; }
-      var inside = nearestSet(opened, w, h, sx, sy, opts.reach || 24);
-      if (inside >= 0) { comp = component(opened, w, h, inside); }
+    // The building joined to a spot: the colour joined to it, lettering filled in, and (opening) what
+    // is thinner than 2r + 1 cut off: a covered walkway, a railing, a thin bridge to the next building.
+    // Kept: the part nearest to the spot.
+    function cut(x, y) {
+      var start = nearestSet(core, w, h, x, y, opts.reach || 24);
+      if (start < 0) { return null; }
+      var c = component(core, w, h, start);
+      c = dilateWithin(c, w, h, mask);
+      c = fillHoles(c, w, h);
+      if (r > 0) {
+        var opened = dilateBox(erodeBox(c, w, h, r), w, h, r);
+        for (var q = 0; q < opened.length; q++) { opened[q] = opened[q] & c[q]; }
+        var inside = nearestSet(opened, w, h, x, y, opts.reach || 24);
+        if (inside >= 0) { c = component(opened, w, h, inside); }
+      }
+      return c;
     }
-    var area = 0, k, touches = false, x, y;
+    var comp = cut(sx, sy);
+    if (!comp) { return null; }
+    // Other spots that belong to the same building (the school's name written on a part of it that the
+    // map draws as a separate shape, a hair-line away): their shapes join it, if they touch it.
+    var also = opts.also || [], join = Math.max(1, opts.join | 0), a, k, x, y;
+    if (also.length) {
+      var near = dilateBox(comp, w, h, 2 * join), merged = false;   // the closing below bridges a gap of up to 2 x join
+      for (a = 0; a < also.length; a++) {
+        var ax = Math.round(also[a][0]), ay = Math.round(also[a][1]);
+        if (!(ax >= 0 && ax < w && ay >= 0 && ay < h)) { continue; }
+        var more = cut(ax, ay);
+        if (!more) { continue; }
+        var touching = false;
+        for (k = 0; k < more.length; k++) { if (more[k] && near[k]) { touching = true; break; } }
+        if (!touching) { continue; }
+        for (k = 0; k < more.length; k++) { comp[k] = comp[k] | more[k]; }
+        merged = true;
+      }
+      if (merged) {
+        // The hair-line between the shapes closes.
+        var closed = erodeBox(dilateBox(comp, w, h, join), w, h, join);
+        for (k = 0; k < closed.length; k++) { comp[k] = comp[k] | closed[k]; }
+        comp = fillHoles(comp, w, h);
+      }
+    }
+    var area = 0, touches = false;
     for (k = 0; k < comp.length; k++) { area += comp[k]; }
     if (area < (opts.minArea || 400) || area > (opts.maxArea || 1e9)) { return null; }
     for (x = 0; x < w; x++) { if (comp[x] || comp[(h - 1) * w + x]) { touches = true; break; } }
@@ -310,6 +339,24 @@
     return best;
   }
 
+  // Where a school writes its name on the map ("Sch of Business" / "& Accountancy"), within maxd of
+  // (cx, cy): [{x, y, w, h}] (centres). The school's building can be drawn in more than one piece; the
+  // name is on one of them and the block number on another.
+  var GENERIC = /^(block|school|studies|technology|science|sciences)$/;
+  function schoolLabels(boxes, place, cx, cy, maxd) {
+    var words = String(place && place.detail || '').toLowerCase().split(/[^a-z]+/).filter(function (w) { return w.length >= 5 && !GENERIC.test(w); });
+    var out = [];
+    if (!words.length) { return out; }
+    (boxes || []).forEach(function (b) {
+      var t = squash(b.t);
+      if (t.length < 5 || !words.some(function (w) { return t.indexOf(w) >= 0; })) { return; }
+      var x = b.x + b.w / 2, y = b.y + b.h / 2;
+      if (maxd && Math.hypot(x - cx, y - cy) > maxd) { return; }
+      out.push({ x: x, y: y, w: b.w, h: b.h });
+    });
+    return out;
+  }
+
   // Is the point inside the ring ([[x, y], ...])?
   function pointInRing(ring, x, y) {
     var inside = false, i, j = ring.length - 1;
@@ -323,7 +370,7 @@
 
   root.NPOutline = {
     trace: trace, fillMask: fillMask, contour: contour, FILL: FILL,
-    squash: squash, blockLabels: blockLabels, findLabel: findLabel, pointInRing: pointInRing
+    squash: squash, blockLabels: blockLabels, findLabel: findLabel, schoolLabels: schoolLabels, pointInRing: pointInRing
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = root.NPOutline; }
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

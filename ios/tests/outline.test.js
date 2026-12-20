@@ -144,4 +144,41 @@ function bounds(ring) {
   assert(O.pointInRing(el, 2, 8) && !O.pointInRing(el, 8, 8), 'concave');
 }
 
+// ---- A building the map draws in two pieces (Blk 72: the number on one, the school's name on the other) ----
+{
+  const d = blank();
+  // Two shapes with a 2 px edge between them, then a separate building beside, with a road gap.
+  building(d, 60, 200, 300, 280);                      // the rectangle ("Blk 72")
+  building(d, 80, 100, 280, 200);                      // the triangle's stand-in ("Sch of Business"), edge shared with the rectangle
+  building(d, 320, 100, 390, 280);                     // another building: no name of this school on it
+  text(d, 120, 240, 40, 8); text(d, 150, 140, 60, 8);
+  const alone = O.trace(d, W, H, [140, 244], { reach: 24, open: 3 });
+  assert(alone, 'the rectangle alone');
+  const ab = bounds(alone.ring);
+  assert(ab.y0 >= 198 && ab.y1 <= 282, 'without the name: only the rectangle ' + JSON.stringify(ab));
+  const whole = O.trace(d, W, H, [140, 244], { reach: 24, open: 3, also: [[180, 144]], join: 3 });
+  const wb = bounds(whole.ring);
+  assert(wb.y0 <= 102 && wb.y1 >= 278 && wb.x0 <= 62 && wb.x1 >= 298, 'with the name: both pieces ' + JSON.stringify(wb));
+  assert(wb.x1 < 310, 'not the building beside it');
+  assert(whole.area > alone.area * 1.5, 'one shape, no hair-line cut: ' + whole.area);
+  // A name seed on a building that does not touch it adds nothing.
+  const far = O.trace(d, W, H, [140, 244], { reach: 24, open: 3, also: [[355, 190]], join: 3 });
+  assert.strictEqual(far.area, alone.area, 'a building that does not touch is not joined');
+  // A seed that is not on any building adds nothing either.
+  const none = O.trace(d, W, H, [140, 244], { reach: 24, open: 3, also: [[200, 400]], join: 3 });
+  assert.strictEqual(none.area, alone.area);
+
+  // The words: a school's name lines, near the block, and not other writing.
+  const boxes = [
+    { t: 'Sch of Business', x: 150, y: 140, w: 60, h: 8 }, { t: '& Accountancy', x: 152, y: 152, w: 56, h: 8 },
+    { t: 'Blk 72', x: 120, y: 240, w: 40, h: 8 }, { t: 'Sch of Engineering', x: 150, y: 400, w: 60, h: 8 },
+    { t: 'Sch of Business', x: 1500, y: 140, w: 60, h: 8 }
+  ];
+  const ba = { kind: 'block', mark: '72', detail: 'Business & Accountancy', school: 1 };
+  const names = O.schoolLabels(boxes, ba, 140, 244, 200);
+  assert.strictEqual(names.length, 2, 'both lines of the name, near, and no other school: ' + names.length);
+  assert.strictEqual(O.schoolLabels(boxes, { detail: 'Admin Block' }, 140, 244, 400).length, 0, 'a generic word is no name');
+  assert.strictEqual(O.schoolLabels(boxes, { detail: '' }, 140, 244, 400).length, 0);
+}
+
 console.log('outline ok');

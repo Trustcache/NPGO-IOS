@@ -30,7 +30,7 @@ function sampleRaw(shift) {
   raw.push(osm('King Albert Park Residences', 650, 820, { detail: 'Residential' }));
   raw.push(osm('Bugis Junction', 5000, 0));
   raw.push(osm('Munch', other('lmmusicbox').e + dx, other('lmmusicbox').n + dy, { detail: 'Fast food' }));       // OpenStreetMap has it in the wrong building
-  raw.push(osm('Alumni Clubhouse', 250 + dx, 40 + dy, { detail: 'Restaurant' }));
+  raw.push(osm('Alumni Clubhouse', L.BLOCKS['75'][0] - 28 + dx, L.BLOCKS['75'][1] + 22 + dy, { detail: 'Restaurant' }));   // in the building next door
   raw.push(osm('Blk 56 Teaching Hub', 330 + dx, 20 + dy));
   raw.push(osm('SIM HQ', 700, 700));
   return raw;
@@ -82,6 +82,8 @@ assert(metres(one('Music Box'), other('lmmusicbox').e, other('lmmusicbox').n) < 
 assert(metres(munch, other('lmmusicbox').e, other('lmmusicbox').n) > 15, 'and not on Music Box');
 assert.strictEqual(munch.kind, 'food'); assert.strictEqual(munch.color, L.COLORS.food);
 const club = one('Alumni Clubhouse'); assert.strictEqual(club.kind, 'food'); assert.strictEqual(club.mark, '');
+assert(metres(club, other('lmalumni').e, other('lmalumni').n) < 1, 'the Alumni Clubhouse is where the tiles label Blk 75, not in the building beside it');
+assert(metres(club, L.BLOCKS['75'][0], L.BLOCKS['75'][1]) < 1.5 && club.block === '75' && club.tiles === 1, 'and its outline is traced from there');
 
 // --- Things off campus are gone, things on campus stay ----------------------------------------
 ['King Albert Park', 'King Albert Park Residences', 'Bugis Junction', 'SIM HQ'].forEach(n => assert(!byName[n], n + ' dropped'));
@@ -182,6 +184,15 @@ console.log('landmarks ok,', out.places.length, 'places');
   ['npcc', 'convention', 'ngee ann convention centre', 'convention ctr', 'lt 68a'].forEach(q => assert(finds(q, 'lmconvention'), q + ' finds the Convention Centre'));
   assert(finds('luckin', 'lmluckin') && finds('luckin coffee', 'lmluckin') && finds('coffee blk 1', 'lmluckin'));
   assert(finds('smooy', 'lmsmooy') && finds('smoomy', 'lmsmooy') && finds('ice cream', 'lmsmooy'));
+  {
+    const cheers = out.places.find(p => p.id === 'lmcheers');
+    assert(cheers.glyph === 'store' && cheers.kind === 'food', 'Cheers has a store sign and stays under Food');
+    assert(cheers.detail.startsWith('Automated Convenience Store'), 'Cheers says what it is, capitalised');
+    assert(!out.places.some(p => p.id !== 'lmcheers' && p.glyph), 'only Cheers has a sign of its own');
+    assert(finds('convenience store', 'lmcheers') && finds('automated', 'lmcheers'));
+    const html = require('fs').readFileSync(__dirname + '/../NPGo/CampusMap/campusmap.html', 'utf8');
+    assert(/store: '<path/.test(html) && html.includes('GLYPHS[p.glyph]'), 'the page draws the store sign');
+  }
   assert(finds('smashing patties', 'lmsmashing') && finds('burger', 'lmsmashing'));
   assert(finds('fc', 'lmfoodclub') && !finds('fc', 'lmsmashing'), 'fc means Food Club');
   assert(['lmluckin', 'lmcheers', 'lmteawiches', 'lmsmooy', 'lmsmashing', 'lmcoffeeconnect'].every(id => out.places.find(p => p.id === id).kind === 'food'), 'the shops are under the Food filter');

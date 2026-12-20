@@ -58,6 +58,8 @@ struct CampusPlace {
     let mark: String
     /// What the place is: "block", "gate", "bus", "entrance", "car", "food", "facility" or "other".
     let kind: String
+    /// A sign of its own for a place that is not shown with the sign of its kind (a shop under "food").
+    let glyph: String
 
     init?(json: [String: Any]) {
         guard let id = json["id"] as? String, let name = json["name"] as? String, !name.isEmpty,
@@ -80,6 +82,7 @@ struct CampusPlace {
         self.ink = (json["ink"] as? String).flatMap { UIColor(campusHex: $0) } ?? .white
         self.mark = json["mark"] as? String ?? ""
         self.kind = json["kind"] as? String ?? ""
+        self.glyph = json["glyph"] as? String ?? ""
     }
 
     var coordinate: CLLocationCoordinate2D {
@@ -2042,7 +2045,8 @@ final class CampusSearchResultsController: UITableViewController {
                 text.draw(at: CGPoint(x: (side - box.width) / 2, y: (side - box.height) / 2), withAttributes: attributes)
             } else {
                 let configuration = UIImage.SymbolConfiguration(pointSize: side * 0.42, weight: .semibold)
-                if let glyph = UIImage(systemName: symbol(for: place.kind), withConfiguration: configuration)?
+                if let glyph = (UIImage(systemName: symbol(for: place.glyph.isEmpty ? place.kind : place.glyph), withConfiguration: configuration)
+                    ?? UIImage(systemName: symbol(for: place.kind), withConfiguration: configuration))?
                     .withTintColor(place.ink, renderingMode: .alwaysOriginal) {
                     let box = glyph.size
                     glyph.draw(in: CGRect(x: (side - box.width) / 2, y: (side - box.height) / 2, width: box.width, height: box.height))
@@ -2057,6 +2061,7 @@ final class CampusSearchResultsController: UITableViewController {
         case "bus": return "bus.fill"
         case "entrance": return "arrow.right.to.line"
         case "food": return "fork.knife"
+        case "store": return "storefront"
         case "facility": return "building.2.fill"
         default: return "mappin"
         }
