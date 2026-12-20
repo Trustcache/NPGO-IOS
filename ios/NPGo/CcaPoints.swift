@@ -1,4 +1,5 @@
 import UIKit
+import Security
 import WebKit
 
 // CCA Points as a native page. NPal Student (the school's portal) keeps the records; this page loads
@@ -78,10 +79,12 @@ private let ccaDriverScript = #"""
       }
       t = best;
     }
-    var out = [];
+    var out = [], message = '';
     rows.forEach(function (r) {
       var title = t >= 0 ? clean(r[t]) : '';
       if (!title) { return; }
+      // NPal answers an empty search with a row that says so ("No Data Found"); it is not a record.
+      if (/^no (data|record|result|matching)/i.test(title)) { message = title; return; }
       var detail = [];
       for (var k = 0; k < r.length; k++) {
         var v = clean(r[k]);
@@ -89,7 +92,7 @@ private let ccaDriverScript = #"""
       }
       out.push({ title: title, detail: detail.join(' \u00b7 '), points: p >= 0 ? num(r[p]) : null, category: cat >= 0 ? clean(r[cat]) : '' });
     });
-    return out;
+    return { list: out, message: message };
   }
   function searchButton() {
     var ds = docs(), best = null;
@@ -116,7 +119,8 @@ private let ccaDriverScript = #"""
   }
   var g = grid();
   if (g) {
-    var list = records(g), total = null, groups = {}, order = [];
+    var made = records(g), list = made.list, total = null, groups = {}, order = [];
+    if (!list.length) { return reply({ state: 'empty', message: made.message }); }
     list.forEach(function (r) {
       if (r.points === null) { return; }
       total = (total || 0) + r.points;
@@ -125,10 +129,67 @@ private let ccaDriverScript = #"""
     return reply({ state: 'results', total: total, records: list, categories: order.map(function (k) { return { name: k, points: groups[k] }; }) });
   }
   var body = docs().map(function (d) { return text(d.body); }).join(' ');
-  if (Date.now() - W.at > 3000 && /no (matching|record|data|result)|not found/i.test(body)) { return reply({ state: 'empty' }); }
+  var said = /no (matching|record|data|result)[^.]*/i.exec(body);
+  if (Date.now() - W.at > 3000 && said) { return reply({ state: 'empty', message: clean(said[0]) }); }
   return reply({ state: 'searching' });
 })()
 """#
+
+
+// MARK: - PEARLS
+
+/// The five parts of NP's CCA scheme (the toggles on NPal's "Inquire CCA Records" page).
+private enum Pearl: CaseIterable {
+    case participation, enrichment, achievement, leadership, service
+
+    var code: String {
+        switch self {
+        case .participation: return "P"
+        case .enrichment: return "E"
+        case .achievement: return "AR"
+        case .leadership: return "L"
+        case .service: return "S"
+        }
+    }
+
+    var shortName: String {
+        switch self {
+        case .participation: return "Participation"
+        case .enrichment: return "Enrichment"
+        case .achievement: return "Achievement"
+        case .leadership: return "Leadership"
+        case .service: return "Service"
+        }
+    }
+
+    var fullName: String {
+        self == .achievement ? "Achievement and/or Representation" : shortName
+    }
+
+    var color: UIColor {
+        switch self {
+        case .participation: return .systemBlue
+        case .enrichment: return .systemTeal
+        case .achievement: return .systemPurple
+        case .leadership: return .systemPink
+        case .service: return .systemGreen
+        }
+    }
+
+    /// "Participation", "P - Participation", "P", "Community Service" … → its part, if it is one.
+    static func from(_ raw: String) -> Pearl? {
+        let text = raw.trimmingCharacters(in: .whitespaces).lowercased()
+        if text.isEmpty { return nil }
+        if text == "ar" || text.hasPrefix("ar ") || text.hasPrefix("ar-")
+            || text.contains("achievement") || text.contains("representation") { return .achievement }
+        if text.contains("particip") || text == "p" || text.hasPrefix("p -") || text.hasPrefix("p-") { return .participation }
+        if text.contains("enrich") || text == "e" || text.hasPrefix("e -") || text.hasPrefix("e-") { return .enrichment }
+        if text.contains("leader") || text == "l" || text.hasPrefix("l -") || text.hasPrefix("l-") { return .leadership }
+        if text.contains("service") || text.contains("community") || text == "s"
+            || text.hasPrefix("s -") || text.hasPrefix("s-") { return .service }
+        return nil
+    }
+}
 
 struct CcaRecord {
     let title: String
@@ -142,6 +203,181 @@ private func ccaNumber(_ value: Double) -> String {
     value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
 }
 
+// MARK: - Keeping the Microsoft sign-in
+
+/// The school signs people in through Microsoft. WebKit forgets a sign-in that was not made
+/// "persistent" when the app is closed, which means signing in again on every visit. After a good
+/// visit the Microsoft cookies are kept here (in the Keychain, on this iPhone only) and put back
+/// the next time the jar has none.
+private enum CcaIdentityVault {
+    private static let service = "com.apprewrite.npgo.cca-identity"
+    private static let hosts = ["login.microsoftonline.com", "login.live.com"]
+
+    static func isIdentity(_ cookie: HTTPCookie) -> Bool {
+        let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        return hosts.contains { domain == $0 || domain.hasSuffix("." + $0) }
+    }
+
+    /// Is a Microsoft sign-in cookie in the jar already?
+    static func hasSignIn(_ cookies: [HTTPCookie]) -> Bool {
+        cookies.contains { isIdentity($0) && $0.name.uppercased().hasPrefix("ESTSAUTH") }
+    }
+
+    static func save(_ cookies: [HTTPCookie]) {
+        let kept = cookies.filter { isIdentity($0) && ($0.expiresDate == nil || $0.expiresDate! > Date()) }
+        guard hasSignIn(kept) else { return }
+        let items: [[String: Any]] = kept.compactMap { cookie in
+            guard let properties = cookie.properties else { return nil }
+            var item: [String: Any] = [:]
+            for (key, value) in properties { item[key.rawValue] = value }
+            return item
+        }
+        guard let data = try? PropertyListSerialization.data(fromPropertyList: items, format: .binary, options: 0) else { return }
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "microsoft",
+        ]
+        SecItemDelete(base as CFDictionary)
+        var add = base
+        add[kSecValueData as String] = data
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(add as CFDictionary, nil)
+    }
+
+    static func load() -> [HTTPCookie] {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "microsoft",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var found: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
+              let data = found as? Data,
+              let items = (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil)) as? [[String: Any]]
+        else { return [] }
+        return items.compactMap { item in
+            var properties: [HTTPCookiePropertyKey: Any] = [:]
+            for (key, value) in item { properties[HTTPCookiePropertyKey(rawValue: key)] = value }
+            // A cookie that had no end date lived for one visit; give it a week.
+            if properties[.expires] == nil && properties[.maximumAge] == nil {
+                properties[.expires] = Date(timeIntervalSinceNow: 7 * 86_400)
+            }
+            guard let cookie = HTTPCookie(properties: properties),
+                  cookie.expiresDate.map({ $0 > Date() }) ?? true else { return nil }
+            return cookie
+        }
+    }
+
+    static func forget() {
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: "microsoft",
+        ] as CFDictionary)
+    }
+}
+
+// MARK: - Views
+
+private final class GradientView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    func set(colors: [UIColor]) {
+        guard let layer = layer as? CAGradientLayer else { return }
+        layer.colors = colors.map { $0.cgColor }
+        layer.startPoint = CGPoint(x: 0, y: 0)
+        layer.endPoint = CGPoint(x: 1, y: 1)
+    }
+}
+
+private final class CcaCell: UITableViewCell {
+    private let badge = UILabel()
+    private let titleLabel = UILabel()
+    private let detailLabel = UILabel()
+    private let pill = UIView()
+    private let pillLabel = UILabel()
+
+    override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
+        super.init(style: style, reuseIdentifier: reuseIdentifier)
+        selectionStyle = .none
+
+        badge.font = .systemFont(ofSize: 14, weight: .bold)
+        badge.textAlignment = .center
+        badge.layer.cornerRadius = 20
+        badge.layer.masksToBounds = true
+        badge.translatesAutoresizingMaskIntoConstraints = false
+
+        titleLabel.font = .systemFont(ofSize: 16, weight: .semibold)
+        titleLabel.numberOfLines = 0
+        detailLabel.font = .systemFont(ofSize: 13)
+        detailLabel.textColor = .secondaryLabel
+        detailLabel.numberOfLines = 0
+        let texts = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        texts.axis = .vertical
+        texts.spacing = 2
+        texts.translatesAutoresizingMaskIntoConstraints = false
+
+        pill.backgroundColor = UIColor.systemOrange.withAlphaComponent(0.16)
+        pill.layer.cornerRadius = 12
+        pill.translatesAutoresizingMaskIntoConstraints = false
+        pillLabel.font = .systemFont(ofSize: 14, weight: .bold)
+        pillLabel.textColor = .systemOrange
+        pillLabel.translatesAutoresizingMaskIntoConstraints = false
+        pill.addSubview(pillLabel)
+        pill.setContentHuggingPriority(.required, for: .horizontal)
+        pill.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        contentView.addSubview(badge)
+        contentView.addSubview(texts)
+        contentView.addSubview(pill)
+        NSLayoutConstraint.activate([
+            badge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
+            badge.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            badge.widthAnchor.constraint(equalToConstant: 40),
+            badge.heightAnchor.constraint(equalToConstant: 40),
+
+            texts.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: 12),
+            texts.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            texts.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
+            texts.trailingAnchor.constraint(equalTo: pill.leadingAnchor, constant: -10),
+
+            pill.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            pill.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            pillLabel.topAnchor.constraint(equalTo: pill.topAnchor, constant: 4),
+            pillLabel.bottomAnchor.constraint(equalTo: pill.bottomAnchor, constant: -4),
+            pillLabel.leadingAnchor.constraint(equalTo: pill.leadingAnchor, constant: 10),
+            pillLabel.trailingAnchor.constraint(equalTo: pill.trailingAnchor, constant: -10),
+            contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 64),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(_ record: CcaRecord) {
+        let pearl = Pearl.from(record.category)
+        let color = pearl?.color ?? .systemGray
+        badge.text = pearl?.code ?? "•"
+        badge.textColor = color
+        badge.backgroundColor = color.withAlphaComponent(0.16)
+        titleLabel.text = record.title
+        detailLabel.text = record.detail
+        detailLabel.isHidden = record.detail.isEmpty
+        if let points = record.points {
+            pillLabel.text = "+\(ccaNumber(points))"
+            pill.isHidden = false
+        } else {
+            pill.isHidden = true
+        }
+    }
+}
+
+// MARK: - The page
+
 final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKUIDelegate,
     UITableViewDataSource
 {
@@ -149,12 +385,14 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
     private var webView: WKWebView!
     private let table = UITableView(frame: .zero, style: .insetGrouped)
     private let spinner = UIActivityIndicatorView(style: .large)
+    private let statusIcon = UIImageView()
     private let statusLabel = UILabel()
     private let retryButton = UIButton(type: .system)
     private let originalButton = UIButton(type: .system)
     private var pollTimer: Timer?
     private var startedAt = Date()
     private var finished = false
+    private var loadStarted = false
     private var records: [CcaRecord] = []
 
     private let host = "npalstudent.np.edu.sg"
@@ -209,12 +447,22 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
         table.dataSource = self
         table.allowsSelection = false
         table.isHidden = true
+        table.backgroundColor = .clear
+        table.separatorInset = UIEdgeInsets(top: 0, left: 68, bottom: 0, right: 0)
         table.translatesAutoresizingMaskIntoConstraints = false
+        let refresh = UIRefreshControl()
+        refresh.addTarget(self, action: #selector(refreshTapped), for: .valueChanged)
+        table.refreshControl = refresh
 
         spinner.hidesWhenStopped = true
         spinner.translatesAutoresizingMaskIntoConstraints = false
 
-        statusLabel.text = "Loading your CCA records…"
+        statusIcon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 44, weight: .regular)
+        statusIcon.tintColor = .tertiaryLabel
+        statusIcon.contentMode = .scaleAspectFit
+        statusIcon.isHidden = true
+        statusIcon.translatesAutoresizingMaskIntoConstraints = false
+
         statusLabel.textColor = .secondaryLabel
         statusLabel.font = .systemFont(ofSize: 15)
         statusLabel.textAlignment = .center
@@ -238,6 +486,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
         view.addSubview(webView)
         view.addSubview(table)
         view.addSubview(spinner)
+        view.addSubview(statusIcon)
         view.addSubview(statusLabel)
         view.addSubview(retryButton)
         view.addSubview(originalButton)
@@ -274,11 +523,14 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
             table.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
             spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -40),
+            spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -50),
+
+            statusIcon.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            statusIcon.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -50),
 
             statusLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
             statusLabel.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
-            statusLabel.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: 16),
+            statusLabel.topAnchor.constraint(equalTo: spinner.bottomAnchor, constant: 18),
 
             retryButton.topAnchor.constraint(equalTo: statusLabel.bottomAnchor, constant: 12),
             retryButton.centerXAnchor.constraint(equalTo: view.centerXAnchor),
@@ -294,21 +546,39 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
 
     private func start() {
         finished = false
+        loadStarted = false
         startedAt = Date()
         records = []
         table.isHidden = true
+        table.refreshControl?.endRefreshing()
         retryButton.isHidden = true
         originalButton.isHidden = true
+        statusIcon.isHidden = true
         statusLabel.text = "Loading your CCA records…"
         statusLabel.isHidden = false
         spinner.startAnimating()
         setSignIn(false)
-        // A new look starts with a new press of Search.
-        webView.evaluateJavaScript("try { sessionStorage.removeItem('npCcaClickedAt'); } catch (e) {}", completionHandler: nil)
-        webView.load(URLRequest(url: startUrl))
         pollTimer?.invalidate()
         pollTimer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
             self?.poll()
+        }
+        // Put the saved Microsoft sign-in back if the jar has lost it, then look.
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        store.getAllCookies { [weak self] cookies in
+            guard let self else { return }
+            let restore = CcaIdentityVault.hasSignIn(cookies) ? [] : CcaIdentityVault.load()
+            let group = DispatchGroup()
+            for cookie in restore {
+                group.enter()
+                store.setCookie(cookie) { group.leave() }
+            }
+            group.notify(queue: .main) { [weak self] in
+                guard let self else { return }
+                // A new look starts with a new press of Search.
+                self.webView.evaluateJavaScript("try { sessionStorage.removeItem('npCcaClickedAt'); } catch (e) {}", completionHandler: nil)
+                self.loadStarted = true
+                self.webView.load(URLRequest(url: self.startUrl))
+            }
         }
     }
 
@@ -319,6 +589,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
         if needed {
             spinner.stopAnimating()
             statusLabel.isHidden = true
+            statusIcon.isHidden = true
             table.isHidden = true
         } else if !finished {
             spinner.startAnimating()
@@ -327,12 +598,19 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     private func poll() {
-        guard !finished, !webView.isLoading else { return }
+        guard !finished, loadStarted, !webView.isLoading else { return }
         let current = webView.url?.host?.lowercased() ?? ""
         if !current.isEmpty && current != host {
             // The school's sign-in page (Microsoft): the person signs in here; the clock waits.
             setSignIn(true)
             startedAt = Date()
+            // "Stay signed in?": yes, so the sign-in lasts (the person is already signing in).
+            webView.evaluateJavaScript("""
+            (function () {
+              var ask = document.getElementById('KmsiDescription'), yes = document.getElementById('idSIButton9');
+              if (ask && yes && (yes.offsetWidth || yes.offsetHeight)) { yes.click(); }
+            })()
+            """, completionHandler: nil)
             return
         }
         setSignIn(false)
@@ -348,9 +626,16 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
             else { return }
             switch object["state"] as? String {
             case "results": self.show(object)
-            case "empty": self.showEmpty()
+            case "empty": self.showEmpty(object["message"] as? String ?? "")
             default: break
             }
+        }
+    }
+
+    /// The sign-in worked: keep it for next time.
+    private func keepSignIn() {
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
+            CcaIdentityVault.save(cookies)
         }
     }
 
@@ -366,77 +651,115 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
         guard !list.isEmpty else { return }
         finished = true
         pollTimer?.invalidate()
+        keepSignIn()
         records = list
         let total = (object["total"] as? NSNumber)?.doubleValue
-        let groups = (object["categories"] as? [[String: Any]] ?? []).compactMap { item -> String? in
-            guard let name = item["name"] as? String, let points = (item["points"] as? NSNumber)?.doubleValue else { return nil }
-            return "\(name) \(ccaNumber(points))"
-        }
-        table.tableHeaderView = summaryView(total: total, count: list.count, groups: groups)
+        table.tableHeaderView = summaryView(total: total, records: list)
         table.reloadData()
+        table.refreshControl?.endRefreshing()
         spinner.stopAnimating()
         statusLabel.isHidden = true
+        statusIcon.isHidden = true
+        table.alpha = 0
         table.isHidden = false
-        originalButton.isHidden = true
+        UIView.animate(withDuration: 0.25) { self.table.alpha = 1 }
     }
 
-    private func showEmpty() {
-        fail("No CCA records were found.", retry: false)
+    private func showEmpty(_ message: String) {
+        keepSignIn()
+        let said = message.isEmpty ? "" : "\nNPal said: \u{201C}\(message)\u{201D}."
+        fail("No CCA records were found.\(said)", retry: true, symbol: "tray")
     }
 
-    private func fail(_ message: String, retry: Bool = true) {
+    private func fail(_ message: String, retry: Bool = true, symbol: String = "exclamationmark.triangle") {
         finished = true
         pollTimer?.invalidate()
+        table.refreshControl?.endRefreshing()
         spinner.stopAnimating()
         table.isHidden = true
+        statusIcon.image = UIImage(systemName: symbol)
+        statusIcon.isHidden = false
         statusLabel.text = message
         statusLabel.isHidden = false
         retryButton.isHidden = !retry
         originalButton.isHidden = false
     }
 
-    private func summaryView(total: Double?, count: Int, groups: [String]) -> UIView {
+    // MARK: Summary
+
+    private func summaryView(total: Double?, records: [CcaRecord]) -> UIView {
         let container = UIView()
-        let stack = UIStackView()
-        stack.axis = .vertical
-        stack.alignment = .center
-        stack.spacing = 4
-        stack.translatesAutoresizingMaskIntoConstraints = false
+
+        let card = GradientView()
+        card.set(colors: [UIColor(red: 1.0, green: 0.62, blue: 0.1, alpha: 1), UIColor(red: 1.0, green: 0.36, blue: 0.22, alpha: 1)])
+        card.layer.cornerRadius = 24
+        card.layer.masksToBounds = true
+        card.translatesAutoresizingMaskIntoConstraints = false
 
         let caption = UILabel()
         caption.text = total == nil ? "CCA RECORDS" : "TOTAL CCA POINTS"
         caption.font = .systemFont(ofSize: 12, weight: .semibold)
-        caption.textColor = .secondaryLabel
+        caption.textColor = UIColor.white.withAlphaComponent(0.85)
 
         let big = UILabel()
-        big.text = total.map(ccaNumber) ?? String(count)
-        big.font = .systemFont(ofSize: 56, weight: .bold)
-        big.textColor = .systemOrange
+        big.text = total.map(ccaNumber) ?? String(records.count)
+        big.font = .systemFont(ofSize: 64, weight: .bold)
+        big.textColor = .white
 
         let sub = UILabel()
-        sub.text = count == 1 ? "1 record" : "\(count) records"
-        sub.font = .systemFont(ofSize: 14)
-        sub.textColor = .secondaryLabel
+        sub.text = records.count == 1 ? "from 1 activity" : "from \(records.count) activities"
+        sub.font = .systemFont(ofSize: 14, weight: .medium)
+        sub.textColor = UIColor.white.withAlphaComponent(0.9)
 
-        stack.addArrangedSubview(caption)
-        stack.addArrangedSubview(big)
-        stack.addArrangedSubview(sub)
-        if !groups.isEmpty {
-            let line = UILabel()
-            line.text = groups.joined(separator: "   ·   ")
-            line.font = .systemFont(ofSize: 13, weight: .medium)
-            line.textColor = .label
-            line.numberOfLines = 0
-            line.textAlignment = .center
-            stack.setCustomSpacing(10, after: sub)
-            stack.addArrangedSubview(line)
+        let cardStack = UIStackView(arrangedSubviews: [caption, big, sub])
+        cardStack.axis = .vertical
+        cardStack.alignment = .leading
+        cardStack.spacing = 2
+        cardStack.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(cardStack)
+
+        // One chip per part of PEARLS, with the points earned in it.
+        var sums: [Pearl: Double] = [:]
+        for record in records {
+            if let pearl = Pearl.from(record.category), let points = record.points {
+                sums[pearl, default: 0] += points
+            }
         }
-        container.addSubview(stack)
+        let chips = UIStackView()
+        chips.axis = .horizontal
+        chips.distribution = .fillEqually
+        chips.spacing = 8
+        chips.translatesAutoresizingMaskIntoConstraints = false
+        for pearl in Pearl.allCases {
+            chips.addArrangedSubview(chip(for: pearl, points: sums[pearl] ?? 0))
+        }
+
+        let heading = UILabel()
+        heading.text = "ACTIVITIES"
+        heading.font = .systemFont(ofSize: 13, weight: .semibold)
+        heading.textColor = .secondaryLabel
+        heading.translatesAutoresizingMaskIntoConstraints = false
+
+        container.addSubview(card)
+        container.addSubview(chips)
+        container.addSubview(heading)
         NSLayoutConstraint.activate([
-            stack.topAnchor.constraint(equalTo: container.topAnchor, constant: 20),
-            stack.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -16),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -20),
+            card.topAnchor.constraint(equalTo: container.topAnchor, constant: 8),
+            card.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            card.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+
+            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 20),
+            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -20),
+            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 22),
+            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -22),
+
+            chips.topAnchor.constraint(equalTo: card.bottomAnchor, constant: 12),
+            chips.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 16),
+            chips.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -16),
+
+            heading.topAnchor.constraint(equalTo: chips.bottomAnchor, constant: 22),
+            heading.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 32),
+            heading.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
         ])
         let width = UIScreen.main.bounds.width
         let height = container.systemLayoutSizeFitting(
@@ -446,6 +769,45 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
         ).height
         container.frame = CGRect(x: 0, y: 0, width: width, height: height)
         return container
+    }
+
+    private func chip(for pearl: Pearl, points: Double) -> UIView {
+        let box = UIView()
+        box.backgroundColor = .secondarySystemGroupedBackground
+        box.layer.cornerRadius = 14
+        box.isAccessibilityElement = true
+        box.accessibilityLabel = "\(pearl.fullName), \(ccaNumber(points)) points"
+
+        let code = UILabel()
+        code.text = pearl.code
+        code.font = .systemFont(ofSize: 13, weight: .heavy)
+        code.textColor = pearl.color
+
+        let value = UILabel()
+        value.text = ccaNumber(points)
+        value.font = .systemFont(ofSize: 20, weight: .bold)
+        value.textColor = points > 0 ? .label : .tertiaryLabel
+
+        let name = UILabel()
+        name.text = pearl.shortName
+        name.font = .systemFont(ofSize: 9, weight: .medium)
+        name.textColor = .secondaryLabel
+        name.adjustsFontSizeToFitWidth = true
+        name.minimumScaleFactor = 0.7
+
+        let stack = UIStackView(arrangedSubviews: [code, value, name])
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 1
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: box.topAnchor, constant: 10),
+            stack.bottomAnchor.constraint(equalTo: box.bottomAnchor, constant: -10),
+            stack.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 2),
+            stack.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -2),
+        ])
+        return box
     }
 
     // MARK: Actions
@@ -470,23 +832,9 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, WKU
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-        let cell = UITableViewCell(style: .subtitle, reuseIdentifier: nil)
-        let record = records[indexPath.row]
-        cell.textLabel?.text = record.title
-        cell.textLabel?.font = .systemFont(ofSize: 16, weight: .semibold)
-        cell.textLabel?.numberOfLines = 0
-        cell.detailTextLabel?.text = record.detail
-        cell.detailTextLabel?.font = .systemFont(ofSize: 13)
-        cell.detailTextLabel?.textColor = .secondaryLabel
-        cell.detailTextLabel?.numberOfLines = 0
-        if let points = record.points {
-            let label = UILabel()
-            label.text = "\(ccaNumber(points)) pt" + (points == 1 ? "" : "s")
-            label.font = .systemFont(ofSize: 15, weight: .bold)
-            label.textColor = .systemOrange
-            label.sizeToFit()
-            cell.accessoryView = label
-        }
+        let cell = tableView.dequeueReusableCell(withIdentifier: "cca") as? CcaCell
+            ?? CcaCell(style: .default, reuseIdentifier: "cca")
+        cell.configure(records[indexPath.row])
         return cell
     }
 
