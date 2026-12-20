@@ -602,9 +602,15 @@
     return inside;
   }
 
+  // A place named for several units at once ("LT 76-79", "Lecture Theatres 1 to 4"): the map draws it as
+  // several shapes side by side, so every shape beside the first one is part of it, whatever its size.
+  function isGroup(name) {
+    return /\b\d{1,3}\s*(?:-|\u2013|to)\s*\d{1,3}\b/i.test(String(name || ''));
+  }
+
   root.NPOutline = {
     trace: trace, fillMask: fillMask, contour: contour, FILL: FILL,
-    squash: squash, blockLabels: blockLabels, findLabel: findLabel, schoolLabels: schoolLabels, pointInRing: pointInRing
+    squash: squash, blockLabels: blockLabels, findLabel: findLabel, schoolLabels: schoolLabels, pointInRing: pointInRing, isGroup: isGroup
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = root.NPOutline; }
 })(typeof window !== 'undefined' ? window : (typeof globalThis !== 'undefined' ? globalThis : this));

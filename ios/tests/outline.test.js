@@ -312,4 +312,23 @@ function bounds(ring) {
   assert(bounds(without.ring).y1 >= 428, 'without the walkway rule they come with it: ' + JSON.stringify(bounds(without.ring)));
 }
 
+// ---- A place named for several units ("LT 76-79") takes all its shapes, big or small ----
+{
+  assert(O.isGroup('LT 76-79') && O.isGroup('Lecture Theatres 1 to 4') && O.isGroup('LT 76\u201379'), 'range names are groups');
+  assert(!O.isGroup('Blk 7') && !O.isGroup('Block 58') && !O.isGroup('Food Club') && !O.isGroup('Blk 7A'), 'single places are not');
+  const d = blank();
+  building(d, 300, 100, 350, 300);              // the small strip the place sits on (50 x 200)
+  building(d, 150, 110, 298, 300);              // a bigger shape beside it, a hair-line away (148 x 190: about three times)
+  text(d, 200, 200, 30, 8);
+  const normal = { join: 3, foreign: [], rounds: 1, growth: 2.2, maxPiece: 1.3, minPiece: 40 };
+  const group = { join: 3, foreign: [], rounds: 2, growth: 8, maxPiece: 8, minPiece: 40 };
+  const one = O.trace(d, W, H, [325, 200], { reach: 24, open: 3, merge: normal });
+  assert(bounds(one.ring).x0 >= 298, 'the usual limits leave the big shape out: ' + JSON.stringify(bounds(one.ring)));
+  const all = O.trace(d, W, H, [325, 200], { reach: 24, open: 3, merge: group });
+  assert(bounds(all.ring).x0 <= 152 && bounds(all.ring).x1 >= 348, 'a group takes both shapes: ' + JSON.stringify(bounds(all.ring)));
+  // another building's label still keeps its shape out
+  const marked = O.trace(d, W, H, [325, 200], { reach: 24, open: 3, merge: Object.assign({}, group, { foreign: [[200, 204]] }) });
+  assert(bounds(marked.ring).x0 >= 298, 'a shape with another building\'s name stays out: ' + JSON.stringify(bounds(marked.ring)));
+}
+
 console.log('outline ok');
