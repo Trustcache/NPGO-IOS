@@ -366,7 +366,7 @@
   // The outlines worked out for places are kept between visits, so a building that was highlighted
   // once is highlighted at once the next time, with no tiles fetched and nothing read off them. The
   // key carries the version of the tracing: a new way of tracing starts a fresh set.
-  var SAVED_KEY = 'np.outlines.4.5.10', saved = {}, saveTimer = 0;
+  var SAVED_KEY = 'np.outlines.4.5.11', saved = {}, saveTimer = 0;
   try {
     var raw = window.localStorage && window.localStorage.getItem(SAVED_KEY);
     var got = raw ? JSON.parse(raw) : null;

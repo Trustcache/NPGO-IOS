@@ -1465,15 +1465,23 @@ final class SettingsMenuCell: UITableViewCell {
         let tall = contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 52)
         tall.priority = UILayoutPriority(999)
         tall.isActive = true
+        // The menu opens from the button it belongs to, so the button is only the value and the
+        // chevrons at the right (on the cell itself, as the chevrons are outside the content view):
+        // the menu then comes out of the arrow, not out of the left edge of a row-wide button.
         button.showsMenuAsPrimaryAction = true
         button.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(button)
+        addSubview(button)
         NSLayoutConstraint.activate([
-            button.topAnchor.constraint(equalTo: contentView.topAnchor),
-            button.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            button.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            button.topAnchor.constraint(equalTo: topAnchor),
+            button.bottomAnchor.constraint(equalTo: bottomAnchor),
+            button.trailingAnchor.constraint(equalTo: trailingAnchor),
+            button.widthAnchor.constraint(equalToConstant: 150),
         ])
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        bringSubviewToFront(button)
     }
 
     required init?(coder: NSCoder) {
