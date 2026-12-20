@@ -585,6 +585,10 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
                 leavingBegan()
             }
         }
+        if let page = viewController as? SettingsViewController {
+            // "Campus Map Preferences" is the one long title: it gets a size that shows all of it.
+            navigationController.navigationBar.largeTitleTextAttributes = [.font: UIFont.systemFont(ofSize: page.titleSize, weight: .bold)]
+        }
         if viewController !== placeholder {
             // A page is coming in: from now on the stack takes touches, and a return to the
             // empty root means Settings was left.
@@ -705,11 +709,14 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
             ),
             SettingsSection(
                 id: "leave_by", header: nil,
-                footer: "Home shows when to leave for your next class. Extra Buffer Time is added so you arrive early.",
+                footer: values.bool("leave_by")
+                    ? "Home shows when to leave for your next class. Extra Buffer Time is added so you arrive early."
+                    : "Home shows when to leave for your next class.",
                 rows: [
                     SettingsRow(id: "leave_by", kind: .toggle(key: "leave_by", title: "Show Leave-By on Home")),
-                    SettingsRow(id: "leave_by_extra", kind: .segmented(key: "leave_by_extra", title: "Extra Buffer Time", options: ["None", "5 min", "10 min"])),
-                ]
+                ] + (values.bool("leave_by")
+                    ? [SettingsRow(id: "leave_by_extra", kind: .segmented(key: "leave_by_extra", title: "Extra Buffer Time", options: ["None", "5 min", "10 min"]))]
+                    : [])
             ),
         ]
     }
@@ -800,6 +807,8 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
     private var values: NativeSettingsValues
     private var sections: [SettingsSection]
     private let page: SettingsPage
+    /// The large title's size: the long "Campus Map Preferences" is set smaller so it is not cut off.
+    var titleSize: CGFloat { page == .campus ? 23 : 28 }
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     /// Values being dragged right now (a slider or the preview), which win over Rust's copy
     /// until the finger lets go.
