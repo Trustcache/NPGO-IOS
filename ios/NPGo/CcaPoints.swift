@@ -1,6 +1,7 @@
 import UIKit
 import Security
 import WebKit
+import SafariServices
 
 // CCA Points, a page of the app (pushed like Exam Results). NPal Student, the school's portal, keeps
 // the records: this page loads "Inquire CCA Records" in a web view nobody sees, presses Search, reads
@@ -603,7 +604,7 @@ private enum CcaCache {
     }
 }
 
-final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UITableViewDataSource, UITableViewDelegate {
+final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UITableViewDataSource, UITableViewDelegate, SFSafariViewControllerDelegate {
     private static let pageURL = URL(string:
         "https://npalstudent.np.edu.sg/psc/student/EMPLOYEE/SA/c/NUI_FRAMEWORK.PT_AGSTARTPAGE_NUI.GBL"
         + "?CONTEXTIDPARAMS=TEMPLATE_ID%3aPTPPNONOPT&scname=ADMN_STUDENT_DEVELOPMENT"
@@ -651,6 +652,12 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private var lastHost = ""
     private var lastAnswer = ""
     private let reasonLabel = UILabel()
+    // Shown above the school's sign-in page: passkeys cannot run inside an app's web view (iOS only
+    // lets Safari do that), so the person is told what works here and can open the portal in Safari.
+    private let signInBar = UIStackView()
+    private let signInHint = UILabel()
+    private let passkeyButton = UIButton(type: .system)
+    private var showingSafari = false
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -740,6 +747,29 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             statusStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
         ])
 
+        signInHint.text = "Passkeys can't run inside the app. Tap \"Sign in another way\" and approve in Microsoft Authenticator, then choose Yes on \"Stay signed in?\"."
+        signInHint.font = .systemFont(ofSize: 13)
+        signInHint.textColor = .secondaryLabel
+        signInHint.numberOfLines = 0
+        passkeyButton.setTitle("Use my passkey in Safari (view only)", for: .normal)
+        passkeyButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+        passkeyButton.contentHorizontalAlignment = .leading
+        passkeyButton.addTarget(self, action: #selector(openInSafari), for: .touchUpInside)
+        signInBar.axis = .vertical
+        signInBar.spacing = 6
+        signInBar.isLayoutMarginsRelativeArrangement = true
+        signInBar.layoutMargins = UIEdgeInsets(top: 8, left: 20, bottom: 10, right: 20)
+        signInBar.addArrangedSubview(signInHint)
+        signInBar.addArrangedSubview(passkeyButton)
+        signInBar.translatesAutoresizingMaskIntoConstraints = false
+        signInBar.isHidden = true
+        view.addSubview(signInBar)
+        NSLayoutConstraint.activate([
+            signInBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            signInBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            signInBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+        ])
+
         if let saved = CcaCache.load() {
             // Show the last list at once. NPal is only read again when you pull down to refresh:
             // nothing reloads by itself (a reload can ask you to sign in again).
@@ -787,6 +817,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         )
         segments.setTitleTextAttributes([.foregroundColor: UIColor.label], for: .normal)
         retryButton.tintColor = theme.primary
+        passkeyButton.tintColor = theme.primary
         tableView.reloadData()
     }
 
@@ -862,6 +893,22 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     @objc private func pulled() {
         Haptics.light()
         reload()
+    }
+
+    /// Passkeys work in Safari's own view (not in this app's web view), and "Done" comes back here.
+    /// The sign-in made there stays in Safari: the app cannot read it, so it is for looking at the
+    /// portal, while the list in the app needs a sign-in made in the web view above.
+    @objc private func openInSafari() {
+        dismissKeyboard()
+        let safari = SFSafariViewController(url: CcaPointsViewController.pageURL)
+        safari.delegate = self
+        showingSafari = true
+        present(safari, animated: true)
+    }
+
+    func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
+        showingSafari = false
+        startedAt = Date()
     }
 
     @objc private func retry() {
@@ -968,7 +1015,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         NSLayoutConstraint.activate([
             web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            web.topAnchor.constraint(equalTo: signInBar.bottomAnchor),
             web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         webView = web
@@ -998,6 +1045,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     }
 
     private func removeWebView() {
+        signInBar.isHidden = true
         dismissKeyboard()
         webView?.stopLoading()
         webView?.navigationDelegate = nil
@@ -1006,6 +1054,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     }
 
     private func hideWebView() {
+        signInBar.isHidden = true
         dismissKeyboard()
         webView?.alpha = 0.01
         webView?.isUserInteractionEnabled = false
@@ -1014,6 +1063,8 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private func showWebView() {
         guard let web = webView else { return }
         view.bringSubviewToFront(web)
+        view.bringSubviewToFront(signInBar)
+        signInBar.isHidden = false
         web.alpha = 1
         web.isUserInteractionEnabled = true
     }
@@ -1025,6 +1076,8 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     }
 
     private func tick() {
+        // The Safari view covers this page: that is not leaving it, and nothing here moves meanwhile.
+        if showingSafari { startedAt = Date(); return }
         guard view.window != nil else {
             // The page was left (or is going): after a few ticks without a screen, stop for good.
             missedTicks += 1

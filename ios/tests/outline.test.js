@@ -226,4 +226,32 @@ function bounds(ring) {
   assert(bounds(small.ring).x1 >= 388, 'without the limits it does chain (what the limits are for)');
 }
 
+// ---- A building and its narrow ways (Blk 68 and Blk 58 share a covered link) ----
+{
+  const d = blank();
+  building(d, 40, 150, 160, 270);               // the building (120 x 120)
+  building(d, 220, 120, 390, 300);              // the next building, with its number written on it
+  paint(d, 156, 198, 224, 222, FILL);           // a narrow way between them (24 px wide, joined to both)
+  text(d, 80, 200, 40, 8); text(d, 300, 200, 40, 8);
+  const foreign = [[320, 204]];
+  const oldWay = O.trace(d, W, H, [100, 204], { reach: 24, open: 3 });
+  assert(bounds(oldWay.ring).x1 >= 388, 'before: the way is wide enough that both buildings are one shape');
+  const parts = { radius: 12, cap: 6000 };
+  const mine = O.trace(d, W, H, [100, 204], { reach: 24, open: 3, parts: parts, foreign: foreign });
+  const mb = bounds(mine.ring);
+  assert(mb.x0 <= 42 && mb.x1 >= 200 && mb.x1 <= 224, 'the building and its way, not the next building: ' + JSON.stringify(mb));
+  const theirs = O.trace(d, W, H, [300, 230], { reach: 24, open: 3, parts: parts, foreign: [[100, 204]] });
+  const tb = bounds(theirs.ring);
+  assert(tb.x1 >= 388 && tb.x0 >= 156 && tb.x0 <= 164, 'the next building takes the shared way too, and not the building at the other end: ' + JSON.stringify(tb));
+  // a way that is too big to be a way is not taken
+  const small = O.trace(d, W, H, [100, 204], { reach: 24, open: 3, parts: { radius: 12, cap: 500 }, foreign: foreign });
+  assert(bounds(small.ring).x1 <= 164, 'a long way over the cap stays out: ' + JSON.stringify(bounds(small.ring)));
+  // a building too narrow to have a wide part keeps the old way of cutting
+  const thinD = blank();
+  building(thinD, 100, 200, 300, 222);
+  text(thinD, 180, 208, 20, 6);
+  const t = O.trace(thinD, W, H, [200, 211], { reach: 24, open: 2, parts: { radius: 12, cap: 6000 } });
+  assert(t && bounds(t.ring).x1 >= 298, 'a thin building is still a building');
+}
+
 console.log('outline ok');

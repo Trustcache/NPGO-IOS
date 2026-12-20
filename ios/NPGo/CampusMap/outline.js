@@ -250,6 +250,49 @@
     // is thinner than 2r + 1 cut off: a covered walkway, a railing, a thin bridge to the next building.
     // Kept: the part nearest to the spot.
     var used = null;      // the core pixels of the buildings taken so far (what was cut off stays out)
+    var merge0 = opts.merge || null, parts = opts.parts || (merge0 && merge0.parts) || null;
+    var foreignPts = opts.foreign || (merge0 && merge0.foreign) || [];
+    // Does the shape carry the writing of another building (its number, its name)?
+    function labelledShape(shape) {
+      for (var fl = 0; fl < foreignPts.length; fl++) {
+        var fx = Math.round(foreignPts[fl][0]), fy = Math.round(foreignPts[fl][1]), dx, dy;
+        for (dy = -6; dy <= 6; dy++) {
+          for (dx = -6; dx <= 6; dx++) {
+            var qx = fx + dx, qy = fy + dy;
+            if (qx >= 0 && qx < w && qy >= 0 && qy < h && shape[qy * w + qx]) { return true; }
+          }
+        }
+      }
+      return false;
+    }
+    // A building with the narrow ways that lead out of it. The buildings are the wide parts (what is
+    // left after cutting away everything narrower than about 7 m); a narrow yellow way (a covered
+    // link, a lift lobby shared with the next block) belongs to the building it touches, so it is
+    // taken with it, but another wide part (the next building) is not, nor anything that is written
+    // with its name.
+    function withWays(M, x, y) {
+      var r2 = Math.max(2, parts.radius | 0), q;
+      var wide = dilateBox(erodeBox(M, w, h, r2), w, h, r2);
+      for (q = 0; q < wide.length; q++) { wide[q] = wide[q] & M[q]; }
+      var inside = nearestSet(wide, w, h, x, y, opts.reach || 24);
+      if (inside < 0) { return null; }
+      var B = component(wide, w, h, inside), bArea = 0, other = new Uint8Array(M.length), thin = new Uint8Array(M.length);
+      for (q = 0; q < B.length; q++) { bArea += B[q]; other[q] = wide[q] & (B[q] ? 0 : 1); }
+      var keep = dilateBox(other, w, h, 2);
+      for (q = 0; q < M.length; q++) { thin[q] = (M[q] && !wide[q] && !keep[q]) ? 1 : 0; }
+      var touch = dilateBox(B, w, h, 2), out = new Uint8Array(B), seen = new Uint8Array(M.length);
+      var cap = Math.min(parts.cap || 1e9, bArea * (parts.share || 0.5));
+      for (q = 0; q < thin.length; q++) {
+        if (!thin[q] || !touch[q] || seen[q]) { continue; }
+        var list = flood(thin, w, h, q, seen);
+        if (list.length > cap) { continue; }
+        var m = new Uint8Array(M.length), a2;
+        for (a2 = 0; a2 < list.length; a2++) { m[list[a2]] = 1; }
+        if (labelledShape(m)) { continue; }
+        for (a2 = 0; a2 < list.length; a2++) { out[list[a2]] = 1; }
+      }
+      return fillHoles(out, w, h);
+    }
     function cut(x, y) {
       var start = nearestSet(core, w, h, x, y, opts.reach || 24);
       if (start < 0) { return null; }
@@ -257,6 +300,10 @@
       if (used) { for (var u = 0; u < c.length; u++) { used[u] = used[u] | c[u]; } }
       c = dilateWithin(c, w, h, mask);
       c = fillHoles(c, w, h);
+      if (parts) {
+        var ways = withWays(c, x, y);
+        if (ways) { return ways; }
+      }
       if (r > 0) {
         var opened = dilateBox(erodeBox(c, w, h, r), w, h, r);
         for (var q = 0; q < opened.length; q++) { opened[q] = opened[q] & c[q]; }
@@ -297,20 +344,8 @@
     // (wings, a lecture theatre block, a part with its own roof). The shapes that touch it, and that
     // carry the name of another building ("Blk 71"), stay out; the rest are part of it.
     if (opts.merge) {
-      var mg = opts.merge, jn = Math.max(1, mg.join | 0), grown = new Uint8Array(comp), total = baseArea, round, fl;
+      var mg = opts.merge, jn = Math.max(1, mg.join | 0), grown = new Uint8Array(comp), total = baseArea, round;
       var limit = Math.min(opts.maxArea || 1e9, baseArea * (mg.growth || 2.2)), pieceLimit = baseArea * (mg.maxPiece || 1.3);
-      function labelled(shape) {          // does the shape carry the writing of another building?
-        for (fl = 0; fl < (mg.foreign || []).length; fl++) {
-          var fx = Math.round(mg.foreign[fl][0]), fy = Math.round(mg.foreign[fl][1]), dx, dy;
-          for (dy = -6; dy <= 6; dy++) {
-            for (dx = -6; dx <= 6; dx++) {
-              var qx = fx + dx, qy = fy + dy;
-              if (qx >= 0 && qx < w && qy >= 0 && qy < h && shape[qy * w + qx]) { return true; }
-            }
-          }
-        }
-        return false;
-      }
       var changed = false;
       for (round = 0; round < (mg.rounds || 1); round++) {
         var zone = dilateBox(grown, w, h, 2 * jn + 2), taken = 0, any = false, tries = 0;
@@ -324,7 +359,7 @@
           var shape = fillHoles(dilateWithin(pm, w, h, mask), w, h), sa = 0;
           for (a = 0; a < shape.length; a++) { sa += shape[a]; }
           // A part of the building, not a bigger building beside it.
-          if (labelled(shape) || sa > pieceLimit || total + sa > limit) { continue; }
+          if (labelledShape(shape) || sa > pieceLimit || total + sa > limit) { continue; }
           for (a = 0; a < shape.length; a++) { grown[a] = grown[a] | shape[a]; }
           total += sa; any = true; changed = true;
           if (++taken >= (mg.pieces || 8)) { break; }
