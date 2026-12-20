@@ -568,6 +568,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         tableView.delegate = self
         tableView.cellLayoutMarginsFollowReadableWidth = true
         tableView.allowsSelection = false
+        tableView.keyboardDismissMode = .onDrag
         tableView.register(CcaCell.self, forCellReuseIdentifier: "cca")
         refresh.addTarget(self, action: #selector(pulled), for: .valueChanged)
         tableView.refreshControl = refresh
@@ -845,7 +846,20 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         }
     }
 
+    /// The sign-in page leaves a text field focused; once the page is hidden or gone the keyboard
+    /// would stay up over this page, so every way of letting go of it is used.
+    private func dismissKeyboard() {
+        webView?.evaluateJavaScript(
+            "if(document.activeElement){document.activeElement.blur();}", completionHandler: nil
+        )
+        webView?.endEditing(true)
+        view.endEditing(true)
+        view.window?.endEditing(true)
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
     private func removeWebView() {
+        dismissKeyboard()
         webView?.stopLoading()
         webView?.navigationDelegate = nil
         webView?.removeFromSuperview()
@@ -853,6 +867,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     }
 
     private func hideWebView() {
+        dismissKeyboard()
         webView?.alpha = 0.01
         webView?.isUserInteractionEnabled = false
     }
@@ -958,6 +973,10 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         }
         stopReading()
         render()
+        // The web view takes a moment to let go of the keyboard: ask again once it has.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.dismissKeyboard()
+        }
     }
 
     // MARK: WKNavigationDelegate
