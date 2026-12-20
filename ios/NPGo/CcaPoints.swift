@@ -508,6 +508,41 @@ private enum CcaState {
     case loading, signIn, ready, failed
 }
 
+/// The last list, kept on the phone so the page opens at once and does not read NPal every time.
+private enum CcaCache {
+    private static var key: String {
+        "npgo.cca.cache." + (UserDefaults.standard.string(forKey: "npgo.microsoftEmail") ?? "")
+    }
+
+    static func save(_ records: [CcaRecord]) {
+        let list: [[String: Any]] = records.map { record in
+            var item: [String: Any] = [
+                "title": record.title, "role": record.role, "category": record.category, "term": record.term,
+            ]
+            if let points = record.points { item["points"] = points }
+            return item
+        }
+        UserDefaults.standard.set(["at": Date().timeIntervalSince1970, "records": list], forKey: key)
+    }
+
+    static func load() -> (records: [CcaRecord], at: Date)? {
+        guard let saved = UserDefaults.standard.dictionary(forKey: key),
+              let at = saved["at"] as? TimeInterval,
+              let list = saved["records"] as? [[String: Any]]
+        else { return nil }
+        let records = list.map { item in
+            CcaRecord(
+                title: (item["title"] as? String) ?? "",
+                role: (item["role"] as? String) ?? "",
+                category: (item["category"] as? String) ?? "",
+                term: (item["term"] as? String) ?? "",
+                points: (item["points"] as? NSNumber)?.doubleValue
+            )
+        }
+        return (records, Date(timeIntervalSince1970: at))
+    }
+}
+
 final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UITableViewDataSource, UITableViewDelegate {
     private static let pageURL = URL(string:
         "https://npalstudent.np.edu.sg/psc/student/EMPLOYEE/SA/c/NUI_FRAMEWORK.PT_AGSTARTPAGE_NUI.GBL"
@@ -566,6 +601,9 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
 
     private var state = CcaState.loading
     private var failReason = ""
+    /// A refresh nobody asked for (the saved list was old): it never shows the sign-in page.
+    private var silent = false
+    private var updatedAt: Date?
     private var loaded = false
     private var records: [CcaRecord] = []
     private var selectedTerm: String?
@@ -666,9 +704,24 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             statusStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
         ])
 
-        render()
-        applyStyle()
-        begin()
+        if let saved = CcaCache.load() {
+            // Show the last list at once. NPal is only read again when that list is more than half
+            // a day old (quietly, in the background) or when you pull down to refresh.
+            records = saved.records
+            updatedAt = saved.at
+            loaded = true
+            state = .ready
+            render()
+            applyStyle()
+            if Date().timeIntervalSince(saved.at) > 12 * 3600 {
+                silent = true
+                begin()
+            }
+        } else {
+            render()
+            applyStyle()
+            begin()
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -753,7 +806,12 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         let pointed = records.compactMap { $0.points }
         let total = pointed.reduce(0, +)
         pointsCard.numberLabel.text = (records.isEmpty || !pointed.isEmpty) ? ccaPadded(total) : "—"
-        pointsCard.noteLabel.text = records.isEmpty ? "No points yet" : "From NPal Student"
+        var note = records.isEmpty ? "No points yet" : "From NPal Student"
+        if let at = updatedAt {
+            let age = Date().timeIntervalSince(at)
+            note += age < 60 ? " · just now" : " · " + RelativeDateTimeFormatter().localizedString(for: at, relativeTo: Date())
+        }
+        pointsCard.noteLabel.text = note
         let parts = Set(records.compactMap { Pearl.from($0.category) }).count
         countCard.numberLabel.text = String(format: "%03d", records.count)
         countCard.noteLabel.text = records.isEmpty
@@ -856,6 +914,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     }
 
     private func reload() {
+        silent = false
         timer?.invalidate()
         timer = nil
         if !loaded { state = .loading }
@@ -887,7 +946,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         web.load(URLRequest(url: CcaPointsViewController.pageURL))
         startedAt = Date()
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 0.8, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: 0.5, repeats: true) { [weak self] _ in
             self?.tick()
         }
     }
@@ -947,7 +1006,13 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         lastHost = host
         if host != CcaPointsViewController.npalHost {
             onNpalSince = nil
+            if silent {
+                // A refresh nobody asked for must not put a sign-in page in front of the list.
+                stopReading()
+                return
+            }
             // The school's sign-in: show it so the person can sign in; the clock waits for them.
+            refresh.endRefreshing()
             state = .signIn
             showWebView()
             startedAt = Date()
@@ -967,7 +1032,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     }
 
     private func checkTimeout() {
-        guard state != .signIn, !loaded || state == .loading else { return }
+        guard state != .signIn else { return }
         if Date().timeIntervalSince(startedAt) > 60 {
             fail()
         }
@@ -1023,6 +1088,9 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private func finish() {
         loaded = true
         state = .ready
+        silent = false
+        updatedAt = Date()
+        CcaCache.save(records)
         selectedTerm = nil
         refresh.endRefreshing()
         // Keep the Microsoft sign-in for the next visit, then let the web view go (it costs battery).
