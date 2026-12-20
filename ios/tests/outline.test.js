@@ -277,4 +277,21 @@ function bounds(ring) {
   assert(b.y1 >= 396, 'the bottom of the disc is there: ' + JSON.stringify(b));
 }
 
+// ---- A covered walkway is not part of the building it touches (Blk 1, 4, 5, 6, 7) ----
+{
+  const d = blank();
+  building(d, 100, 40, 260, 160);               // the building: 160 x 120 px; at 4 px to the metre, 40 x 30 m
+  paint(d, 150, 158, 170, 190, FILL);           // a short lift lobby: 20 x 32 px = 5 x 8 m: part of it
+  paint(d, 200, 158, 220, 380, FILL);           // a long walkway: 5 m wide, 55 m long
+  paint(d, 190, 376, 240, 400, FILL);           // with a small shelter at its far end
+  text(d, 170, 90, 40, 8);
+  const parts = { radius: 12, cap: 60000, sliver: 3, share: 1, metre: 4, lobby: 6, walkway: 0.5 };
+  const r = O.trace(d, W, H, [180, 100], { reach: 24, open: 3, parts: parts });
+  const b = bounds(r.ring);
+  assert(b.y1 >= 188 && b.y1 <= 194, 'the lobby is part of the building, the walkway is not: ' + JSON.stringify(b));
+  // without the scale (the old rules) the walkway is taken, which is what this stops
+  const old = O.trace(d, W, H, [180, 100], { reach: 24, open: 3, parts: { radius: 12, cap: 60000, sliver: 3, share: 1 } });
+  assert(bounds(old.ring).y1 >= 398, 'without the walkway rule it is taken: ' + JSON.stringify(bounds(old.ring)));
+}
+
 console.log('outline ok');

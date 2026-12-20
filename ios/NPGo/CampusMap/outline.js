@@ -313,6 +313,36 @@
     // (a covered link, a lift lobby, a side passage) is part of it; a narrow way that leads on to the
     // next building (a link between two blocks) is where one building stops and the next begins, so the
     // highlight is cut off there, and it is not taken. Nor is anything written with another name.
+    // How likely a narrow part is a walkway (a long covered path that runs between blocks) and not a
+    // piece of the building (a lift lobby, a side passage). Two things tell: how far it runs out from
+    // the building, and how long it is for its width. A lobby is short and stubby; a walkway is a long
+    // strip, often with a small shelter at its far end. Between 0 and 1; only given when the scale
+    // (pixels in a metre) is known.
+    var levels = null;
+    function walkwayChance(list, touch, kind) {
+      var metre = parts.metre || 0;
+      if (!(metre > 0)) { return 0; }
+      if (!levels) { levels = new Int16Array(w * h); }
+      var front = [], next, a3, depth = 0;
+      for (a3 = 0; a3 < list.length; a3++) { if (touch[list[a3]]) { levels[list[a3]] = 1; front.push(list[a3]); } }
+      if (!front.length) { return 0; }
+      depth = 1;
+      while (front.length) {
+        next = [];
+        for (a3 = 0; a3 < front.length; a3++) {
+          var i = front[a3], px = i % w, nb = [px > 0 ? i - 1 : -1, px < w - 1 ? i + 1 : -1, i >= w ? i - w : -1, i < w * (h - 1) ? i + w : -1];
+          for (var n = 0; n < 4; n++) {
+            var j = nb[n];
+            if (j >= 0 && !levels[j] && kind[j]) { levels[j] = levels[i] + 1; if (levels[j] > depth) { depth = levels[j]; } next.push(j); }
+          }
+        }
+        front = next;
+      }
+      var run = depth / metre, width = (list.length / depth) / metre;       // metres
+      var far = Math.min(1, Math.max(0, (run - (parts.lobby || 6)) / 8));
+      var long = Math.min(1, Math.max(0, (run / Math.max(width, 1) - 3) / 5));
+      return 0.6 * far + 0.4 * long;
+    }
     function withWays(M, x, y) {
       var r2 = Math.max(2, parts.radius | 0), q, sp = span(M, w, h);
       if (!sp) { return null; }
@@ -341,6 +371,7 @@
           if (!kind[q] || !touch[q] || seen[q]) { continue; }
           var list = flood(kind, w, h, q, seen), a2, leadsOn = false;
           if (list.length > cap) { continue; }
+          if (kk === 1 && walkwayChance(list, touch, kind) >= (parts.walkway || 0.5)) { continue; }
           for (a2 = 0; a2 < list.length; a2++) { if (toOther[list[a2]]) { leadsOn = true; break; } }
           if (leadsOn) { continue; }
           var m = new Uint8Array(M.length);

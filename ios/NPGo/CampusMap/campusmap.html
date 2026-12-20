@@ -366,7 +366,7 @@
   // The outlines worked out for places are kept between visits, so a building that was highlighted
   // once is highlighted at once the next time, with no tiles fetched and nothing read off them. The
   // key carries the version of the tracing: a new way of tracing starts a fresh set.
-  var SAVED_KEY = 'np.outlines.4.5.7', saved = {}, saveTimer = 0;
+  var SAVED_KEY = 'np.outlines.4.5.8', saved = {}, saveTimer = 0;
   try {
     var raw = window.localStorage && window.localStorage.getItem(SAVED_KEY);
     var got = raw ? JSON.parse(raw) : null;
@@ -518,7 +518,7 @@
     return { join: Math.max(2, Math.round(1.0 / mPerPx)), foreign: foreign, rounds: 1, growth: 2.2, maxPiece: 1.3, minPiece: Math.round(12 / (mPerPx * mPerPx)),
       // Buildings are the parts wider than about 7 m. A narrow yellow way that ends at a building is part of
       // it (up to 450 m2); a narrow link that leads on to the next building is where the highlight stops.
-      parts: { radius: Math.max(3, Math.round(3.5 / mPerPx)), sliver: Math.max(1, Math.round(1.0 / mPerPx)), cap: Math.round(450 / (mPerPx * mPerPx)), share: 1 } };
+      parts: { radius: Math.max(3, Math.round(3.5 / mPerPx)), sliver: Math.max(1, Math.round(1.0 / mPerPx)), cap: Math.round(450 / (mPerPx * mPerPx)), share: 1, metre: 1 / mPerPx, lobby: 6, walkway: 0.5 } };
   }
 
   // Draws the building; true if there was one.
