@@ -216,7 +216,7 @@ private func ccaNumber(_ value: Double) -> String {
 /// the next time the jar has none.
 private enum CcaIdentityVault {
     private static let service = "com.apprewrite.npgo.cca-identity"
-    private static let hosts = ["login.microsoftonline.com", "login.live.com"]
+    private static let hosts = ["login.microsoftonline.com", "login.live.com", "microsoftonline.com", "np.edu.sg"]
 
     static func isIdentity(_ cookie: HTTPCookie) -> Bool {
         let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
@@ -366,44 +366,25 @@ private final class CcaCard: UIView {
     }
 }
 
-/// "All Terms ⌄": a title with a small arrow and a line under it; tapping opens a menu.
-private final class CcaFilter: UIView {
-    private let label = UILabel()
-    private let arrow = UIImageView(image: UIImage(systemName: "chevron.down"))
-    private let line = UIView()
-    private let button = UIButton(type: .system)
+/// A row of small pills, one per term ("All" first), shown only when there is more than one term.
+private final class CcaTermChips: UIScrollView {
+    private let stack = UIStackView()
+    var onPick: ((String?) -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        label.font = .systemFont(ofSize: 16, weight: .medium)
-        arrow.contentMode = .scaleAspectFit
-        arrow.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)
-        arrow.setContentHuggingPriority(.required, for: .horizontal)
-        let row = UIStackView(arrangedSubviews: [label, arrow])
-        row.axis = .horizontal
-        row.spacing = 6
-        row.alignment = .center
-        row.isUserInteractionEnabled = false
-        row.translatesAutoresizingMaskIntoConstraints = false
-        line.translatesAutoresizingMaskIntoConstraints = false
-        button.translatesAutoresizingMaskIntoConstraints = false
-        button.showsMenuAsPrimaryAction = true
-        addSubview(row)
-        addSubview(line)
-        addSubview(button)
+        showsHorizontalScrollIndicator = false
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
         NSLayoutConstraint.activate([
-            row.leadingAnchor.constraint(equalTo: leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: topAnchor, constant: 6),
-            line.leadingAnchor.constraint(equalTo: leadingAnchor),
-            line.trailingAnchor.constraint(equalTo: trailingAnchor),
-            line.topAnchor.constraint(equalTo: row.bottomAnchor, constant: 6),
-            line.heightAnchor.constraint(equalToConstant: 1.5),
-            line.bottomAnchor.constraint(equalTo: bottomAnchor),
-            button.leadingAnchor.constraint(equalTo: leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: trailingAnchor),
-            button.topAnchor.constraint(equalTo: topAnchor),
-            button.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: contentLayoutGuide.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: contentLayoutGuide.bottomAnchor),
+            stack.heightAnchor.constraint(equalTo: frameLayoutGuide.heightAnchor),
+            heightAnchor.constraint(equalToConstant: 34),
         ])
     }
 
@@ -411,15 +392,22 @@ private final class CcaFilter: UIView {
         fatalError("init(coder:) is not used")
     }
 
-    func show(title: String, menu: UIMenu) {
-        label.text = title
-        button.menu = menu
-    }
-
-    func paint(_ color: UIColor) {
-        label.textColor = .label
-        arrow.tintColor = color
-        line.backgroundColor = color
+    func show(terms: [String], selected: String?, color: UIColor) {
+        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let entries: [(String, String?)] = [("All", nil)] + terms.map { ($0, Optional($0)) }
+        for (title, value) in entries {
+            let on = value == selected
+            var configuration = UIButton.Configuration.filled()
+            configuration.cornerStyle = .capsule
+            configuration.title = title
+            configuration.baseBackgroundColor = on ? color : UIColor.secondarySystemFill
+            configuration.baseForegroundColor = on ? ccaInk(on: color) : UIColor.label
+            let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self] _ in
+                Haptics.light()
+                self?.onPick?(value)
+            })
+            stack.addArrangedSubview(button)
+        }
     }
 }
 
@@ -495,8 +483,11 @@ private final class CcaCell: UITableViewCell {
 
     func configure(
         title: String, role: String, tag: String, tagSymbol: String = "tag.fill",
-        tagColor: UIColor = .secondaryLabel, points: String, theme: NativeSettingsTheme
+        tagColor: UIColor = .secondaryLabel, roleSymbol: String = "person.fill",
+        roleColor: UIColor = .secondaryLabel, points: String, theme: NativeSettingsTheme
     ) {
+        roleIcon.image = UIImage(systemName: roleSymbol)
+        roleIcon.tintColor = roleColor
         titleLabel.text = title
         roleLabel.text = role
         roleRow.isHidden = role.isEmpty
@@ -538,9 +529,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private let pointsCard = CcaCard(symbol: "medal.fill")
     private let countCard = CcaCard(symbol: "list.bullet.rectangle.fill")
     private let segments = UISegmentedControl(items: ["Activities", "Components"])
-    private let termFilter = CcaFilter()
-    private let componentFilter = CcaFilter()
-    private let filterRow = UIStackView()
+    private let termChips = CcaTermChips()
 
     private let statusStack = UIStackView()
     private let spinner = UIActivityIndicatorView(style: .medium)
@@ -551,7 +540,6 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private var loaded = false
     private var records: [CcaRecord] = []
     private var selectedTerm: String?
-    private var selectedComponent: Pearl?
     private var startedAt = Date()
     private var missedTicks = 0
     private var headerHeight: CGFloat = 0
@@ -596,13 +584,12 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         countCard.captionLabel.text = "ACTIVITIES"
         segments.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
         segments.selectedSegmentIndex = 0
-        filterRow.axis = .horizontal
-        filterRow.spacing = 20
-        filterRow.distribution = .fillEqually
-        filterRow.addArrangedSubview(termFilter)
-        filterRow.addArrangedSubview(componentFilter)
+        termChips.onPick = { [weak self] term in
+            self?.selectedTerm = term
+            self?.render()
+        }
 
-        let stack = UIStackView(arrangedSubviews: [pointsCard, countCard, segments, filterRow])
+        let stack = UIStackView(arrangedSubviews: [pointsCard, countCard, segments, termChips])
         stack.axis = .vertical
         stack.spacing = 14
         stack.translatesAutoresizingMaskIntoConstraints = false
@@ -674,8 +661,6 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             [.foregroundColor: ccaInk(on: theme.primary)], for: .selected
         )
         segments.setTitleTextAttributes([.foregroundColor: UIColor.label], for: .normal)
-        termFilter.paint(theme.primary)
-        componentFilter.paint(theme.primary)
         retryButton.tintColor = theme.primary
         tableView.reloadData()
     }
@@ -684,8 +669,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
 
     private var visibleRecords: [CcaRecord] {
         records.filter { record in
-            (selectedTerm == nil || record.term == selectedTerm)
-                && (selectedComponent == nil || Pearl.from(record.category) == selectedComponent)
+            selectedTerm == nil || record.term == selectedTerm
         }
     }
 
@@ -733,35 +717,10 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             ? "Nothing recorded yet"
             : (parts > 0 ? "Across \(parts) component\(parts == 1 ? "" : "s")" : "CCA records")
 
-        let inComponents = segments.selectedSegmentIndex == 1
         let terms = Array(Set(records.map { $0.term }.filter { !$0.isEmpty })).sorted(by: >)
-        termFilter.isHidden = terms.isEmpty
-        componentFilter.isHidden = inComponents
-        filterRow.isHidden = (terms.isEmpty && inComponents)
-
-        var termItems = [UIAction(title: "All Terms", state: selectedTerm == nil ? .on : .off) { [weak self] _ in
-            self?.selectedTerm = nil
-            self?.render()
-        }]
-        for term in terms {
-            termItems.append(UIAction(title: term, state: selectedTerm == term ? .on : .off) { [weak self] _ in
-                self?.selectedTerm = term
-                self?.render()
-            })
-        }
-        termFilter.show(title: selectedTerm ?? "All Terms", menu: UIMenu(children: termItems))
-
-        var componentItems = [UIAction(title: "All Components", state: selectedComponent == nil ? .on : .off) { [weak self] _ in
-            self?.selectedComponent = nil
-            self?.render()
-        }]
-        for pearl in Pearl.allCases {
-            componentItems.append(UIAction(title: pearl.fullName, state: selectedComponent == pearl ? .on : .off) { [weak self] _ in
-                self?.selectedComponent = pearl
-                self?.render()
-            })
-        }
-        componentFilter.show(title: selectedComponent?.fullName ?? "All Components", menu: UIMenu(children: componentItems))
+        termChips.isHidden = terms.count < 2
+        if selectedTerm != nil, !terms.contains(selectedTerm ?? "") { selectedTerm = nil }
+        termChips.show(terms: terms, selected: selectedTerm, color: NativeSettings.shared.theme.primary)
 
         tableView.reloadData()
         view.setNeedsLayout()
@@ -800,8 +759,9 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             cell.configure(
                 title: name,
                 role: "\(row.count) activit\(row.count == 1 ? "y" : "ies")",
-                tag: row.pearl.map { "\($0.code)" } ?? "",
-                tagColor: row.pearl?.color ?? .secondaryLabel,
+                tag: "",
+                roleSymbol: "circle.fill",
+                roleColor: row.pearl?.color ?? .secondaryLabel,
                 points: ccaNumber(row.points),
                 theme: theme
             )
@@ -809,10 +769,10 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         }
         let list = visibleRecords
         if list.isEmpty {
-            let filtered = selectedTerm != nil || selectedComponent != nil
+            let filtered = selectedTerm != nil
             cell.configure(
                 title: filtered ? "Nothing matches" : "No CCA activities yet",
-                role: filtered ? "Try another term or component." : "Your CCAs and their points show up here.",
+                role: filtered ? "Try another term." : "Your CCAs and their points show up here.",
                 tag: "", points: "", theme: theme
             )
             return cell
@@ -991,7 +951,6 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         loaded = true
         state = .ready
         selectedTerm = nil
-        selectedComponent = nil
         refresh.endRefreshing()
         // Keep the Microsoft sign-in for the next visit, then let the web view go (it costs battery).
         WKWebsiteDataStore.default().httpCookieStore.getAllCookies { cookies in
