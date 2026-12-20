@@ -169,3 +169,31 @@ assert.strictEqual(L.inkFor('#B2CF53'), '#111111'); assert.strictEqual(L.inkFor(
   assert(r.places.filter(p => p.kind === 'car').length >= 15 && r.places.every(p => p.kind !== 'car' || /^Car Park [A-Z]$/.test(p.name)), 'the lettered car parks stay');
 }
 console.log('landmarks ok,', out.places.length, 'places');
+
+// Shops and nicknames (4.5.0): what the search box matches is the name, other names and detail.
+(function () {
+  const searchKey = p => L.norm([p.name, p.alt, p.detail].join(' '));
+  const finds = (q, id) => {
+    const p = out.places.find(x => x.id === id);
+    assert(p, id + ' is on the map');
+    return L.norm(q).split(/\s+/).every(t => searchKey(p).split(/[^a-z0-9]+/).some(w => w.indexOf(t) === 0));
+  };
+  assert.strictEqual(out.places.find(p => p.id === 'lmconvention').name, 'Ngee Ann Convention Centre');
+  ['npcc', 'convention', 'ngee ann convention centre', 'convention ctr', 'lt 68a'].forEach(q => assert(finds(q, 'lmconvention'), q + ' finds the Convention Centre'));
+  assert(finds('luckin', 'lmluckin') && finds('luckin coffee', 'lmluckin') && finds('coffee blk 1', 'lmluckin'));
+  assert(finds('smooy', 'lmsmooy') && finds('smoomy', 'lmsmooy') && finds('ice cream', 'lmsmooy'));
+  assert(finds('smashing patties', 'lmsmashing') && finds('burger', 'lmsmashing'));
+  assert(finds('fc', 'lmfoodclub') && !finds('fc', 'lmsmashing'), 'fc means Food Club');
+  assert(['lmluckin', 'lmcheers', 'lmteawiches', 'lmsmooy', 'lmsmashing', 'lmcoffeeconnect'].every(id => out.places.find(p => p.id === id).kind === 'food'), 'the shops are under the Food filter');
+  assert(finds('cheers', 'lmcheers') && finds('coffee connect', 'lmcoffeeconnect'));
+  assert(finds('teawiches', 'lmteawiches') && finds('tea wiches', 'lmteawiches') && finds('sandwiches', 'lmteawiches'));
+  assert(!out.places.some(p => p.id === 'lmsimplypie' || p.id === 'lmngeeannshop'), 'closed shop and merch shop are not on the map');
+  assert(finds('gymwerkz', 'lmsports') && finds('student plaza', 'lmmain') && finds('blk 22', 'lmfoodclub'));
+  // Shops sit near their buildings and are food/facility marks.
+  const near = (id, bx, by) => { const p = out.places.find(x => x.id === id); return metres(p, bx, by) < 30; };
+  assert(near('lmluckin', L.BLOCKS['1'][0], L.BLOCKS['1'][1]) && near('lmcheers', L.BLOCKS['1'][0], L.BLOCKS['1'][1]));
+  assert(near('lmsmooy', other('lmfoodclub').e, other('lmfoodclub').n) && near('lmsmashing', other('lmfoodclub').e, other('lmfoodclub').n));
+  assert(near('lmcoffeeconnect', L.BLOCKS['58'][0], L.BLOCKS['58'][1]) && near('lmteawiches', L.BLOCKS['1'][0], L.BLOCKS['1'][1]));
+  assert.strictEqual(out.places.find(p => p.id === 'lmluckin').kind, 'food');
+  console.log('shops and nicknames ok');
+})();
