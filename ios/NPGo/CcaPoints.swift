@@ -838,12 +838,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         let pointed = records.compactMap { $0.points }
         let total = pointed.reduce(0, +)
         pointsCard.numberLabel.text = (records.isEmpty || !pointed.isEmpty) ? ccaPadded(total) : "—"
-        var note = records.isEmpty ? "No points yet" : "From NPal Student"
-        if let at = updatedAt {
-            let age = Date().timeIntervalSince(at)
-            note += age < 60 ? " · just now" : " · " + RelativeDateTimeFormatter().localizedString(for: at, relativeTo: Date())
-        }
-        pointsCard.noteLabel.text = note
+        pointsCard.noteLabel.text = records.isEmpty ? "No points yet" : "From NPal Student"
         let parts = Set(records.compactMap { Pearl.from($0.category) }).count
         countCard.numberLabel.text = String(format: "%03d", records.count)
         countCard.noteLabel.text = records.isEmpty
