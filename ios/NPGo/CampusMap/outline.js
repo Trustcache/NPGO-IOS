@@ -404,6 +404,38 @@
       }
       return c;
     }
+    // The narrow parts of a finished shape (what is left after cutting away everything wider than about
+    // 7 m) that run a long way out for their width are walkways. A short, stubby one is a lift lobby or
+    // a side passage, and stays. Same scoring as walkwayChance, measured by the length of the part.
+    function dropWalkways(shape) {
+      var r2 = Math.max(2, parts.radius | 0), q, sp = span(shape, w, h);
+      if (!sp) { return shape; }
+      var wideP = dilateBox(erodeBox(shape, w, h, r2), w, h, r2), thinP = new Uint8Array(shape.length), any = false;
+      for (q = sp[0]; q < sp[1]; q++) { wideP[q] = wideP[q] & shape[q]; thinP[q] = (shape[q] && !wideP[q]) ? 1 : 0; if (thinP[q]) { any = true; } }
+      if (!any) { return shape; }
+      var rs = Math.max(1, parts.sliver | 0), ways = dilateBox(erodeBox(thinP, w, h, rs), w, h, rs);
+      for (q = sp[0]; q < sp[1]; q++) { ways[q] = ways[q] & thinP[q]; }
+      ways = dilateWithin(ways, w, h, thinP);
+      var touchW = dilateBox(wideP, w, h, 2), seenW = new Uint8Array(shape.length), out = new Uint8Array(shape), removed = false, metre = parts.metre;
+      for (q = sp[0]; q < sp[1]; q++) {
+        if (!ways[q] || !touchW[q] || seenW[q]) { continue; }
+        var list = flood(ways, w, h, q, seenW), minX = w, maxX = 0, minY = h, maxY = 0, t;
+        for (t = 0; t < list.length; t++) {
+          var lx = list[t] % w, ly = (list[t] - lx) / w;
+          if (lx < minX) { minX = lx; } if (lx > maxX) { maxX = lx; }
+          if (ly < minY) { minY = ly; } if (ly > maxY) { maxY = ly; }
+        }
+        var run = Math.hypot(maxX - minX + 1, maxY - minY + 1) / metre, width = list.length / (run * metre) / metre;
+        var chance = 0.6 * Math.min(1, Math.max(0, (run - (parts.lobby || 6)) / 8)) + 0.4 * Math.min(1, Math.max(0, (run / Math.max(width, 1) - 3) / 5));
+        if (chance < (parts.walkway || 0.5)) { continue; }
+        for (t = 0; t < list.length; t++) { out[list[t]] = 0; }
+        removed = true;
+      }
+      if (!removed) { return shape; }
+      // What hung on to the walkway (its shelter) is no longer joined: only what is joined to the spot stays.
+      var keep = nearestSet(out, w, h, sx, sy, opts.reach || 24);
+      return keep >= 0 ? fillHoles(component(out, w, h, keep), w, h) : shape;
+    }
     if (opts.merge) { used = new Uint8Array(w * h); }
     var comp = cut(sx, sy);
     if (!comp) { return null; }
@@ -471,6 +503,10 @@
         comp = grown;
       }
     }
+    // Walkways that came in with a neighbouring shape (the map draws a covered walkway as part of the
+    // shape beside it): the long narrow strips that hang off the building are taken out again, and
+    // whatever they led to with them.
+    if (parts && parts.metre > 0) { comp = dropWalkways(comp); }
     var area = 0, touches = false;
     for (k = 0; k < comp.length; k++) { area += comp[k]; }
     if (area < (opts.minArea || 400) || area > (opts.maxArea || 1e9)) { return null; }

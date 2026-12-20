@@ -294,4 +294,22 @@ function bounds(ring) {
   assert(bounds(old.ring).y1 >= 398, 'without the walkway rule it is taken: ' + JSON.stringify(bounds(old.ring)));
 }
 
+// ---- A walkway that comes in with a neighbouring shape (the strips on Blk 1, 4, 5, 6, 7) ----
+{
+  const d = blank();
+  building(d, 100, 40, 260, 160);               // the building
+  building(d, 262, 40, 330, 160);               // a shape a hair-line away (an annex, no writing)
+  paint(d, 290, 158, 310, 380, FILL);           // a long walkway hanging off the annex: 5 m wide, 55 m long
+  paint(d, 270, 376, 340, 430, FILL);           // ending in a wide shelter
+  text(d, 170, 90, 40, 8);
+  const parts = { radius: 12, cap: 60000, sliver: 3, share: 1, metre: 4, lobby: 6, walkway: 0.5 };
+  const merge = { join: 3, foreign: [], rounds: 1, growth: 5, maxPiece: 2, minPiece: 50, parts: parts };
+  const r = O.trace(d, W, H, [180, 100], { reach: 24, open: 3, merge: merge });
+  const b = bounds(r.ring);
+  assert(b.x1 >= 326, 'the annex still joins: ' + JSON.stringify(b));
+  assert(b.y1 <= 166, 'the walkway and its shelter are not part of it: ' + JSON.stringify(b));
+  const without = O.trace(d, W, H, [180, 100], { reach: 24, open: 3, merge: Object.assign({}, merge, { parts: { radius: 12, cap: 60000, sliver: 3, share: 1 } }) });
+  assert(bounds(without.ring).y1 >= 428, 'without the walkway rule they come with it: ' + JSON.stringify(bounds(without.ring)));
+}
+
 console.log('outline ok');
