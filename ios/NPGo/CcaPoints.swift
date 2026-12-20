@@ -215,8 +215,10 @@ private func ccaNumber(_ value: Double) -> String {
 /// visit the Microsoft cookies are kept here (in the Keychain, on this iPhone only) and put back
 /// the next time the jar has none.
 private enum CcaIdentityVault {
-    private static let service = "com.apprewrite.npgo.cca-identity"
-    private static let hosts = ["login.microsoftonline.com", "login.live.com", "microsoftonline.com", "np.edu.sg"]
+    private static let service = "com.apprewrite.npgo.cca-identity2"
+    /// The first version of the vault (it also held school cookies, which piled up).
+    private static let oldService = "com.apprewrite.npgo.cca-identity"
+    private static let hosts = ["login.microsoftonline.com", "login.live.com"]
 
     static func isIdentity(_ cookie: HTTPCookie) -> Bool {
         let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
@@ -274,6 +276,15 @@ private enum CcaIdentityVault {
                   cookie.expiresDate.map({ $0 > Date() }) ?? true else { return nil }
             return cookie
         }
+    }
+
+    /// Drop the first version's saved cookies for good.
+    static func dropOldVault() {
+        SecItemDelete([
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: oldService,
+            kSecAttrAccount as String: "microsoft",
+        ] as CFDictionary)
     }
 
     static func forget() {
@@ -508,6 +519,44 @@ private enum CcaState {
     case loading, signIn, ready, failed
 }
 
+/// Cookies that pile up on Microsoft's and NPal's addresses end in "Bad Request - Request Too Long"
+/// (the browser sends all of them with every request). These helpers count them and clear them.
+private enum CcaCookies {
+    private static let appCookieNames = Set(["nr1users", "nr2users", "asp.net_sessionid", "users.sid"])
+
+    /// Cookies sent to Microsoft's sign-in or to NPal. The NPGo site's own cookies are never touched.
+    static func isSignInCookie(_ cookie: HTTPCookie) -> Bool {
+        let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+        if domain == "osapps.np.edu.sg" || appCookieNames.contains(cookie.name.lowercased()) { return false }
+        let known = ["microsoftonline.com", "login.live.com", "microsoft.com", "npalstudent.np.edu.sg"]
+        if known.contains(where: { domain == $0 || domain.hasSuffix("." + $0) }) { return true }
+        return domain == "np.edu.sg"
+    }
+
+    static func isBloated(_ cookies: [HTTPCookie]) -> Bool {
+        let mine = cookies.filter(isSignInCookie)
+        let bytes = mine.reduce(0) { $0 + $1.name.utf8.count + $1.value.utf8.count + 3 }
+        return mine.count > 40 || bytes > 7_000
+    }
+
+    static func clear(then done: @escaping () -> Void) {
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        store.getAllCookies { cookies in
+            let targets = cookies.filter(isSignInCookie)
+            guard !targets.isEmpty else {
+                done()
+                return
+            }
+            let group = DispatchGroup()
+            for cookie in targets {
+                group.enter()
+                store.delete(cookie) { group.leave() }
+            }
+            group.notify(queue: .main) { done() }
+        }
+    }
+}
+
 /// The last list, kept on the phone so the page opens at once and does not read NPal every time.
 private enum CcaCache {
     private static var key: String {
@@ -585,6 +634,8 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private var missedTicks = 0
     private var headerHeight: CGFloat = 0
     private var onNpalSince: Date?
+    private var healed = false
+    private static let tooLong = "(function(){var t=document.body?document.body.innerText:'';return /request (header )?too long|size of the request headers is too long/i.test(t);})()"
     private var retargeted = false
     private var lastHost = ""
     private var lastAnswer = ""
@@ -872,8 +923,14 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         missedTicks = 0
         if !loaded { state = .loading }
         let store = WKWebsiteDataStore.default().httpCookieStore
+        CcaIdentityVault.dropOldVault()
         store.getAllCookies { [weak self] cookies in
             guard let self else { return }
+            if CcaCookies.isBloated(cookies) {
+                // Too many cookies make Microsoft answer "Request Too Long": start them afresh.
+                CcaCookies.clear { [weak self] in self?.openPage() }
+                return
+            }
             // WebKit forgets a sign-in that was not made persistent: put back the one kept in the Keychain.
             let restore = CcaIdentityVault.hasSignIn(cookies) ? [] : CcaIdentityVault.load()
             let group = DispatchGroup()
@@ -889,6 +946,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
 
     private func reload() {
         silent = false
+        healed = false
         timer?.invalidate()
         timer = nil
         if !loaded { state = .loading }
@@ -978,6 +1036,19 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             return
         }
         lastHost = host
+        if !healed {
+            web.evaluateJavaScript(CcaPointsViewController.tooLong) { [weak self, weak web] result, _ in
+                guard let self, let web, web === self.webView, !self.healed, (result as? Bool) == true else { return }
+                // "Bad Request - Request Too Long": clear the sign-in cookies and start over, once.
+                self.healed = true
+                self.timer?.invalidate()
+                self.timer = nil
+                CcaCookies.clear { [weak self] in
+                    self?.startedAt = Date()
+                    self?.openPage()
+                }
+            }
+        }
         if host != CcaPointsViewController.npalHost {
             onNpalSince = nil
             if silent {
