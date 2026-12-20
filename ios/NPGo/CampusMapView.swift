@@ -1077,12 +1077,30 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         group.notify(queue: .main) { [weak self] in
             guard let self else { return }
             let tiles = pictures
-            let urls: [Any] = tiles.map { data -> Any in
-                if let data { return "data:image/png;base64," + data.base64EncodedString() }
-                return NSNull()
+            var urls: [Any] = []
+            var words: [[String: Any]] = []
+            let ready = DispatchGroup()
+            // Packing the pictures for the page and reading the words off them run side by side, and
+            // neither holds up the screen.
+            ready.enter()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let packed = tiles.map { data -> Any in
+                    if let data { return "data:image/png;base64," + data.base64EncodedString() }
+                    return NSNull()
+                }
+                DispatchQueue.main.async {
+                    urls = packed
+                    ready.leave()
+                }
             }
             // The words the map writes on its buildings ("Blk 16") say which building is which.
-            self.readLabels(tiles: tiles, fx: fx, fy: fy) { words in
+            ready.enter()
+            self.readLabels(tiles: tiles, fx: fx, fy: fy) { found in
+                words = found
+                ready.leave()
+            }
+            ready.notify(queue: .main) { [weak self] in
+                guard let self else { return }
                 self.webView.callAsyncJavaScript(
                     "return window.npTiles ? window.npTiles(token, z, x0, y0, urls, words) : false;",
                     arguments: ["token": token, "z": z, "x0": x0, "y0": y0, "urls": urls, "words": words],

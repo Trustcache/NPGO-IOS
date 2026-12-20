@@ -52,8 +52,6 @@ targets:
           - "-framework"
           - "WebKit"
           - "-framework"
-          - "SafariServices"
-          - "-framework"
           - "LocalAuthentication"
           - "-framework"
           - "PhotosUI"

@@ -363,6 +363,32 @@
   var jobs = {};             // request number -> what was asked
   var outlineCache = {};     // place id -> [[lat, lng], ...]
   var anchors = {};          // place id -> [lat, lng]: where the label of its building is
+  // The outlines worked out for places are kept between visits, so a building that was highlighted
+  // once is highlighted at once the next time, with no tiles fetched and nothing read off them. The
+  // key carries the version of the tracing: a new way of tracing starts a fresh set.
+  var SAVED_KEY = 'np.outlines.4.5.7', saved = {}, saveTimer = 0;
+  try {
+    var raw = window.localStorage && window.localStorage.getItem(SAVED_KEY);
+    var got = raw ? JSON.parse(raw) : null;
+    if (got && got.r && got.a) {
+      Object.keys(got.r).forEach(function (id) {
+        var ring = got.r[id];
+        if (Array.isArray(ring) && ring.length >= 3) { outlineCache[id] = ring; saved[id] = 1; if (got.a[id]) { anchors[id] = got.a[id]; } }
+      });
+    }
+  } catch (e) {}
+  function saveOutline(id) {
+    saved[id] = 1;
+    if (saveTimer) { return; }
+    saveTimer = setTimeout(function () {
+      saveTimer = 0;
+      try {
+        var r = {}, a = {};
+        Object.keys(saved).forEach(function (k) { if (outlineCache[k]) { r[k] = outlineCache[k]; if (anchors[k]) { a[k] = anchors[k]; } } });
+        window.localStorage.setItem(SAVED_KEY, JSON.stringify({ r: r, a: a }));
+      } catch (e) {}
+    }, 1500);
+  }
   var extra = {};            // buildings chosen by a tap that are not in the list
   var buildingSeq = 0;
   var shapeLayer = null;
@@ -555,6 +581,7 @@
       anchors[place.id] = pxLL(job, size, label.x, label.y);
       if (pin) { pin.setLatLng(anchors[place.id]); }
     }
+    saveOutline(place.id);
     showOutline(place, ring);
     return true;
   }

@@ -30,11 +30,38 @@
     return out;
   }
 
+  // The box round the set pixels: [x0, y0, x1, y1] (inclusive), or null when none is set. The filters
+  // below only look inside it (a building fills a small part of the picture), so they give the same
+  // answer much faster than going over every pixel.
+  function bounds(m, w, h) {
+    var x0 = w, x1 = -1, y0 = h, y1 = -1, x, y, row;
+    for (y = 0; y < h; y++) {
+      row = y * w;
+      for (x = 0; x < w; x++) {
+        if (m[row + x]) {
+          if (x < x0) { x0 = x; }
+          if (x > x1) { x1 = x; }
+          if (y < y0) { y0 = y; }
+          if (y > y1) { y1 = y; }
+        }
+      }
+    }
+    return x1 < 0 ? null : [x0, y0, x1, y1];
+  }
+
+  // The rows that hold set pixels, as indexes into the picture: [first, end), or null when none.
+  function span(m, w, h) {
+    var bb = bounds(m, w, h);
+    return bb ? [bb[1] * w, (bb[3] + 1) * w] : null;
+  }
+
   // Every pixel next to a set pixel, but only where the original was set too.
   function dilateWithin(m, w, h, within) {
-    var out = new Uint8Array(w * h), x, y;
-    for (y = 0; y < h; y++) {
-      for (x = 0; x < w; x++) {
+    var out = new Uint8Array(w * h), x, y, bb = bounds(m, w, h);
+    if (!bb) { return out; }
+    var ya = Math.max(0, bb[1] - 1), yb = Math.min(h - 1, bb[3] + 1), xa = Math.max(0, bb[0] - 1), xb = Math.min(w - 1, bb[2] + 1);
+    for (y = ya; y <= yb; y++) {
+      for (x = xa; x <= xb; x++) {
         var i = y * w + x;
         if (!within[i]) { continue; }
         if (m[i] || (x > 0 && m[i - 1]) || (x < w - 1 && m[i + 1]) || (y > 0 && m[i - w]) || (y < h - 1 && m[i + w]) ||
@@ -45,30 +72,35 @@
     return out;
   }
 
-  // Sums over square windows, for the box filters below.
-  function integral(m, w, h) {
-    var W = w + 1, I = new Int32Array(W * (h + 1)), x, y;
-    for (y = 0; y < h; y++) {
-      var row = 0;
-      for (x = 0; x < w; x++) {
-        row += m[y * w + x];
-        I[(y + 1) * W + x + 1] = I[y * W + x + 1] + row;
+  // Sums over square windows, for the box filters below: only the part of the picture from (ox, oy),
+  // bw x bh pixels, is summed; I[(y + 1) * (bw + 1) + x + 1] is the count of set pixels above and to
+  // the left of (ox + x, oy + y), the pixel itself included.
+  function integral(m, w, ox, oy, bw, bh) {
+    var W = bw + 1, I = new Int32Array(W * (bh + 1)), x, y;
+    for (y = 0; y < bh; y++) {
+      var row = 0, src = (oy + y) * w + ox, dst = (y + 1) * W + 1, up = y * W + 1;
+      for (x = 0; x < bw; x++) {
+        row += m[src + x];
+        I[dst + x] = I[up + x] + row;
       }
     }
     return I;
   }
 
-  function windowSum(I, w, x0, y0, x1, y1) {   // pixels x0..x1, y0..y1 (inclusive)
-    var W = w + 1;
-    return I[(y1 + 1) * W + x1 + 1] - I[y0 * W + x1 + 1] - I[(y1 + 1) * W + x0] + I[y0 * W + x0];
-  }
-
-  // Set only where the whole square of radius r around the pixel is set.
+  // Set only where the whole square of radius r around the pixel is set. Nothing outside the box round
+  // the set pixels can pass; a square that reaches past the picture does not pass either.
   function erodeBox(m, w, h, r) {
-    var I = integral(m, w, h), out = new Uint8Array(w * h), full = (2 * r + 1) * (2 * r + 1), x, y;
-    for (y = r; y < h - r; y++) {
-      for (x = r; x < w - r; x++) {
-        if (windowSum(I, w, x - r, y - r, x + r, y + r) === full) { out[y * w + x] = 1; }
+    var out = new Uint8Array(w * h), bb = bounds(m, w, h), x, y;
+    if (!bb) { return out; }
+    var ox = bb[0], oy = bb[1], bw = bb[2] - bb[0] + 1, bh = bb[3] - bb[1] + 1;
+    var I = integral(m, w, ox, oy, bw, bh), W = bw + 1, full = (2 * r + 1) * (2 * r + 1);
+    var ya = Math.max(r, oy), yb = Math.min(h - 1 - r, bb[3]), xa = Math.max(r, ox), xb = Math.min(w - 1 - r, bb[2]);
+    for (y = ya; y <= yb; y++) {
+      for (x = xa; x <= xb; x++) {
+        // The square must lie inside the box too, or it has an unset pixel in it.
+        var x0 = x - r - ox, y0 = y - r - oy, x1 = x + r - ox, y1 = y + r - oy;
+        if (x0 < 0 || y0 < 0 || x1 >= bw || y1 >= bh) { continue; }
+        if (I[(y1 + 1) * W + x1 + 1] - I[y0 * W + x1 + 1] - I[(y1 + 1) * W + x0] + I[y0 * W + x0] === full) { out[y * w + x] = 1; }
       }
     }
     return out;
@@ -76,10 +108,16 @@
 
   // Set where anything within the square of radius r is set.
   function dilateBox(m, w, h, r) {
-    var I = integral(m, w, h), out = new Uint8Array(w * h), x, y;
-    for (y = 0; y < h; y++) {
-      for (x = 0; x < w; x++) {
-        if (windowSum(I, w, Math.max(0, x - r), Math.max(0, y - r), Math.min(w - 1, x + r), Math.min(h - 1, y + r)) > 0) { out[y * w + x] = 1; }
+    var out = new Uint8Array(w * h), bb = bounds(m, w, h), x, y;
+    if (!bb) { return out; }
+    var ox = bb[0], oy = bb[1], bw = bb[2] - bb[0] + 1, bh = bb[3] - bb[1] + 1;
+    var I = integral(m, w, ox, oy, bw, bh), W = bw + 1;
+    var ya = Math.max(0, oy - r), yb = Math.min(h - 1, bb[3] + r), xa = Math.max(0, ox - r), xb = Math.min(w - 1, bb[2] + r);
+    for (y = ya; y <= yb; y++) {
+      var y0 = Math.max(0, y - r - oy), y1 = Math.min(bh - 1, y + r - oy);
+      for (x = xa; x <= xb; x++) {
+        var x0 = Math.max(0, x - r - ox), x1 = Math.min(bw - 1, x + r - ox);
+        if (I[(y1 + 1) * W + x1 + 1] - I[y0 * W + x1 + 1] - I[(y1 + 1) * W + x0] + I[y0 * W + x0] > 0) { out[y * w + x] = 1; }
       }
     }
     return out;
@@ -128,21 +166,26 @@
     return list;
   }
 
-  // Lettering and other marks inside the building are holes in the colour: fill them in.
+  // Lettering and other marks inside the building are holes in the colour: fill them in. Only the box
+  // round the shape (and a rim of one pixel) is looked at; what lies beyond it is all outside.
   function fillHoles(m, w, h) {
+    var bb = bounds(m, w, h), out = new Uint8Array(w * h);
+    if (!bb) { return out; }
+    var xa = Math.max(0, bb[0] - 1), xb = Math.min(w - 1, bb[2] + 1), ya = Math.max(0, bb[1] - 1), yb = Math.min(h - 1, bb[3] + 1);
     var outside = new Uint8Array(w * h), stack = [], x, y;
     function seed(i) { if (!m[i] && !outside[i]) { outside[i] = 1; stack.push(i); } }
-    for (x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
-    for (y = 0; y < h; y++) { seed(y * w); seed(y * w + w - 1); }
+    for (x = xa; x <= xb; x++) { seed(ya * w + x); seed(yb * w + x); }
+    for (y = ya; y <= yb; y++) { seed(y * w + xa); seed(y * w + xb); }
     while (stack.length) {
       var i = stack.pop(), px = i % w, py = (i - px) / w;
-      if (px > 0) { seed(i - 1); }
-      if (px < w - 1) { seed(i + 1); }
-      if (py > 0) { seed(i - w); }
-      if (py < h - 1) { seed(i + w); }
+      if (px > xa) { seed(i - 1); }
+      if (px < xb) { seed(i + 1); }
+      if (py > ya) { seed(i - w); }
+      if (py < yb) { seed(i + w); }
     }
-    var out = new Uint8Array(w * h);
-    for (var k = 0; k < out.length; k++) { out[k] = outside[k] ? 0 : 1; }
+    for (y = ya; y <= yb; y++) {
+      for (x = xa; x <= xb; x++) { var k = y * w + x; out[k] = outside[k] ? 0 : 1; }
+    }
     return out;
   }
 
@@ -271,28 +314,30 @@
     // next building (a link between two blocks) is where one building stops and the next begins, so the
     // highlight is cut off there, and it is not taken. Nor is anything written with another name.
     function withWays(M, x, y) {
-      var r2 = Math.max(2, parts.radius | 0), q;
+      var r2 = Math.max(2, parts.radius | 0), q, sp = span(M, w, h);
+      if (!sp) { return null; }
+      var lo = sp[0], hi = sp[1];     // everything below lives in these rows: nothing is set elsewhere
       var wide = dilateBox(erodeBox(M, w, h, r2), w, h, r2);
-      for (q = 0; q < wide.length; q++) { wide[q] = wide[q] & M[q]; }
+      for (q = lo; q < hi; q++) { wide[q] = wide[q] & M[q]; }
       var inside = nearestSet(wide, w, h, x, y, opts.reach || 24);
       if (inside < 0) { return null; }
       var B = component(wide, w, h, inside), bArea = 0, other = new Uint8Array(M.length), thin = new Uint8Array(M.length);
-      for (q = 0; q < B.length; q++) { bArea += B[q]; other[q] = wide[q] & (B[q] ? 0 : 1); }
-      for (q = 0; q < M.length; q++) { thin[q] = (M[q] && !wide[q]) ? 1 : 0; }
+      for (q = lo; q < hi; q++) { bArea += B[q]; other[q] = wide[q] & (B[q] ? 0 : 1); }
+      for (q = lo; q < hi; q++) { thin[q] = (M[q] && !wide[q]) ? 1 : 0; }
       // What is not wide is of two kinds: the thin edge that cutting the corners of a curved or
       // irregular building leaves (it belongs to the building), and real narrow ways (about 2 m wide
       // or more). A second, smaller cut tells them apart.
       var rs = Math.max(1, parts.sliver | 0);
       var ways = dilateBox(erodeBox(thin, w, h, rs), w, h, rs);
-      for (q = 0; q < ways.length; q++) { ways[q] = ways[q] & thin[q]; }
+      for (q = lo; q < hi; q++) { ways[q] = ways[q] & thin[q]; }
       ways = dilateWithin(ways, w, h, thin);
       var edge = new Uint8Array(M.length);
-      for (q = 0; q < M.length; q++) { edge[q] = (thin[q] && !ways[q]) ? 1 : 0; }
+      for (q = lo; q < hi; q++) { edge[q] = (thin[q] && !ways[q]) ? 1 : 0; }
       var touch = dilateBox(B, w, h, 2), toOther = dilateBox(other, w, h, 3), out = new Uint8Array(B), seen = new Uint8Array(M.length);
       var cap = Math.min(parts.cap || 1e9, bArea * (parts.share || 1)), kinds = [edge, ways], kk;
       for (kk = 0; kk < kinds.length; kk++) {
         var kind = kinds[kk];
-        for (q = 0; q < kind.length; q++) {
+        for (q = lo; q < hi; q++) {
           if (!kind[q] || !touch[q] || seen[q]) { continue; }
           var list = flood(kind, w, h, q, seen), a2, leadsOn = false;
           if (list.length > cap) { continue; }
@@ -310,7 +355,10 @@
       var start = nearestSet(core, w, h, x, y, opts.reach || 24);
       if (start < 0) { return null; }
       var c = component(core, w, h, start);
-      if (used) { for (var u = 0; u < c.length; u++) { used[u] = used[u] | c[u]; } }
+      if (used) {
+        var cs = span(c, w, h);
+        if (cs) { for (var u = cs[0]; u < cs[1]; u++) { used[u] = used[u] | c[u]; } }
+      }
       c = dilateWithin(c, w, h, mask);
       c = fillHoles(c, w, h);
       if (parts) {
