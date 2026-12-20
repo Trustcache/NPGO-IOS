@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>XPC!</string>
 	<key>CFBundleShortVersionString</key>
-	<string>4.4.13</string>
+	<string>4.4.14</string>
 	<key>CFBundleVersion</key>
-	<string>17040397</string>
+	<string>17040398</string>
 	<key>NSExtension</key>
 	<dict>
 		<key>NSExtensionPointIdentifier</key>

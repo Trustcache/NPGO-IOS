@@ -66,7 +66,7 @@ pub fn is_native_screen(screen: &Screen) -> bool {
 
 /// The screens UIKit draws when the native stack is there.
 fn is_native_kind(screen: &Screen) -> bool {
-    matches!(screen, Screen::Settings | Screen::Colors | Screen::Map)
+    matches!(screen, Screen::Settings | Screen::Colors | Screen::Map | Screen::Cca)
         || crate::native_info::is_info_screen(screen)
         || crate::native_notifications::is_sheet_screen(screen)
 }
@@ -154,6 +154,7 @@ pub fn snapshot(state: &AppState) -> String {
         "screen": match state.screen() {
             Screen::Colors => "colors",
             Screen::Map => "map",
+            Screen::Cca => "cca",
             other => crate::native_info::screen_name(other).unwrap_or("settings"),
         },
         "page": crate::native_info::page(state, state.screen()),
@@ -484,7 +485,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.4.13");
+        assert_eq!(display_version(), "4.4.14");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -608,6 +609,22 @@ mod tests {
         assert_eq!(is_native_screen(state.screen()), apprewrite_platform::HAS_NATIVE_NAV);
         apply_event(&mut state, "closed", "");
         assert_eq!(state.screen(), &Screen::More, "leaving the map goes back to More");
+    }
+
+    #[test]
+    fn cca_points_is_a_native_page_opened_from_more() {
+        let mut state = state();
+        state.set_screen_fixture(Screen::More);
+        state.navigate(Screen::Cca);
+        assert_eq!(is_native_screen(&Screen::Cca), apprewrite_platform::HAS_NATIVE_NAV);
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        assert_eq!(value["screen"], "cca");
+        assert_eq!(Screen::Cca.title(), "CCA Points");
+        // Swiping back out of it goes to More again.
+        apply_event(&mut state, "closed", "");
+        if apprewrite_platform::HAS_NATIVE_NAV {
+            assert_eq!(state.screen(), &Screen::More);
+        }
     }
 
     #[test]

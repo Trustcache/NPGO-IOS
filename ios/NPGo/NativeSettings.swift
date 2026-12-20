@@ -144,6 +144,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     private var developerController: SettingsViewController?
     private var mapController: CampusMapViewController?
     private var infoController: InfoPageViewController?
+    private var ccaController: CcaPointsViewController?
     private var values = NativeSettingsValues(json: "{}")
     private(set) var theme = NativeSettingsTheme.fallback
     /// The page Rust last said is showing ("settings" or "colors").
@@ -176,6 +177,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         themesController?.applyStyle()
         mapController?.applyStyle()
         infoController?.applyStyle()
+        ccaController?.applyStyle()
     }
 
     func open(json: String) {
@@ -268,10 +270,12 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
     private func presentPage(on nav: UINavigationController, placeholder: UIViewController, screen: String) {
         let wantsInfo = screen == "exams" || screen == "balance"
         let wantsMap = screen == "map"
+        let wantsCca = screen == "cca"
         let wantsThemes = screen == "colors"
         let info: InfoPageViewController? = wantsInfo ? InfoPageViewController(screen: screen, values: values) : nil
-        let settings: SettingsViewController? = (wantsMap || wantsInfo) ? nil : SettingsViewController(values: values)
+        let settings: SettingsViewController? = (wantsMap || wantsInfo || wantsCca) ? nil : SettingsViewController(values: values)
         let map: CampusMapViewController? = wantsMap ? CampusMapViewController() : nil
+        let cca: CcaPointsViewController? = wantsCca ? CcaPointsViewController() : nil
         // A class's Location row sends the map straight to that place; the destination is used once.
         let destination = values.string("map_destination")
         if wantsMap, !destination.isEmpty {
@@ -281,7 +285,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         settingsController = settings
         mapController = map
         infoController = info
-        reportedScreen = wantsInfo ? screen : (wantsMap ? "map" : (wantsThemes ? "colors" : "settings"))
+        ccaController = cca
+        reportedScreen = wantsInfo ? screen : (wantsMap ? "map" : (wantsCca ? "cca" : (wantsThemes ? "colors" : "settings")))
         // UIKit only animates a push once the navigation controller is on screen, which takes a
         // moment after it is added: pushing at once would just appear. The page underneath shows
         // meanwhile.
@@ -295,6 +300,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
                 nav.pushViewController(info, animated: true)
             } else if let map {
                 nav.pushViewController(map, animated: true)
+            } else if let cca {
+                nav.pushViewController(cca, animated: true)
             } else if let settings {
                 if wantsThemes {
                     nav.setViewControllers([placeholder, settings], animated: false)
@@ -474,6 +481,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         themesController = nil
         mapController = nil
         infoController = nil
+        ccaController = nil
         // Whatever UIKit switched off for its transition, the app must answer touches again.
         host?.isUserInteractionEnabled = true
         host?.window?.isUserInteractionEnabled = true
@@ -528,6 +536,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         if let page = settingsController {
             front = page
         } else if let page = mapController {
+            front = page
+        } else if let page = ccaController {
             front = page
         } else {
             front = infoController
@@ -608,6 +618,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
             screen = "settings"
         } else if viewController === mapController {
             screen = "map"
+        } else if viewController === ccaController {
+            screen = "cca"
         } else if let info = viewController as? InfoPageViewController {
             screen = info.screen
         } else {

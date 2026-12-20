@@ -35,7 +35,6 @@ pub fn ui(
             title: "Exam Results",
             badge: 0,
             target: Screen::Exams,
-            link: None,
         },
         FeatureRow {
             symbol: "creditcard.fill",
@@ -44,17 +43,14 @@ pub fn ui(
             title: "Outstanding Balance",
             badge: 0,
             target: Screen::Balance,
-            link: None,
         },
-        // CCA points live in NPal Student (the school's portal). It opens inside the app on iPhone.
         FeatureRow {
             symbol: "medal.fill",
             fallback: Icon::Info,
             tint: Color32::from_rgb(255, 149, 0),
             title: "CCA Points",
             badge: 0,
-            target: Screen::More,
-            link: Some(CCA_URL),
+            target: Screen::Cca,
         },
         FeatureRow {
             symbol: "gearshape.fill",
@@ -63,7 +59,6 @@ pub fn ui(
             title: "Settings",
             badge: 0,
             target: Screen::Settings,
-            link: None,
         },
     ];
     // On iPhone the Campus Map opens from the map button on Home (and from a class's place), and its
@@ -78,7 +73,6 @@ pub fn ui(
                 title: "Campus Map",
                 badge: 0,
                 target: Screen::Map,
-                link: None,
             },
         );
     }
@@ -92,16 +86,10 @@ pub fn ui(
             title: "Diagnostics & RE facts",
             badge: 0,
             target: Screen::Diagnostics,
-            link: None,
         });
     }
     if let Some(index) = grouped_list(ui, &features) {
-        match features[index].link {
-            Some(url) => {
-                let _ = apprewrite_platform::open_url(url);
-            }
-            None => next = Some(features[index].target.clone()),
-        }
+        next = Some(features[index].target.clone());
     }
 
     section_label(ui, "EXPERIMENTAL");
@@ -112,7 +100,6 @@ pub fn ui(
         title: "Medical Certificates",
         badge: 0,
         target: Screen::McList,
-        link: None,
     }];
     if let Some(index) = grouped_list(ui, &experimental) {
         next = Some(experimental[index].target.clone());
@@ -350,12 +337,7 @@ struct FeatureRow {
     title: &'static str,
     badge: usize,
     target: Screen,
-    /// A web address the row opens (in the app on iPhone) instead of going to `target`.
-    link: Option<&'static str>,
 }
-
-/// NPal Student's "Inquire CCA Records" (Student Development).
-const CCA_URL: &str = "https://npalstudent.np.edu.sg/psc/student/EMPLOYEE/SA/c/NUI_FRAMEWORK.PT_AGSTARTPAGE_NUI.GBL?CONTEXTIDPARAMS=TEMPLATE_ID%3aPTPPNONOPT&scname=ADMN_STUDENT_DEVELOPMENT&PTPPB_GROUPLET_ID=Z_STUD_DEV&CRefName=ADMN_NAVCOLL_3&AJAXTRANSFER=Y";
 
 const ROW_HEIGHT: f32 = 52.0;
 const TILE: f32 = 30.0;

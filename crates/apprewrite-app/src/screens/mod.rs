@@ -55,6 +55,7 @@ pub(crate) fn default_ui(
         | Screen::Map
         | Screen::Exams
         | Screen::Balance
+        | Screen::Cca
         | Screen::Notifications
         | Screen::NotificationDetail(_)
             if crate::native_settings::is_native_screen(state.screen()) =>
@@ -93,6 +94,8 @@ pub(crate) fn default_ui(
         Screen::NotificationDetail(id) => notifications::detail(ui, state, id),
         Screen::Exams => exams::ui(ui, state),
         Screen::Balance => balance::ui(ui, state),
+        // CCA Points is drawn by UIKit on iPhone only; elsewhere More stays.
+        Screen::Cca => more::ui(ui, state, barcode),
         Screen::McList => mc::list(ui, state),
         Screen::McDetail => mc::detail(ui, state),
         Screen::McSubmit => mc::submit(ui, state),

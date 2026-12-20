@@ -13,6 +13,8 @@ pub enum Screen {
     NotificationDetail(i64),
     Exams,
     Balance,
+    /// CCA points from NPal Student (a native page on iPhone, see `native_settings`).
+    Cca,
     McList,
     McDetail,
     McSubmit,
@@ -39,6 +41,7 @@ impl Screen {
             Self::NotificationDetail(_) => "Notification",
             Self::Exams => "Exam Results",
             Self::Balance => "Outstanding Balance",
+            Self::Cca => "CCA Points",
             Self::McList => "Medical Certificates",
             Self::McDetail => "Medical Certificate Details",
             Self::McSubmit => "Submit medical certificate",
