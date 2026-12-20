@@ -515,10 +515,38 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         + "&PTPPB_GROUPLET_ID=Z_STUD_DEV&CRefName=ADMN_NAVCOLL_3&AJAXTRANSFER=Y")!
     private static let npalHost = "npalstudent.np.edu.sg"
     /// Microsoft's "Stay signed in?" question: yes, so the sign-in lasts.
-    private static let staySignedIn = """
-    (function(){var d=document.getElementById('KmsiDescription'),b=document.getElementById('idSIButton9');\
-    if(d&&b){b.click();return 1;}return 0;})()
-    """
+    /// Runs on every tick while Microsoft's pages show. Answers "Stay signed in?" with Yes. Passkeys
+    /// cannot work in an app's own web view (iOS only allows them for apps tied to the site's
+    /// domain), so the passkey page is skipped: "Sign in another way", then "Use my password".
+    private static let staySignedIn = #"""
+    (function () {
+      function clean(s) { return String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim(); }
+      var d = document.getElementById('KmsiDescription'), b = document.getElementById('idSIButton9');
+      if (d && b) { b.click(); return 1; }
+      window.__npTries = (window.__npTries || 0) + 1;
+      if (window.__npTries > 12 || !document.body) { return 0; }
+      var body = clean(document.body.innerText);
+      function press(re) {
+        var els = document.querySelectorAll('[role=button],[role=link],button,a,div,span,input[type=button]');
+        var hit = null;
+        for (var i = 0; i < els.length; i++) {
+          var e = els[i], t = clean(e.innerText || e.value);
+          if (re.test(t) && (!hit || t.length <= clean(hit.innerText || hit.value).length)) { hit = e; }
+        }
+        if (!hit) { return false; }
+        var t = hit.closest ? hit.closest('[role=button],[role=link],button,a,input') : null;
+        (t || hit).click();
+        return true;
+      }
+      if (/choose a way to sign in/i.test(body) && press(/^use my password$/i)) { return 2; }
+      if (/face, fingerprint, pin or security key/i.test(body)) {
+        var other = document.getElementById('signInAnotherWay');
+        if (other) { other.click(); return 3; }
+        if (press(/^sign in another way$/i)) { return 3; }
+      }
+      return 0;
+    })()
+    """#
 
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private let refresh = UIRefreshControl()
