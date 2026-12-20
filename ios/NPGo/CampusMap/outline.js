@@ -265,11 +265,11 @@
       }
       return false;
     }
-    // A building with the narrow ways that lead out of it. The buildings are the wide parts (what is
-    // left after cutting away everything narrower than about 7 m); a narrow yellow way (a covered
-    // link, a lift lobby shared with the next block) belongs to the building it touches, so it is
-    // taken with it, but another wide part (the next building) is not, nor anything that is written
-    // with its name.
+    // A building with the narrow ways of its own. The buildings are the wide parts (what is left after
+    // cutting away everything narrower than about 7 m). A narrow yellow way that ends at this building
+    // (a covered link, a lift lobby, a side passage) is part of it; a narrow way that leads on to the
+    // next building (a link between two blocks) is where one building stops and the next begins, so the
+    // highlight is cut off there, and it is not taken. Nor is anything written with another name.
     function withWays(M, x, y) {
       var r2 = Math.max(2, parts.radius | 0), q;
       var wide = dilateBox(erodeBox(M, w, h, r2), w, h, r2);
@@ -278,18 +278,31 @@
       if (inside < 0) { return null; }
       var B = component(wide, w, h, inside), bArea = 0, other = new Uint8Array(M.length), thin = new Uint8Array(M.length);
       for (q = 0; q < B.length; q++) { bArea += B[q]; other[q] = wide[q] & (B[q] ? 0 : 1); }
-      var keep = dilateBox(other, w, h, 2);
-      for (q = 0; q < M.length; q++) { thin[q] = (M[q] && !wide[q] && !keep[q]) ? 1 : 0; }
-      var touch = dilateBox(B, w, h, 2), out = new Uint8Array(B), seen = new Uint8Array(M.length);
-      var cap = Math.min(parts.cap || 1e9, bArea * (parts.share || 0.5));
-      for (q = 0; q < thin.length; q++) {
-        if (!thin[q] || !touch[q] || seen[q]) { continue; }
-        var list = flood(thin, w, h, q, seen);
-        if (list.length > cap) { continue; }
-        var m = new Uint8Array(M.length), a2;
-        for (a2 = 0; a2 < list.length; a2++) { m[list[a2]] = 1; }
-        if (labelledShape(m)) { continue; }
-        for (a2 = 0; a2 < list.length; a2++) { out[list[a2]] = 1; }
+      for (q = 0; q < M.length; q++) { thin[q] = (M[q] && !wide[q]) ? 1 : 0; }
+      // What is not wide is of two kinds: the thin edge that cutting the corners of a curved or
+      // irregular building leaves (it belongs to the building), and real narrow ways (about 2 m wide
+      // or more). A second, smaller cut tells them apart.
+      var rs = Math.max(1, parts.sliver | 0);
+      var ways = dilateBox(erodeBox(thin, w, h, rs), w, h, rs);
+      for (q = 0; q < ways.length; q++) { ways[q] = ways[q] & thin[q]; }
+      ways = dilateWithin(ways, w, h, thin);
+      var edge = new Uint8Array(M.length);
+      for (q = 0; q < M.length; q++) { edge[q] = (thin[q] && !ways[q]) ? 1 : 0; }
+      var touch = dilateBox(B, w, h, 2), toOther = dilateBox(other, w, h, 3), out = new Uint8Array(B), seen = new Uint8Array(M.length);
+      var cap = Math.min(parts.cap || 1e9, bArea * (parts.share || 1)), kinds = [edge, ways], kk;
+      for (kk = 0; kk < kinds.length; kk++) {
+        var kind = kinds[kk];
+        for (q = 0; q < kind.length; q++) {
+          if (!kind[q] || !touch[q] || seen[q]) { continue; }
+          var list = flood(kind, w, h, q, seen), a2, leadsOn = false;
+          if (list.length > cap) { continue; }
+          for (a2 = 0; a2 < list.length; a2++) { if (toOther[list[a2]]) { leadsOn = true; break; } }
+          if (leadsOn) { continue; }
+          var m = new Uint8Array(M.length);
+          for (a2 = 0; a2 < list.length; a2++) { m[list[a2]] = 1; }
+          if (labelledShape(m)) { continue; }
+          for (a2 = 0; a2 < list.length; a2++) { out[list[a2]] = 1; }
+        }
       }
       return fillHoles(out, w, h);
     }

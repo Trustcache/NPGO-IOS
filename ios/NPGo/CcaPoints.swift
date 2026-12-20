@@ -618,6 +618,40 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     if(d&&b){b.click();return 1;}return 0;})()
     """
 
+    /// On Microsoft's passkey page: "Sign in another way", and on the list of ways: "Use my password".
+    /// A passkey cannot run in an app's own web view, so this moves past it. Each page is moved on once;
+    /// it answers 2 (chose the password) or 3 (opened the list of ways), 0 when it did nothing.
+    private static let skipPasskey = #"""
+    (function () {
+      function clean(s) { return String(s === undefined || s === null ? '' : s).replace(/\s+/g, ' ').trim(); }
+      if (window.__npMoved || !document.body) { return 0; }
+      var body = clean(document.body.innerText);
+      if (/enter password|forgot my password/i.test(body) && document.querySelector('input[type=password]')) { return 0; }
+      function press(re) {
+        var els = document.querySelectorAll('[role=button],[role=link],button,a,div,span,input[type=button]');
+        var hit = null;
+        for (var i = 0; i < els.length; i++) {
+          var e = els[i], t = clean(e.innerText || e.value);
+          if (re.test(t) && (!hit || t.length <= clean(hit.innerText || hit.value).length)) { hit = e; }
+        }
+        if (!hit) { return false; }
+        var t2 = hit.closest ? hit.closest('[role=button],[role=link],button,a,input') : null;
+        (t2 || hit).click();
+        return true;
+      }
+      if (/choose a way to sign in/i.test(body)) {
+        if (press(/^use my password$/i)) { window.__npMoved = true; return 2; }
+        return 0;
+      }
+      if (/face, fingerprint, pin or security key/i.test(body)) {
+        var other = document.getElementById('signInAnotherWay');
+        if (other) { window.__npMoved = true; other.click(); return 3; }
+        if (press(/^sign in another way$/i)) { window.__npMoved = true; return 3; }
+      }
+      return 0;
+    })()
+    """#
+
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     private let refresh = UIRefreshControl()
     private var webView: WKWebView?
@@ -652,12 +686,13 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private var lastHost = ""
     private var lastAnswer = ""
     private let reasonLabel = UILabel()
-    // Shown above the school's sign-in page: passkeys cannot run inside an app's web view (iOS only
-    // lets Safari do that), so the person is told what works here and can open the portal in Safari.
-    private let signInBar = UIStackView()
-    private let signInHint = UILabel()
+    // Over the school's sign-in page: passkeys cannot run inside an app's web view (iOS only lets
+    // Safari do that), so a small button opens the portal in a Safari sheet to use one there.
     private let passkeyButton = UIButton(type: .system)
     private var showingSafari = false
+    /// How many times the sign-in page was moved on by itself (past the passkey page); capped so a
+    /// page that keeps coming back can never make it loop.
+    private var autoSteps = 0
 
     init() {
         super.init(nibName: nil, bundle: nil)
@@ -747,27 +782,19 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             statusStack.trailingAnchor.constraint(lessThanOrEqualTo: view.trailingAnchor, constant: -32),
         ])
 
-        signInHint.text = "Passkeys can't run inside the app. Tap \"Sign in another way\" and approve in Microsoft Authenticator, then choose Yes on \"Stay signed in?\"."
-        signInHint.font = .systemFont(ofSize: 13)
-        signInHint.textColor = .secondaryLabel
-        signInHint.numberOfLines = 0
-        passkeyButton.setTitle("Use my passkey in Safari (view only)", for: .normal)
-        passkeyButton.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-        passkeyButton.contentHorizontalAlignment = .leading
+        passkeyButton.setTitle(" Passkey in Safari", for: .normal)
+        passkeyButton.setImage(UIImage(systemName: "key.fill"), for: .normal)
+        passkeyButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .semibold)
+        passkeyButton.contentEdgeInsets = UIEdgeInsets(top: 7, left: 12, bottom: 7, right: 12)
+        passkeyButton.layer.cornerRadius = 16
+        passkeyButton.clipsToBounds = true
         passkeyButton.addTarget(self, action: #selector(openInSafari), for: .touchUpInside)
-        signInBar.axis = .vertical
-        signInBar.spacing = 6
-        signInBar.isLayoutMarginsRelativeArrangement = true
-        signInBar.layoutMargins = UIEdgeInsets(top: 8, left: 20, bottom: 10, right: 20)
-        signInBar.addArrangedSubview(signInHint)
-        signInBar.addArrangedSubview(passkeyButton)
-        signInBar.translatesAutoresizingMaskIntoConstraints = false
-        signInBar.isHidden = true
-        view.addSubview(signInBar)
+        passkeyButton.translatesAutoresizingMaskIntoConstraints = false
+        passkeyButton.isHidden = true
+        view.addSubview(passkeyButton)
         NSLayoutConstraint.activate([
-            signInBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            signInBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            signInBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            passkeyButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -16),
+            passkeyButton.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
         ])
 
         if let saved = CcaCache.load() {
@@ -817,7 +844,9 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         )
         segments.setTitleTextAttributes([.foregroundColor: UIColor.label], for: .normal)
         retryButton.tintColor = theme.primary
-        passkeyButton.tintColor = theme.primary
+        passkeyButton.backgroundColor = theme.primary
+        passkeyButton.tintColor = ccaInk(on: theme.primary)
+        passkeyButton.setTitleColor(ccaInk(on: theme.primary), for: .normal)
         tableView.reloadData()
     }
 
@@ -895,13 +924,14 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         reload()
     }
 
-    /// Passkeys work in Safari's own view (not in this app's web view), and "Done" comes back here.
+    /// Passkeys work in Safari's own view (not in this app's web view); it opens as a sheet over this page.
     /// The sign-in made there stays in Safari: the app cannot read it, so it is for looking at the
     /// portal, while the list in the app needs a sign-in made in the web view above.
     @objc private func openInSafari() {
         dismissKeyboard()
         let safari = SFSafariViewController(url: CcaPointsViewController.pageURL)
         safari.delegate = self
+        safari.modalPresentationStyle = .pageSheet
         showingSafari = true
         present(safari, animated: true)
     }
@@ -1015,12 +1045,13 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         NSLayoutConstraint.activate([
             web.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             web.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            web.topAnchor.constraint(equalTo: signInBar.bottomAnchor),
+            web.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             web.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
         webView = web
         hideWebView()
         onNpalSince = nil
+        autoSteps = 0
         retargeted = false
         lastHost = ""
         lastAnswer = ""
@@ -1045,7 +1076,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     }
 
     private func removeWebView() {
-        signInBar.isHidden = true
+        passkeyButton.isHidden = true
         dismissKeyboard()
         webView?.stopLoading()
         webView?.navigationDelegate = nil
@@ -1054,7 +1085,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     }
 
     private func hideWebView() {
-        signInBar.isHidden = true
+        passkeyButton.isHidden = true
         dismissKeyboard()
         webView?.alpha = 0.01
         webView?.isUserInteractionEnabled = false
@@ -1063,8 +1094,8 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
     private func showWebView() {
         guard let web = webView else { return }
         view.bringSubviewToFront(web)
-        view.bringSubviewToFront(signInBar)
-        signInBar.isHidden = false
+        view.bringSubviewToFront(passkeyButton)
+        passkeyButton.isHidden = false
         web.alpha = 1
         web.isUserInteractionEnabled = true
     }
@@ -1117,6 +1148,11 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
             showWebView()
             startedAt = Date()
             web.evaluateJavaScript(CcaPointsViewController.staySignedIn, completionHandler: nil)
+            if autoSteps < 4 {
+                web.evaluateJavaScript(CcaPointsViewController.skipPasskey) { [weak self] result, _ in
+                    if let step = result as? Int, step >= 2 { self?.autoSteps += 1 }
+                }
+            }
             return
         }
         if onNpalSince == nil { onNpalSince = Date() }

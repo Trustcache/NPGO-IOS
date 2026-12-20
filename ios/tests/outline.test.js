@@ -226,32 +226,55 @@ function bounds(ring) {
   assert(bounds(small.ring).x1 >= 388, 'without the limits it does chain (what the limits are for)');
 }
 
-// ---- A building and its narrow ways (Blk 68 and Blk 58 share a covered link) ----
+// ---- A building and its narrow ways (Blk 68 and Blk 58 are joined by a narrow link) ----
 {
   const d = blank();
   building(d, 40, 150, 160, 270);               // the building (120 x 120)
   building(d, 220, 120, 390, 300);              // the next building, with its number written on it
-  paint(d, 156, 198, 224, 222, FILL);           // a narrow way between them (24 px wide, joined to both)
+  paint(d, 156, 198, 224, 222, FILL);           // a narrow link between them (24 px wide, joined to both)
+  paint(d, 60, 266, 84, 296, FILL);             // a narrow side passage that goes nowhere else (24 px wide, 30 long)
   text(d, 80, 200, 40, 8); text(d, 300, 200, 40, 8);
   const foreign = [[320, 204]];
   const oldWay = O.trace(d, W, H, [100, 204], { reach: 24, open: 3 });
-  assert(bounds(oldWay.ring).x1 >= 388, 'before: the way is wide enough that both buildings are one shape');
-  const parts = { radius: 12, cap: 6000 };
+  assert(bounds(oldWay.ring).x1 >= 388, 'before: the link is wide enough that both buildings are one shape');
+  const parts = { radius: 12, cap: 6000, sliver: 3 };
   const mine = O.trace(d, W, H, [100, 204], { reach: 24, open: 3, parts: parts, foreign: foreign });
   const mb = bounds(mine.ring);
-  assert(mb.x0 <= 42 && mb.x1 >= 200 && mb.x1 <= 224, 'the building and its way, not the next building: ' + JSON.stringify(mb));
+  assert(mb.x0 <= 42 && mb.x1 <= 164, 'cut off where the link begins: ' + JSON.stringify(mb));
+  assert(mb.y1 >= 294, 'its own side passage is part of it: ' + JSON.stringify(mb));
   const theirs = O.trace(d, W, H, [300, 230], { reach: 24, open: 3, parts: parts, foreign: [[100, 204]] });
   const tb = bounds(theirs.ring);
-  assert(tb.x1 >= 388 && tb.x0 >= 156 && tb.x0 <= 164, 'the next building takes the shared way too, and not the building at the other end: ' + JSON.stringify(tb));
-  // a way that is too big to be a way is not taken
-  const small = O.trace(d, W, H, [100, 204], { reach: 24, open: 3, parts: { radius: 12, cap: 500 }, foreign: foreign });
-  assert(bounds(small.ring).x1 <= 164, 'a long way over the cap stays out: ' + JSON.stringify(bounds(small.ring)));
+  assert(tb.x1 >= 388 && tb.x0 >= 214 && tb.x0 <= 224, 'the next building is cut off at the link from its side: ' + JSON.stringify(tb));
+  // a passage that is too big to be one is not taken
+  const small = O.trace(d, W, H, [100, 204], { reach: 24, open: 3, parts: { radius: 12, cap: 500, sliver: 3 }, foreign: foreign });
+  assert(bounds(small.ring).y1 <= 272, 'a passage over the cap stays out: ' + JSON.stringify(bounds(small.ring)));
   // a building too narrow to have a wide part keeps the old way of cutting
   const thinD = blank();
   building(thinD, 100, 200, 300, 222);
   text(thinD, 180, 208, 20, 6);
-  const t = O.trace(thinD, W, H, [200, 211], { reach: 24, open: 2, parts: { radius: 12, cap: 6000 } });
+  const t = O.trace(thinD, W, H, [200, 211], { reach: 24, open: 2, parts: { radius: 12, cap: 6000, sliver: 3 } });
   assert(t && bounds(t.ring).x1 >= 298, 'a thin building is still a building');
+}
+
+// ---- A round building (the Convention Centre) keeps its whole shape when it is cut off at a narrow link ----
+{
+  const d = blank();
+  const cx = 130, cy = 300, R = 100;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const dd = Math.hypot(x - cx, y - cy);
+    const p = (y * W + x) * 4;
+    if (dd <= R) { d[p] = STROKE[0]; d[p + 1] = STROKE[1]; d[p + 2] = STROKE[2]; }
+    if (dd <= R - 2) { d[p] = FILL[0]; d[p + 1] = FILL[1]; d[p + 2] = FILL[2]; }
+  }
+  building(d, 20, 20, 390, 100);                        // the next building, wide, with its number
+  paint(d, 200, 90, 228, 232, FILL);                    // a narrow link up to it (28 px wide)
+  text(d, 110, 300, 40, 8); text(d, 250, 55, 40, 8);
+  const r = O.trace(d, W, H, [130, 300], { reach: 24, open: 3, parts: { radius: 12, cap: 6000, sliver: 3 }, foreign: [[270, 59]] });
+  const b = bounds(r.ring);
+  const disc = Math.PI * (R - 2) * (R - 2);
+  assert(r.area > disc * 0.97 && r.area < disc * 1.06, 'the whole disc, rim included: ' + r.area + ' of ' + Math.round(disc));
+  assert(b.y0 >= 198 && b.y0 <= 204, 'cut off at the link, not into it: ' + JSON.stringify(b));
+  assert(b.y1 >= 396, 'the bottom of the disc is there: ' + JSON.stringify(b));
 }
 
 console.log('outline ok');

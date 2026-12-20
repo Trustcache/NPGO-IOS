@@ -490,9 +490,9 @@
     });
     // Only what touches it (a hair-line away), only parts smaller than the building, nothing beyond.
     return { join: Math.max(2, Math.round(1.0 / mPerPx)), foreign: foreign, rounds: 1, growth: 2.2, maxPiece: 1.3, minPiece: Math.round(12 / (mPerPx * mPerPx)),
-      // The narrow yellow ways (covered links, a lift shared by two blocks) belong to the building they
-      // touch: buildings are the parts wider than about 7 m, and a way of up to 450 m2 goes with them.
-      parts: { radius: Math.max(3, Math.round(3.5 / mPerPx)), cap: Math.round(450 / (mPerPx * mPerPx)), share: 1 } };
+      // Buildings are the parts wider than about 7 m. A narrow yellow way that ends at a building is part of
+      // it (up to 450 m2); a narrow link that leads on to the next building is where the highlight stops.
+      parts: { radius: Math.max(3, Math.round(3.5 / mPerPx)), sliver: Math.max(1, Math.round(1.0 / mPerPx)), cap: Math.round(450 / (mPerPx * mPerPx)), share: 1 } };
   }
 
   // Draws the building; true if there was one.
