@@ -485,7 +485,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.5.3");
+        assert_eq!(display_version(), "4.5.4");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");

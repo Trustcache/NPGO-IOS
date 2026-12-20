@@ -201,11 +201,29 @@ function bounds(ring) {
   assert(ab.y1 <= 282, 'not the shape far away');
   assert(all.ring.length <= 12, 'one clean shape: ' + all.ring.length);
   // Without anything marked as another building's, the one above joins too.
-  const open = O.trace(d, W, H, [160, 244], Object.assign({}, opts, { merge: { join: 3, foreign: [] } }));
+  const open = O.trace(d, W, H, [160, 244], Object.assign({}, opts, { merge: { join: 3, foreign: [], growth: 5, maxPiece: 2 } }));
   assert(bounds(open.ring).y0 <= 102, 'unmarked neighbours join');
   // Growth is limited: a neighbour that would more than double the area stays out.
   const capped = O.trace(d, W, H, [160, 244], Object.assign({}, opts, { merge: { join: 3, foreign: [[170, 144]], growth: 1.2 } }));
   assert.strictEqual(capped.area, one.area, 'growth capped');
+}
+
+// ---- Not a bigger building, not a chain: the Convention Centre must not take Blk 58 ----
+{
+  const d = blank();
+  building(d, 150, 200, 230, 260);          // the building (small)
+  building(d, 232, 200, 250, 260);          // a short connector, no writing
+  building(d, 252, 60, 390, 262);           // a much bigger building beyond the connector (its number is not read)
+  building(d, 150, 140, 230, 198);          // a part of similar size above, no writing
+  text(d, 170, 230, 30, 8);
+  const merge = { join: 3, foreign: [], growth: 2.2, maxPiece: 1.3 };
+  const r = O.trace(d, W, H, [180, 234], { reach: 24, open: 2, merge: merge });
+  const b = bounds(r.ring);
+  assert(b.x1 <= 252, 'the big building beyond the connector stays out: ' + JSON.stringify(b));
+  assert(b.y0 <= 142, 'the part of its own size joins: ' + JSON.stringify(b));
+  // The connector next to it is part of the walk, and nothing is chained past it (one round).
+  const small = O.trace(d, W, H, [180, 234], { reach: 24, open: 2, merge: Object.assign({}, merge, { maxPiece: 99, growth: 99, rounds: 3 }) });
+  assert(bounds(small.ring).x1 >= 388, 'without the limits it does chain (what the limits are for)');
 }
 
 console.log('outline ok');

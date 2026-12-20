@@ -298,7 +298,7 @@
     // carry the name of another building ("Blk 71"), stay out; the rest are part of it.
     if (opts.merge) {
       var mg = opts.merge, jn = Math.max(1, mg.join | 0), grown = new Uint8Array(comp), total = baseArea, round, fl;
-      var limit = Math.min(opts.maxArea || 1e9, baseArea * (mg.growth || 4));
+      var limit = Math.min(opts.maxArea || 1e9, baseArea * (mg.growth || 2.2)), pieceLimit = baseArea * (mg.maxPiece || 1.3);
       function labelled(shape) {          // does the shape carry the writing of another building?
         for (fl = 0; fl < (mg.foreign || []).length; fl++) {
           var fx = Math.round(mg.foreign[fl][0]), fy = Math.round(mg.foreign[fl][1]), dx, dy;
@@ -312,7 +312,7 @@
         return false;
       }
       var changed = false;
-      for (round = 0; round < (mg.rounds || 2); round++) {
+      for (round = 0; round < (mg.rounds || 1); round++) {
         var zone = dilateBox(grown, w, h, 2 * jn + 2), taken = 0, any = false, tries = 0;
         for (k = 0; k < core.length && tries < 16; k++) {
           if (!core[k] || used[k] || !zone[k]) { continue; }
@@ -323,7 +323,8 @@
           for (a = 0; a < piece.length; a++) { pm[piece[a]] = 1; }
           var shape = fillHoles(dilateWithin(pm, w, h, mask), w, h), sa = 0;
           for (a = 0; a < shape.length; a++) { sa += shape[a]; }
-          if (labelled(shape) || total + sa > limit) { continue; }
+          // A part of the building, not a bigger building beside it.
+          if (labelled(shape) || sa > pieceLimit || total + sa > limit) { continue; }
           for (a = 0; a < shape.length; a++) { grown[a] = grown[a] | shape[a]; }
           total += sa; any = true; changed = true;
           if (++taken >= (mg.pieces || 8)) { break; }
