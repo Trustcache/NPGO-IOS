@@ -17,9 +17,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>4.4.18</string>
+	<string>4.4.19</string>
 	<key>CFBundleVersion</key>
-	<string>17040402</string>
+	<string>17040403</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
 	<key>NSSupportsLiveActivities</key>
