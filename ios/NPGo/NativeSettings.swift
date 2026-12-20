@@ -240,7 +240,7 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         let nav = UINavigationController(rootViewController: placeholder)
         nav.delegate = self
         nav.navigationBar.prefersLargeTitles = true
-        // A little smaller than the system's 34 pt, so "Campus Map Preferences" fits on one line.
+        // A little smaller than the system's 34 pt.
         nav.navigationBar.largeTitleTextAttributes = [.font: UIFont.systemFont(ofSize: 28, weight: .bold)]
         nav.view.backgroundColor = .clear
         // Until a page is pushed there is nothing here to touch: the empty, transparent
@@ -585,10 +585,6 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
                 leavingBegan()
             }
         }
-        if let page = viewController as? SettingsViewController {
-            // "Campus Map Preferences" is the one long title: it gets a size that shows all of it.
-            navigationController.navigationBar.largeTitleTextAttributes = [.font: UIFont.systemFont(ofSize: page.titleSize, weight: .bold)]
-        }
         if viewController !== placeholder {
             // A page is coming in: from now on the stack takes touches, and a return to the
             // empty root means Settings was left.
@@ -807,8 +803,6 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
     private var values: NativeSettingsValues
     private var sections: [SettingsSection]
     private let page: SettingsPage
-    /// The large title's size: the long "Campus Map Preferences" is set smaller so it is not cut off.
-    var titleSize: CGFloat { page == .campus ? 23 : 28 }
     private let tableView = UITableView(frame: .zero, style: .insetGrouped)
     /// Values being dragged right now (a slider or the preview), which win over Rust's copy
     /// until the finger lets go.
@@ -822,7 +816,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         super.init(nibName: nil, bundle: nil)
         switch page {
         case .developer: title = "Developer Options"
-        case .campus: title = "Campus Map Preferences"
+        case .campus: title = "Preferences"
         case .main: title = "Settings"
         }
         navigationItem.largeTitleDisplayMode = .always
