@@ -471,6 +471,26 @@
     return [Math.round(ll.lat * 1e6) / 1e6, Math.round(ll.lng * 1e6) / 1e6];
   }
 
+  // The whole building: the other shapes it is drawn in join it, unless they carry the writing of
+  // another building (its number, another school's name, another place's name).
+  function mergeOptions(place, boxes, mPerPx) {
+    var O = window.NPOutline, own = {}, foreign = [], others = {};
+    if (place.kind === 'block' && place.mark) { own[String(place.mark).toUpperCase()] = 1; }
+    if (place.block) { own[String(place.block).toUpperCase()] = 1; }
+    O.blockLabels(boxes).forEach(function (l) { if (!own[l.n]) { foreign.push([l.x, l.y]); } });
+    places.forEach(function (q) {
+      var k = O.squash(q.name);
+      if (q.id !== place.id && q.kind !== 'block' && k.length >= 5) { others[k] = 1; }
+    });
+    boxes.forEach(function (b) {
+      var t = O.squash(b.t);
+      if (!t) { return; }
+      var school = t.indexOf('schof') === 0 && !(place.school && O.schoolLabels([b], place, 0, 0, 0).length);
+      if (school || others[t]) { foreign.push([b.x + b.w / 2, b.y + b.h / 2]); }
+    });
+    return { join: Math.max(2, Math.round(1.5 / mPerPx)), foreign: foreign };
+  }
+
   // Draws the building; true if there was one.
   function traceFrom(job, images) {
     var O = window.NPOutline;
@@ -506,6 +526,7 @@
           opts.join = Math.max(2, Math.round(1.5 / mPerPx));
         }
       }
+      opts.merge = mergeOptions(place, boxes, mPerPx);
       // The label on the building says which one it is: the place's own position can be some metres
       // off (and then lies in the building next door), the label is on the building itself.
       label = O.findLabel(boxes, place, seed[0], seed[1]);
@@ -523,7 +544,7 @@
     if (!found) { return false; }
     var ring = found.ring.map(function (q) { return pxLL(job, size, q[0], q[1]); });
     if (job.tap) {
-      return finishTap(job, found, ring, boxes, size, seed) || tapFallback(job, data, w, boxes, size, seed, opts, mPerPx);
+      return finishTap(job, found, ring, boxes, size, seed, data, w, opts, mPerPx) || tapFallback(job, data, w, boxes, size, seed, opts, mPerPx);
     }
     outlineCache[place.id] = ring;
     if (label) {
@@ -536,7 +557,7 @@
 
   // The tapped building: a place of the list if its label (or its only place) is on it, else just
   // "Building". It is chosen exactly as if it had been picked from the search.
-  function finishTap(job, found, ring, boxes, size, tapPx) {
+  function finishTap(job, found, ring, boxes, size, tapPx, data, w, opts, mPerPx) {
     var O = window.NPOutline;
     var place = null, at = null, i, d, bd = 1e18;
     function pxOf(p) {
@@ -601,8 +622,17 @@
       // buildings, not a building to choose.
       return false;
     }
-    // A school is drawn in pieces: the whole building is traced when it is shown, not the piece tapped.
-    return commitTap(job, place, number, at, place && place.school ? null : ring);
+    // A building is drawn in pieces: the whole of it, not just the piece under the finger.
+    if (place && wantsOutline(place)) {
+      var o2 = Object.assign({}, opts, { merge: mergeOptions(place, boxes, mPerPx) });
+      if (place.school) {
+        var named2 = O.schoolLabels(boxes, place, tapPx[0], tapPx[1], 80 / mPerPx);
+        if (named2.length) { o2.also = named2.map(function (l) { return [l.x, l.y]; }); o2.join = Math.max(2, Math.round(1.5 / mPerPx)); }
+      }
+      var whole = O.trace(data, w, w, tapPx, o2);
+      if (whole) { ring = whole.ring.map(function (q) { return pxLL(job, size, q[0], q[1]); }); }
+    }
+    return commitTap(job, place, number, at, ring);
   }
 
   function mPerPixel(job, size) {

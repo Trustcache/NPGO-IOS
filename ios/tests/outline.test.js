@@ -181,4 +181,31 @@ function bounds(ring) {
   assert.strictEqual(O.schoolLabels(boxes, { detail: '' }, 140, 244, 400).length, 0);
 }
 
+// ---- The whole building: pieces drawn with a hair-line between them join; another building does not ----
+{
+  const d = blank();
+  building(d, 100, 200, 260, 280);          // the building (its writing is here)
+  building(d, 20, 200, 98, 280);            // a wing on the left, 2 px away: no writing
+  building(d, 262, 200, 330, 280);          // a wing on the right: no writing
+  building(d, 100, 100, 260, 198);          // another building above, with its own number written on it
+  building(d, 20, 400, 80, 470);            // an unlabelled shape far away
+  text(d, 150, 240, 40, 8); text(d, 150, 140, 40, 8);
+  const opts = { reach: 24, open: 3 };
+  const one = O.trace(d, W, H, [160, 244], opts);
+  const ob = bounds(one.ring);
+  assert(ob.x0 >= 98 && ob.x1 <= 262, 'alone: just the one shape ' + JSON.stringify(ob));
+  const all = O.trace(d, W, H, [160, 244], Object.assign({}, opts, { merge: { join: 3, foreign: [[170, 144]] } }));
+  const ab = bounds(all.ring);
+  assert(ab.x0 <= 22 && ab.x1 >= 328, 'both wings join: ' + JSON.stringify(ab));
+  assert(ab.y0 >= 198, 'not the building above, which has its own number: ' + JSON.stringify(ab));
+  assert(ab.y1 <= 282, 'not the shape far away');
+  assert(all.ring.length <= 12, 'one clean shape: ' + all.ring.length);
+  // Without anything marked as another building's, the one above joins too.
+  const open = O.trace(d, W, H, [160, 244], Object.assign({}, opts, { merge: { join: 3, foreign: [] } }));
+  assert(bounds(open.ring).y0 <= 102, 'unmarked neighbours join');
+  // Growth is limited: a neighbour that would more than double the area stays out.
+  const capped = O.trace(d, W, H, [160, 244], Object.assign({}, opts, { merge: { join: 3, foreign: [[170, 144]], growth: 1.2 } }));
+  assert.strictEqual(capped.area, one.area, 'growth capped');
+}
+
 console.log('outline ok');

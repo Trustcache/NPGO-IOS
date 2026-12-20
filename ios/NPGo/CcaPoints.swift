@@ -533,10 +533,21 @@ private enum CcaCookies {
         return domain == "np.edu.sg"
     }
 
+    /// True only when the cookies one address would be sent are really too many (a server turns a
+    /// request away at about 16 KB of headers). Microsoft's normal sign-in is several KB spread over
+    /// its addresses, so a low limit here wiped a good sign-in on every refresh and asked for the
+    /// password again; the "Request Too Long" page itself is still caught after the fact.
     static func isBloated(_ cookies: [HTTPCookie]) -> Bool {
+        let hosts = ["login.microsoftonline.com", "login.live.com", "npalstudent.np.edu.sg"]
         let mine = cookies.filter(isSignInCookie)
-        let bytes = mine.reduce(0) { $0 + $1.name.utf8.count + $1.value.utf8.count + 3 }
-        return mine.count > 40 || bytes > 7_000
+        return hosts.contains { host in
+            let sent = mine.filter { cookie in
+                let domain = cookie.domain.trimmingCharacters(in: CharacterSet(charactersIn: ".")).lowercased()
+                return host == domain || host.hasSuffix("." + domain)
+            }
+            let bytes = sent.reduce(0) { $0 + $1.name.utf8.count + $1.value.utf8.count + 3 }
+            return bytes > 12_000 || sent.count > 80
+        }
     }
 
     static func clear(then done: @escaping () -> Void) {
@@ -730,18 +741,14 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         ])
 
         if let saved = CcaCache.load() {
-            // Show the last list at once. NPal is only read again when that list is more than half
-            // a day old (quietly, in the background) or when you pull down to refresh.
+            // Show the last list at once. NPal is only read again when you pull down to refresh:
+            // nothing reloads by itself (a reload can ask you to sign in again).
             records = saved.records
             updatedAt = saved.at
             loaded = true
             state = .ready
             render()
             applyStyle()
-            if Date().timeIntervalSince(saved.at) > 12 * 3600 {
-                silent = true
-                begin()
-            }
         } else {
             render()
             applyStyle()

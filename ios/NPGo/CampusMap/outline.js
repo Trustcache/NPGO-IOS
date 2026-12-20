@@ -113,6 +113,21 @@
     return out;
   }
 
+  // The pixels joined to start (4-connected), as a list of indices; the ones in `skip` are not taken
+  // and every one found is put in `skip`.
+  function flood(m, w, h, start, skip) {
+    var list = [start], stack = [start];
+    skip[start] = 1;
+    while (stack.length) {
+      var i = stack.pop(), x = i % w, y = (i - x) / w;
+      if (x > 0 && m[i - 1] && !skip[i - 1]) { skip[i - 1] = 1; list.push(i - 1); stack.push(i - 1); }
+      if (x < w - 1 && m[i + 1] && !skip[i + 1]) { skip[i + 1] = 1; list.push(i + 1); stack.push(i + 1); }
+      if (y > 0 && m[i - w] && !skip[i - w]) { skip[i - w] = 1; list.push(i - w); stack.push(i - w); }
+      if (y < h - 1 && m[i + w] && !skip[i + w]) { skip[i + w] = 1; list.push(i + w); stack.push(i + w); }
+    }
+    return list;
+  }
+
   // Lettering and other marks inside the building are holes in the colour: fill them in.
   function fillHoles(m, w, h) {
     var outside = new Uint8Array(w * h), stack = [], x, y;
@@ -234,10 +249,12 @@
     // The building joined to a spot: the colour joined to it, lettering filled in, and (opening) what
     // is thinner than 2r + 1 cut off: a covered walkway, a railing, a thin bridge to the next building.
     // Kept: the part nearest to the spot.
+    var used = null;      // the core pixels of the buildings taken so far (what was cut off stays out)
     function cut(x, y) {
       var start = nearestSet(core, w, h, x, y, opts.reach || 24);
       if (start < 0) { return null; }
       var c = component(core, w, h, start);
+      if (used) { for (var u = 0; u < c.length; u++) { used[u] = used[u] | c[u]; } }
       c = dilateWithin(c, w, h, mask);
       c = fillHoles(c, w, h);
       if (r > 0) {
@@ -248,8 +265,11 @@
       }
       return c;
     }
+    if (opts.merge) { used = new Uint8Array(w * h); }
     var comp = cut(sx, sy);
     if (!comp) { return null; }
+    var baseArea = 0;
+    for (var ba = 0; ba < comp.length; ba++) { baseArea += comp[ba]; }
     // Other spots that belong to the same building (the school's name written on a part of it that the
     // map draws as a separate shape, a hair-line away): their shapes join it, if they touch it.
     var also = opts.also || [], join = Math.max(1, opts.join | 0), a, k, x, y;
@@ -271,6 +291,56 @@
         var closed = erodeBox(dilateBox(comp, w, h, join), w, h, join);
         for (k = 0; k < closed.length; k++) { comp[k] = comp[k] | closed[k]; }
         comp = fillHoles(comp, w, h);
+      }
+    }
+    // The whole building: a building is often drawn as several shapes with a hair-line between them
+    // (wings, a lecture theatre block, a part with its own roof). The shapes that touch it, and that
+    // carry the name of another building ("Blk 71"), stay out; the rest are part of it.
+    if (opts.merge) {
+      var mg = opts.merge, jn = Math.max(1, mg.join | 0), grown = new Uint8Array(comp), total = baseArea, round, fl;
+      var limit = Math.min(opts.maxArea || 1e9, baseArea * (mg.growth || 4));
+      function labelled(shape) {          // does the shape carry the writing of another building?
+        for (fl = 0; fl < (mg.foreign || []).length; fl++) {
+          var fx = Math.round(mg.foreign[fl][0]), fy = Math.round(mg.foreign[fl][1]), dx, dy;
+          for (dy = -6; dy <= 6; dy++) {
+            for (dx = -6; dx <= 6; dx++) {
+              var qx = fx + dx, qy = fy + dy;
+              if (qx >= 0 && qx < w && qy >= 0 && qy < h && shape[qy * w + qx]) { return true; }
+            }
+          }
+        }
+        return false;
+      }
+      var changed = false;
+      for (round = 0; round < (mg.rounds || 2); round++) {
+        var zone = dilateBox(grown, w, h, 2 * jn + 2), taken = 0, any = false, tries = 0;
+        for (k = 0; k < core.length && tries < 16; k++) {
+          if (!core[k] || used[k] || !zone[k]) { continue; }
+          tries++;
+          var piece = flood(core, w, h, k, used);
+          if (piece.length < (mg.minPiece || 40)) { continue; }
+          var pm = new Uint8Array(w * h);
+          for (a = 0; a < piece.length; a++) { pm[piece[a]] = 1; }
+          var shape = fillHoles(dilateWithin(pm, w, h, mask), w, h), sa = 0;
+          for (a = 0; a < shape.length; a++) { sa += shape[a]; }
+          if (labelled(shape) || total + sa > limit) { continue; }
+          for (a = 0; a < shape.length; a++) { grown[a] = grown[a] | shape[a]; }
+          total += sa; any = true; changed = true;
+          if (++taken >= (mg.pieces || 8)) { break; }
+        }
+        if (!any) { break; }
+      }
+      if (changed) {
+        var closed2 = erodeBox(dilateBox(grown, w, h, jn), w, h, jn);
+        for (k = 0; k < closed2.length; k++) { grown[k] = grown[k] | closed2[k]; }
+        grown = fillHoles(grown, w, h);
+        if (r > 0) {
+          var op2 = dilateBox(erodeBox(grown, w, h, r), w, h, r);
+          for (k = 0; k < op2.length; k++) { op2[k] = op2[k] & grown[k]; }
+          var in2 = nearestSet(op2, w, h, sx, sy, opts.reach || 24);
+          if (in2 >= 0) { grown = component(op2, w, h, in2); }
+        }
+        comp = grown;
       }
     }
     var area = 0, touches = false;
