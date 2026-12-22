@@ -21,7 +21,7 @@ const HOME_ROWS: usize = 3;
 pub enum Entry {
     Kind(Kind),
     Opens,
-    OnHome,
+    InMonth,
 }
 
 pub fn menu_entries(state: &AppState) -> Vec<(Entry, MenuItem<'static>)> {
@@ -41,7 +41,7 @@ pub fn menu_entries(state: &AppState) -> Vec<(Entry, MenuItem<'static>)> {
         Entry::Opens,
         MenuItem::toggle("Opening dates", !is_hidden(deadlines::OPENS_KEY)),
     ));
-    entries.push((Entry::OnHome, MenuItem::toggle("Show on Home", state.deadlines_on_home())));
+    entries.push((Entry::InMonth, MenuItem::toggle("Show in Monthly View", state.deadlines_in_month())));
     entries
 }
 
@@ -57,9 +57,9 @@ pub fn apply(state: &mut AppState, entry: Entry) {
             let now_hidden = hidden(state, deadlines::OPENS_KEY);
             state.set_deadline_hidden(deadlines::OPENS_KEY, !now_hidden);
         }
-        Entry::OnHome => {
-            let on = state.deadlines_on_home();
-            state.set_deadlines_on_home(!on);
+        Entry::InMonth => {
+            let on = state.deadlines_in_month();
+            state.set_deadlines_in_month(!on);
         }
     }
 }
@@ -322,12 +322,12 @@ mod tests {
             output.textures_delta.clear();
             assert!(width <= screen.width() + 0.5, "the Deadlines tab grew to {width} on a {} wide screen", screen.width());
         }
-        // The menu lists every kind, the opening dates and the switch for Home: no refresh entry
+        // The menu lists every kind, the opening dates and the monthly view switch: no refresh entry
         // (pulling the page down does that).
         let titles: Vec<&str> = menu_entries(&state).iter().map(|(_, entry)| entry.title).collect();
         assert_eq!(titles.len(), Kind::ALL.len() + 2);
-        assert!(titles.contains(&"Tests") && titles.contains(&"eTests") && titles.contains(&"Show on Home"));
-        assert!(!titles.iter().any(|title| title.contains("Refresh") || title.contains("Monthly")));
+        assert!(titles.contains(&"Tests") && titles.contains(&"eTests") && titles.contains(&"Show in Monthly View"));
+        assert!(!titles.iter().any(|title| title.contains("Refresh") || title.contains("Home")));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

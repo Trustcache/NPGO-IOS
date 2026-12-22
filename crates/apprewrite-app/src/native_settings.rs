@@ -489,7 +489,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.6.2");
+        assert_eq!(display_version(), "4.6.3");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -669,6 +669,8 @@ mod tests {
         assert!(!state.deadlines_on_home());
         apply_event(&mut state, "deadlines_home", "1");
         assert!(state.deadlines_on_home());
+        // The monthly view switch is not in Settings: it lives in the Deadlines tab's menu.
+        assert!(state.deadlines_in_month());
         // The opening dates are hidden until the student turns them on; kinds toggle one by one.
         assert_eq!(state.deadlines_hidden(), ["phase:opens"]);
         state.set_deadline_hidden("kind:test", true);
