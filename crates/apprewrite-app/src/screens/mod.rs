@@ -143,19 +143,24 @@ pub(crate) fn saved_text(saved_at: i64) -> String {
 /// The strip at the top of Home and the Timetable in offline mode: what is shown, and a way back.
 pub(crate) fn offline_banner(ui: &mut Ui, state: &mut AppState) {
     use apprewrite_theme as theme;
-    let Some(saved_at) = state.offline_since() else {
+    let Some(saved) = state.offline_notice() else {
         return;
+    };
+    let title = if state.is_offline() { "Offline" } else { "No connection" };
+    let detail = match saved {
+        Some(saved_at) => format!("Showing the timetable saved {}.", saved_text(saved_at)),
+        None => "No saved timetable yet. One is kept after it loads online.".to_owned(),
     };
     widgets::card(ui, |ui| {
         ui.label(
-            egui::RichText::new("Offline")
+            egui::RichText::new(title)
                 .font(theme::font_semi(15.0))
                 .color(theme::text_strong()),
         );
         ui.add_space(2.0);
         ui.add(
             egui::Label::new(
-                egui::RichText::new(format!("Showing the timetable saved {}.", saved_text(saved_at)))
+                egui::RichText::new(detail)
                     .font(theme::font_body(12.5))
                     .color(theme::muted()),
             )
@@ -163,7 +168,7 @@ pub(crate) fn offline_banner(ui: &mut Ui, state: &mut AppState) {
         );
         ui.add_space(8.0);
         if theme::cta(ui, "Reconnect", false) {
-            state.leave_offline();
+            state.reconnect();
         }
     });
     ui.add_space(10.0);

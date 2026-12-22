@@ -43,7 +43,7 @@ pub fn ui(
     state.auto_load_home();
     state.ensure_card();
     super::banner(ui, state);
-    widgets::error_banner(ui, state.last_error());
+    widgets::error_banner(ui, state.error_beside_offline_notice());
 
     // The CT list decides which week has no lessons, so it is asked for before the day is drawn.
     state.ensure_ct_list();

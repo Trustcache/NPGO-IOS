@@ -831,18 +831,14 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
             id: "deadlines", header: nil,
             footer: "In Brightspace open Calendar, tap Subscribe, copy the link and paste it here.",
             rows: [
-                SettingsRow(id: "deadlines_url", kind: .text(key: "deadlines_url", title: "Brightspace Link", placeholder: "Paste link")),
-                SettingsRow(id: "deadlines_home", kind: .toggle(key: "deadlines_home", title: "Show on Home")),
+                SettingsRow(id: "notifications_page", kind: .page(title: "Notifications", action: "notifications")),
+                SettingsRow(id: "campus_page", kind: .page(title: "Campus Map Preferences", action: "campus")),
+                SettingsRow(id: "deadlines_url", kind: .text(key: "deadlines_url", title: "Brightspace Calendar Link", placeholder: "Paste link")),
+                SettingsRow(id: "deadlines_home", kind: .toggle(key: "deadlines_home", title: "Show Deadlines on Home")),
             ]
         ),
-        SettingsSection(id: "notifications_page", header: nil, footer: nil, rows: [
-            SettingsRow(id: "notifications_page", kind: .page(title: "Notifications", action: "notifications")),
-        ]),
     ]
     main.append(contentsOf: [
-        SettingsSection(id: "campus_page", header: nil, footer: nil, rows: [
-            SettingsRow(id: "campus_page", kind: .page(title: "Campus Map Preferences", action: "campus")),
-        ]),
         SettingsSection(id: "security", header: "Security", footer: "Ask for biometrics (or your passcode) every time you open NP Stop!", rows: [
             SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Biometrics")),
         ]),

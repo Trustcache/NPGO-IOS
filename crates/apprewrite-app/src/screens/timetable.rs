@@ -84,7 +84,7 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
         }
     }
     super::banner(ui, state);
-    widgets::error_banner(ui, state.last_error());
+    widgets::error_banner(ui, state.error_beside_offline_notice());
     if let Some(notice) = state.timetable_notice().map(str::to_owned) {
         widgets::notice(ui, &notice);
     }

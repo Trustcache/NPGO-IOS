@@ -503,6 +503,8 @@ pub const SESSION_HEALTH_RESUME_RETRIES: u8 = 3;
 /// ping wakes the frame loop at the same cadence, so this also runs on screens
 /// that otherwise paint no frames.
 pub const DATA_REFRESH_INTERVAL: Duration = Duration::from_secs(300);
+/// How often to try again while there is no connection.
+const OFFLINE_RETRY_INTERVAL: Duration = Duration::from_secs(20);
 
 impl SessionHealth {
     /// Start a fresh cycle for a newly established live session. The first
@@ -723,6 +725,8 @@ pub struct AppState {
     offline: bool,
     /// When the timetable shown in offline mode was read (seconds since the epoch).
     offline_saved: i64,
+    /// Signed in, but the last requests could not reach the school.
+    connection_lost: bool,
     timetable_tests_loading: bool,
     timetable_tests_error: Option<String>,
     timetable_tests: Option<TimetableTests>,
@@ -886,6 +890,7 @@ impl AppState {
             lesson_rows: Vec::new(),
             offline: false,
             offline_saved: 0,
+            connection_lost: false,
             timetable_tests_loading: false,
             timetable_tests_error: None,
             timetable_tests: None,
@@ -1469,6 +1474,7 @@ impl AppState {
     fn save_offline_schedule(&mut self) {
         // A live reply means the connection is back: leave offline mode.
         self.offline = false;
+        self.connection_lost = false;
         if self.lesson_rows.is_empty() || self.profile_dir.is_empty() {
             return;
         }
@@ -1484,6 +1490,51 @@ impl AppState {
 
     pub fn is_offline(&self) -> bool {
         self.offline
+    }
+
+    /// A request could not reach the school. A saved sign-in is restored without the network,
+    /// so this is how a launch with no connection looks: show the saved timetable.
+    fn note_connection_lost(&mut self) {
+        if self.offline {
+            return;
+        }
+        self.connection_lost = true;
+        let cache = storage::read_offline_schedule(&self.profile_dir);
+        self.offline_saved = cache.as_ref().map_or(0, |cache| cache.saved_at);
+        // Anything read live since the launch is newer than the saved copy.
+        if self.lesson_rows.is_empty() {
+            if let Some(cache) = cache {
+                apprewrite_api::view::map_schedule(&cache.rows, &mut self.view);
+            }
+        }
+    }
+
+    /// None while connected. Otherwise when the saved timetable was read, if there is one.
+    pub fn offline_notice(&self) -> Option<Option<i64>> {
+        (self.offline || self.connection_lost)
+            .then(|| (self.offline_saved > 0).then_some(self.offline_saved))
+    }
+
+    /// The error for Home and the Timetable, where the offline strip already says that there
+    /// is no connection.
+    pub fn error_beside_offline_notice(&self) -> Option<&LiveError> {
+        self.last_error().filter(|error| {
+            !(self.connection_lost
+                && matches!(
+                    error.kind,
+                    crate::live::LiveErrorKind::Network | crate::live::LiveErrorKind::Timeout
+                ))
+        })
+    }
+
+    /// The offline strip's Reconnect button.
+    pub fn reconnect(&mut self) {
+        if self.offline {
+            self.leave_offline();
+        } else {
+            self.last_error = None;
+            self.refresh_current_screen();
+        }
     }
 
     /// While offline: when the timetable shown was read (seconds since the epoch).
@@ -2804,7 +2855,8 @@ impl AppState {
         let first_load = !self.home_auto_loaded;
         let due = first_load
             || self.resume_refresh_pending
-            || now.duration_since(last) >= DATA_REFRESH_INTERVAL;
+            || now.duration_since(last) >= DATA_REFRESH_INTERVAL
+            || (self.connection_lost && now.duration_since(last) >= OFFLINE_RETRY_INTERVAL);
         if !due || self.has_pending_work() {
             return;
         }
@@ -3562,6 +3614,14 @@ impl AppState {
                 err.message
             ));
             return;
+        }
+        if self.session.logged_in
+            && matches!(
+                err.kind,
+                crate::live::LiveErrorKind::Network | crate::live::LiveErrorKind::Timeout
+            )
+        {
+            self.note_connection_lost();
         }
         if self.handle_attendance_error(label, &err) {
             return;
@@ -5214,6 +5274,7 @@ impl AppState {
     /// the caller.
     fn reset_live_session(&mut self) {
         self.offline = false;
+        self.connection_lost = false;
         self.unproven_sign_in = false;
         self.mc = McState::default();
         self.session = Session::default();
@@ -7550,6 +7611,28 @@ mod tests {
             class_type_id: apprewrite_core::model::CLASS_TYPE_IPL,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_signed_in_launch_with_no_network_shows_the_saved_timetable() {
+        let (mut state, dir) = timetable_state("signed-in-offline");
+        state.session.logged_in = true;
+        let rows = vec![apprewrite_core::model::ClassInfo::default()];
+        state.lesson_rows = rows;
+        state.save_offline_schedule();
+        state.lesson_rows.clear();
+        assert!(state.offline_notice().is_none());
+        let error = LiveError {
+            kind: crate::live::LiveErrorKind::Network,
+            message: "error sending request".to_owned(),
+        };
+        state.handle_error(HOME_REFRESH_LABEL, error);
+        assert!(matches!(state.offline_notice(), Some(Some(_))));
+        assert!(state.error_beside_offline_notice().is_none());
+        assert!(!state.is_offline(), "requests are still allowed");
+        state.save_offline_schedule();
+        assert!(state.offline_notice().is_none(), "a live timetable clears it");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
