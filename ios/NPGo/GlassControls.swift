@@ -290,10 +290,9 @@ final class GlassPillView: UIView {
     let id: UInt32
     private let button = UIButton(type: .system)
     private var appliedMenu = ""
-    /// The menu text with the on/off marks taken out: when only the marks change, the open menu's
-    /// rows are updated in place instead of the menu being replaced (which would close it).
-    private var menuShape = ""
-    private var menuActions: [UIAction] = []
+    /// A menu with check marks opens as a popover that stays open (see TogglePopover), not as a
+    /// system menu, which closes at every tap.
+    private var opensPopover = false
 
     var isPressed: Bool { button.isHighlighted || button.isTracking }
 
@@ -303,7 +302,11 @@ final class GlassPillView: UIView {
         addSubview(button)
         let identifier = id
         button.addAction(
-            UIAction { _ in
+            UIAction { [weak self] _ in
+                if let self, self.opensPopover {
+                    self.showPopover()
+                    return
+                }
                 Haptics.light()
                 npgo_ios_on_glass_tap(identifier)
             },
@@ -313,6 +316,14 @@ final class GlassPillView: UIView {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) is not used")
+    }
+
+    private func showPopover() {
+        let identifier = id
+        Haptics.light()
+        TogglePopover.present(rows: TogglePopover.rows(from: appliedMenu), from: button) { index in
+            npgo_ios_on_glass_menu(identifier, Int32(index))
+        }
     }
 
     override func layoutSubviews() {
@@ -339,7 +350,6 @@ final class GlassPillView: UIView {
     private var content: Content?
 
     func update(_ spec: GlassPillLayer.Spec, accent: UIColor, dark: Bool) {
-        applyMenu(spec.menu)
         let style: UIUserInterfaceStyle = dark ? .dark : .light
         if overrideUserInterfaceStyle != style {
             overrideUserInterfaceStyle = style
@@ -352,7 +362,7 @@ final class GlassPillView: UIView {
         let wanted = Content(
             label: spec.label,
             symbol: spec.symbol,
-            menu: Self.shape(of: spec.menu),
+            menu: spec.menu,
             prominent: spec.prominent,
             dark: dark,
             accent: accent,
@@ -384,61 +394,17 @@ final class GlassPillView: UIView {
             : NSDirectionalEdgeInsets(top: compact ? 6 : 8, leading: compact ? 12 : 18, bottom: compact ? 6 : 8, trailing: compact ? 12 : 18)
         button.configuration = config
         button.accessibilityLabel = spec.label.isEmpty ? Self.spokenName(for: spec.symbol) : spec.label
-    }
 
-    /// Puts the menu text on the button. A change of check marks alone only flips the rows' marks,
-    /// so a menu the student is ticking through stays open; any other change builds a new menu.
-    private func applyMenu(_ text: String) {
-        guard text != appliedMenu else { return }
-        appliedMenu = text
-        let shape = Self.shape(of: text)
-        if !text.isEmpty, shape == menuShape, !menuActions.isEmpty {
-            Self.sync(menuActions, with: text)
-            return
-        }
-        menuShape = shape
-        if text.isEmpty {
-            menuActions = []
-            button.menu = nil
-            button.showsMenuAsPrimaryAction = false
-        } else if let built = Self.makeMenu(from: text, id: id) {
-            menuActions = built.actions
-            button.menu = built.menu
-            button.showsMenuAsPrimaryAction = true
-        } else {
-            menuActions = []
-            button.menu = nil
-            button.showsMenuAsPrimaryAction = false
-        }
-    }
-
-    /// The menu text with every toggle's on/off mark replaced by one letter.
-    private static func shape(of text: String) -> String {
-        var lines: [String] = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            if line.hasPrefix("0\t") || line.hasPrefix("1\t") {
-                lines.append("T" + String(line.dropFirst()))
+        if spec.menu != appliedMenu {
+            appliedMenu = spec.menu
+            opensPopover = TogglePopover.hasMarks(spec.menu)
+            if spec.menu.isEmpty || opensPopover {
+                button.menu = nil
+                button.showsMenuAsPrimaryAction = false
             } else {
-                lines.append(String(line))
+                button.menu = Self.makeMenu(from: spec.menu, id: id)
+                button.showsMenuAsPrimaryAction = true
             }
-        }
-        return lines.joined(separator: "\n")
-    }
-
-    /// Sets each toggle row's mark to what the menu text says (rows are in the text's order).
-    private static func sync(_ actions: [UIAction], with text: String) {
-        var index = 0
-        for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-            if line == "-" { continue }
-            let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
-            guard parts.count == 2, index < actions.count else { continue }
-            if parts[0] == "1" || parts[0] == "0" {
-                let wanted: UIMenuElement.State = parts[0] == "1" ? .on : .off
-                if actions[index].state != wanted {
-                    actions[index].state = wanted
-                }
-            }
-            index += 1
         }
     }
 
@@ -473,9 +439,8 @@ final class GlassPillView: UIView {
 
     /// Menu text: one entry per line, `A<TAB>title` (action), `0<TAB>title` / `1<TAB>title`
     /// (a toggle that is off / on) and `-` (start a new group).
-    private static func makeMenu(from text: String, id: UInt32) -> (menu: UIMenu, actions: [UIAction])? {
+    private static func makeMenu(from text: String, id: UInt32) -> UIMenu? {
         var groups: [[UIMenuElement]] = [[]]
-        var every: [UIAction] = []
         var picked = 0
         for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
             if line == "-" {
@@ -488,32 +453,21 @@ final class GlassPillView: UIView {
             guard parts.count == 2 else { continue }
             let index = picked
             picked += 1
-            let isToggle = parts[0] == "1" || parts[0] == "0"
             let action = UIAction(
                 title: String(parts[1]),
                 state: parts[0] == "1" ? .on : .off
-            ) { tapped in
+            ) { _ in
                 Haptics.light()
-                if isToggle {
-                    // Ticked at once; the app's answer says the same a moment later.
-                    tapped.state = tapped.state == .on ? .off : .on
-                }
                 npgo_ios_on_glass_menu(id, Int32(index))
             }
-            if isToggle, #available(iOS 16.4, *) {
-                // A toggle leaves the menu open, so several can be ticked; a tap outside closes it.
-                action.attributes.insert(.keepsMenuPresented)
-            }
-            every.append(action)
             groups[groups.count - 1].append(action)
         }
         let filled = groups.filter { !$0.isEmpty }
         guard !filled.isEmpty else { return nil }
         if filled.count == 1 {
-            return (UIMenu(children: filled[0]), every)
+            return UIMenu(children: filled[0])
         }
-        let menu = UIMenu(children: filled.map { UIMenu(title: "", options: .displayInline, children: $0) })
-        return (menu, every)
+        return UIMenu(children: filled.map { UIMenu(title: "", options: .displayInline, children: $0) })
     }
 }
 

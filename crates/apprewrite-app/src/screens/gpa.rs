@@ -107,6 +107,8 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
             .font(theme::font_body(12.5))
             .color(theme::muted()),
     );
+    // Room for the floating tab bar, so the last line is never under it.
+    ui.add_space(110.0);
     ui.ctx().data_mut(|data| data.insert_temp(id, tried));
     None
 }
@@ -257,13 +259,36 @@ fn widgets_stepper(ui: &mut Ui, steps: &[(&str, f32)], value: &mut f32) -> bool 
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         for (label, amount) in steps {
-            if widgets::glass_button_labelled(ui, label, "", label) {
+            if stepper_button(ui, label) {
                 *value += amount;
                 changed = true;
             }
         }
     });
     changed
+}
+
+/// One stepper button, always drawn by egui. (The native glass buttons swap with an egui stand-in
+/// while a page scrolls, which showed here as the buttons changing look at every scroll.)
+fn stepper_button(ui: &mut Ui, label: &str) -> bool {
+    let galley = ui.painter().layout_no_wrap(
+        label.to_owned(),
+        theme::font_semi(15.0),
+        theme::accent(),
+    );
+    let size = egui::vec2((galley.size().x + 28.0).max(52.0), 44.0);
+    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+    let corner = egui::CornerRadius::same(theme::RADIUS_PILL);
+    let fill = if response.is_pointer_button_down_on() {
+        theme::pressed_fill()
+    } else {
+        theme::glass_fill()
+    };
+    ui.painter().rect_filled(rect, corner, fill);
+    ui.painter()
+        .rect_stroke(rect, corner, egui::Stroke::new(1.0, theme::glass_rim()), egui::StrokeKind::Inside);
+    ui.painter().galley(rect.center() - galley.size() / 2.0, galley, theme::accent());
+    response.clicked()
 }
 
 #[cfg(test)]

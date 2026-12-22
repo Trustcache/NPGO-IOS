@@ -363,7 +363,12 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         title = "Campus Map"
         navigationItem.largeTitleDisplayMode = .never
         // The ... button: which kinds of mark are on the map. (Directions start from a place's card.)
-        let filter = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: makeFilterMenu())
+        let filter = UIBarButtonItem(
+            image: UIImage(systemName: "ellipsis"),
+            style: .plain,
+            target: self,
+            action: #selector(showFilter(_:))
+        )
         filter.accessibilityLabel = "Show on the map"
         navigationItem.rightBarButtonItem = filter
         content.add(WeakScriptHandler(self), name: "np")
@@ -421,34 +426,31 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
         }
     }
 
-    private func makeFilterMenu() -> UIMenu {
-        let actions: [UIAction] = MarkKind.allCases.map { kind in
-            let action = UIAction(
+    /// The ... button: a popover with a tick for each kind of mark. It stays open while kinds are
+    /// switched and closes with a tap outside it.
+    @objc private func showFilter(_ item: UIBarButtonItem) {
+        let kinds = Array(MarkKind.allCases)
+        let rows = kinds.map { kind in
+            TogglePopover.Row(
                 title: kind.title,
-                image: UIImage(systemName: kind.symbol),
-                state: hiddenMarks.contains(kind.rawValue) ? .off : .on
-            ) { [weak self] tapped in
-                self?.toggleMarks(kind, action: tapped)
-            }
-            if #available(iOS 16.4, *) {
-                // The menu stays open so several kinds can be switched; a tap outside closes it.
-                action.attributes.insert(.keepsMenuPresented)
-            }
-            return action
+                symbol: kind.symbol,
+                checked: !hiddenMarks.contains(kind.rawValue),
+                startsGroup: false
+            )
         }
-        return UIMenu(title: "Filters", children: actions)
+        TogglePopover.present(rows: rows, from: item, in: self) { [weak self] index in
+            guard let self, kinds.indices.contains(index) else { return }
+            self.toggleMarks(kinds[index])
+        }
     }
 
-    private func toggleMarks(_ kind: MarkKind, action: UIAction) {
-        Haptics.light()
+    private func toggleMarks(_ kind: MarkKind) {
         if hiddenMarks.contains(kind.rawValue) {
             hiddenMarks.remove(kind.rawValue)
         } else {
             hiddenMarks.insert(kind.rawValue)
         }
         UserDefaults.standard.set(Array(hiddenMarks), forKey: CampusMapViewController.hiddenMarksKey)
-        // The row's mark is changed in place: building a new menu would close the open one.
-        action.state = hiddenMarks.contains(kind.rawValue) ? .off : .on
         pushHiddenMarks()
     }
 

@@ -49,6 +49,8 @@ enum LiquidGlass {
     /// a full-screen sheet: the controls under it stay where they are.
     private static func coversRoot(_ root: UIViewController) -> Bool {
         guard let presented = root.presentedViewController else { return false }
+        // The filter popover (TogglePopover) floats over the controls too.
+        if presented is TogglePopover { return false }
         let name = String(describing: type(of: presented))
         return !(name.contains("ContextMenu") || name.contains("UIMenu"))
     }
