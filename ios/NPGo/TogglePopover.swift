@@ -224,9 +224,9 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
     }
 
     /// Show the popover under `source` (a button of the window).
-    static func present(rows: [Row], from source: UIView, onPick: @escaping (Int) -> Void) {
+    static func present(rows: [Row], heading: String? = nil, from source: UIView, onPick: @escaping (Int) -> Void) {
         guard !rows.isEmpty, let presenter = presenter(for: source), presenter.presentedViewController == nil else { return }
-        let popover = TogglePopover(rows: rows, onPick: onPick)
+        let popover = TogglePopover(rows: rows, heading: heading, onPick: onPick)
         if let controller = popover.popoverPresentationController {
             controller.sourceView = source
             controller.sourceRect = source.bounds
@@ -245,7 +245,7 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
         let popover = TogglePopover(rows: rows, heading: heading, onPick: onPick)
         if let controller = popover.popoverPresentationController {
             controller.barButtonItem = item
-            controller.permittedArrowDirections = []
+            controller.permittedArrowDirections = .up
             controller.delegate = popover
         }
         presenter.present(popover, animated: true)

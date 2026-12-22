@@ -321,7 +321,7 @@ final class GlassPillView: UIView {
     private func showPopover() {
         let identifier = id
         Haptics.light()
-        TogglePopover.present(rows: TogglePopover.rows(from: appliedMenu), from: button) { index in
+        TogglePopover.present(rows: TogglePopover.rows(from: appliedMenu), heading: "Filters", from: button) { index in
             npgo_ios_on_glass_menu(identifier, Int32(index))
         }
     }
