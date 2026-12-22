@@ -256,3 +256,14 @@ struct NPGoShortcuts: AppShortcutsProvider {
     }
 }
 #endif
+
+/// Has iOS read the app's Siri shortcuts again. Without this an install over an older version
+/// can go on listing only the shortcuts that version had.
+@_cdecl("npgo_shortcuts_refresh")
+public func npgo_shortcuts_refresh() {
+    #if canImport(AppIntents)
+    if #available(iOS 16.0, *) {
+        NPGoShortcuts.updateAppShortcutParameters()
+    }
+    #endif
+}
