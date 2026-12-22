@@ -228,9 +228,15 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
         guard !rows.isEmpty, let presenter = presenter(for: source), presenter.presentedViewController == nil else { return }
         let popover = TogglePopover(rows: rows, heading: heading, onPick: onPick)
         if let controller = popover.popoverPresentationController {
-            controller.sourceView = source
-            controller.sourceRect = source.bounds
-            controller.permittedArrowDirections = []
+            // `sourceItem`, not `sourceView`: only then does iOS 26 grow the popover out of the
+            // glass button and shrink it back, as the map's ... button does.
+            if #available(iOS 16.0, *) {
+                controller.sourceItem = source
+            } else {
+                controller.sourceView = source
+                controller.sourceRect = source.bounds
+            }
+            controller.permittedArrowDirections = .up
             controller.delegate = popover
         }
         presenter.present(popover, animated: true)

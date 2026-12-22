@@ -341,7 +341,6 @@ final class GlassPillView: UIView {
     private struct Content: Equatable {
         let label: String
         let symbol: String
-        let menu: String
         let prominent: Bool
         let dark: Bool
         let accent: UIColor
@@ -362,12 +361,12 @@ final class GlassPillView: UIView {
         let wanted = Content(
             label: spec.label,
             symbol: spec.symbol,
-            menu: spec.menu,
             prominent: spec.prominent,
             dark: dark,
             accent: accent,
             compact: compact
         )
+        applyMenu(spec.menu)
         if content == wanted {
             return
         }
@@ -394,17 +393,19 @@ final class GlassPillView: UIView {
             : NSDirectionalEdgeInsets(top: compact ? 6 : 8, leading: compact ? 12 : 18, bottom: compact ? 6 : 8, trailing: compact ? 12 : 18)
         button.configuration = config
         button.accessibilityLabel = spec.label.isEmpty ? Self.spokenName(for: spec.symbol) : spec.label
+    }
 
-        if spec.menu != appliedMenu {
-            appliedMenu = spec.menu
-            opensPopover = TogglePopover.keepsOpen(spec.menu)
-            if spec.menu.isEmpty || opensPopover {
-                button.menu = nil
-                button.showsMenuAsPrimaryAction = false
-            } else {
-                button.menu = Self.makeMenu(from: spec.menu, id: id)
-                button.showsMenuAsPrimaryAction = true
-            }
+    /// Gives the button its system menu, or notes that it opens the stay-open popover.
+    private func applyMenu(_ text: String) {
+        guard text != appliedMenu else { return }
+        appliedMenu = text
+        opensPopover = TogglePopover.keepsOpen(text)
+        if text.isEmpty || opensPopover {
+            button.menu = nil
+            button.showsMenuAsPrimaryAction = false
+        } else {
+            button.menu = Self.makeMenu(from: text, id: id)
+            button.showsMenuAsPrimaryAction = true
         }
     }
 
