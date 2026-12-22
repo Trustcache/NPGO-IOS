@@ -44,6 +44,30 @@ fn class_row(class: &UiClass, expected: bool, test: bool) -> Value {
     row
 }
 
+/// The next few Brightspace deadlines (what the filter shows) for Siri to read out. Empty without
+/// a calendar link.
+fn deadline_rows(state: &AppState, today: NaiveDate) -> Vec<Value> {
+    rows_from(&crate::deadlines::snapshot(), state.deadlines_hidden(), today)
+}
+
+fn rows_from(snapshot: &crate::deadlines::Snapshot, hidden: &[String], today: NaiveDate) -> Vec<Value> {
+    if !snapshot.has_link {
+        return Vec::new();
+    }
+    crate::deadlines::upcoming(&snapshot.items, hidden, today, 25)
+        .iter()
+        .map(|item| {
+            json!({
+                "d": day_text(item.date()),
+                "t": item.time_text(),
+                "n": item.title.trim(),
+                "k": item.kind.short(),
+                "p": item.phase_text(),
+            })
+        })
+        .collect()
+}
+
 /// The snapshot for `today`, as JSON text.
 pub fn build(state: &AppState, today: NaiveDate) -> String {
     // While "Show CT Timetable" is on only the common tests and exams are shown, as in the
@@ -104,6 +128,7 @@ pub fn build(state: &AppState, today: NaiveDate) -> String {
 
     json!({
         "v": 1,
+        "deadlines": deadline_rows(state, today),
         "today": day_text(today),
         "signed_in": state.is_logged_in(),
         "nickname": state.nickname(),
@@ -143,6 +168,38 @@ mod tests {
         // The calendar widget draws the whole month, so the blue days start on the 1st.
         let first_blue = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         assert!(first_blue <= today);
+    }
+
+    #[test]
+    fn the_deadlines_for_siri_are_the_visible_upcoming_ones() {
+        use crate::deadlines::{Deadline, Kind, Phase, Snapshot};
+        let today = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
+        let at = |day: u32, title: &str, kind: Kind, phase: Phase| Deadline {
+            uid: format!("{title}{day}"),
+            title: title.to_owned(),
+            course: String::new(),
+            kind,
+            phase,
+            stamp: NaiveDate::from_ymd_opt(2026, 12, day).unwrap().and_hms_opt(23, 59, 0).unwrap().and_utc().timestamp(),
+            all_day: false,
+        };
+        let items = vec![
+            at(20, "Already past", Kind::Assignment, Phase::Due),
+            at(23, "Essay 2", Kind::Assignment, Phase::Due),
+            at(24, "Quiz 4 opens", Kind::Quiz, Phase::Opens),
+            at(26, "Chapter 5 Quiz", Kind::Quiz, Phase::Closes),
+        ];
+        let snapshot = Snapshot { items: std::sync::Arc::new(items), has_link: true, ..Default::default() };
+        let rows = rows_from(&snapshot, &crate::deadlines::default_hidden(), today);
+        let titles: Vec<&str> = rows.iter().map(|row| row["n"].as_str().unwrap()).collect();
+        assert_eq!(titles, ["Essay 2", "Chapter 5 Quiz"], "past and hidden ones are left out");
+        assert_eq!(rows[0]["d"], "2026-12-23");
+        assert_eq!(rows[0]["t"], "11:59 PM");
+        assert_eq!(rows[0]["k"], "Assignment");
+        assert_eq!(rows[0]["p"], "Due");
+        assert_eq!(rows[1]["p"], "Closes");
+        let without_link = Snapshot { has_link: false, ..snapshot };
+        assert!(rows_from(&without_link, &[], today).is_empty());
     }
 
     #[test]

@@ -131,6 +131,27 @@ pub fn take_home_request() -> bool {
     HOME_REQUEST.swap(false, std::sync::atomic::Ordering::AcqRel)
 }
 
+/// A page asked for from outside the app by a Siri shortcut (`com.apprewrite.npgo://deadlines`,
+/// `://gpa`): its name, until the app takes it.
+static DESTINATION_REQUEST: std::sync::Mutex<Option<&'static str>> = std::sync::Mutex::new(None);
+
+/// Remember that a page was asked for from outside the app.
+pub fn request_destination(name: &'static str) {
+    match DESTINATION_REQUEST.lock() {
+        Ok(mut slot) => *slot = Some(name),
+        Err(poisoned) => *poisoned.into_inner() = Some(name),
+    }
+    wake_ui();
+}
+
+/// Take the pending page request, if any.
+pub fn take_destination() -> Option<&'static str> {
+    match DESTINATION_REQUEST.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    }
+}
+
 /// The leave-by plan Swift worked out (a JSON array), kept for Home's countdown card.
 static LEAVE_PLAN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 
@@ -970,6 +991,14 @@ mod scan_request_tests {
         request_scan();
         assert!(take_scan_request());
         assert!(!take_scan_request());
+    }
+
+    #[test]
+    fn a_page_request_is_taken_exactly_once() {
+        let _ = take_destination();
+        request_destination("gpa");
+        assert_eq!(take_destination(), Some("gpa"));
+        assert_eq!(take_destination(), None);
     }
 
     #[test]

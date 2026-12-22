@@ -12,6 +12,8 @@ pub enum Screen {
     Notifications,
     NotificationDetail(i64),
     Exams,
+    /// The GPA calculator (tries grades, plans a cumulative GPA).
+    Gpa,
     Balance,
     /// CCA points from NPal Student (a native page on iPhone, see `native_settings`).
     Cca,
@@ -40,6 +42,7 @@ impl Screen {
             Self::Notifications => "Notifications",
             Self::NotificationDetail(_) => "Notification",
             Self::Exams => "Exam Results",
+            Self::Gpa => "GPA Calculator",
             Self::Balance => "Outstanding Balance",
             Self::Cca => "CCA Points",
             Self::McList => "Medical Certificates",

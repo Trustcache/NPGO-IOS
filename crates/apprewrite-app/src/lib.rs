@@ -9,6 +9,7 @@
 pub mod academic_calendar;
 pub mod calendar_sync;
 pub mod deadlines;
+pub mod gpa;
 pub mod widget_snapshot;
 pub mod app;
 pub mod class_countdown;

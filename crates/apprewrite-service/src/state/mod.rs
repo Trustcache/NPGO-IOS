@@ -3136,7 +3136,7 @@ impl AppState {
                 self.request_notification_page(self.notifications.page_size);
                 self.typed_request(TypedOp::NotificationBlock, "Notification block check");
             }
-            Screen::Exams => {
+            Screen::Exams | Screen::Gpa => {
                 self.typed_request(
                     TypedOp::ExamResults {
                         career: String::new(),

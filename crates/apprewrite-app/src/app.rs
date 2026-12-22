@@ -122,6 +122,8 @@ pub struct NpgoApp {
     leave_by_checked: Option<std::time::Instant>,
     /// When a "leave by" notification asked for Home and the app has not yet gone there.
     home_wanted_since: Option<std::time::Instant>,
+    /// A page a Siri shortcut asked for, and since when (kept until the student is signed in).
+    destination_wanted: Option<(&'static str, std::time::Instant)>,
 }
 
 /// What kind of change brought the current screen in. Switching between the tab-bar pages
@@ -235,6 +237,7 @@ impl NpgoApp {
             leave_by_sent: None,
             leave_by_checked: None,
             home_wanted_since: None,
+            destination_wanted: None,
         }
     }
 
@@ -338,6 +341,28 @@ impl NpgoApp {
                 self.state.switch_tab(apprewrite_api::Screen::Home);
             } else if since.elapsed() > std::time::Duration::from_secs(20) {
                 self.home_wanted_since = None;
+            }
+        }
+        // A Siri shortcut that opens the Deadlines tab or the GPA calculator.
+        if let Some(name) = apprewrite_platform::take_destination() {
+            self.destination_wanted = Some((name, std::time::Instant::now()));
+        }
+        if let Some((name, since)) = self.destination_wanted {
+            if self.state.is_logged_in() {
+                self.destination_wanted = None;
+                match name {
+                    "deadlines" => {
+                        self.state.switch_tab(apprewrite_api::Screen::Timetable);
+                        self.state.show_timetable_deadlines();
+                    }
+                    "gpa" => {
+                        self.state.switch_tab(apprewrite_api::Screen::More);
+                        self.state.navigate(apprewrite_api::Screen::Gpa);
+                    }
+                    _ => {}
+                }
+            } else if since.elapsed() > std::time::Duration::from_secs(20) {
+                self.destination_wanted = None;
             }
         }
         // The Action Button's "Show Student Barcode": Home, with the student barcode popped out

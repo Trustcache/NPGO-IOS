@@ -37,6 +37,14 @@ pub fn ui(
             target: Screen::Exams,
         },
         FeatureRow {
+            symbol: "plusminus.circle.fill",
+            fallback: Icon::Info,
+            tint: Color32::from_rgb(175, 82, 222),
+            title: "GPA Calculator",
+            badge: 0,
+            target: Screen::Gpa,
+        },
+        FeatureRow {
             symbol: "creditcard.fill",
             fallback: Icon::Wallet,
             tint: Color32::from_rgb(52, 199, 89),

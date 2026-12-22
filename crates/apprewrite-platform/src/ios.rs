@@ -551,6 +551,13 @@ pub extern "C" fn npgo_ios_on_open_url(uri: *const c_char) {
         super::request_home();
         return;
     }
+    // Siri shortcuts that open a page of the app.
+    for (name, page) in [("deadlines", "deadlines"), ("gpa", "gpa")] {
+        if uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://{name}")) {
+            super::request_destination(page);
+            return;
+        }
+    }
     // The Action Button's "Show Student Barcode".
     if uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://barcode")) {
         super::request_barcode();

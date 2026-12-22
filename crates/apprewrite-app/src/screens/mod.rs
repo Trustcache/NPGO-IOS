@@ -8,6 +8,7 @@ pub(crate) mod balance;
 mod diagnostics;
 mod ecard;
 mod exams;
+mod gpa;
 mod home;
 mod login;
 mod mc;
@@ -94,6 +95,7 @@ pub(crate) fn default_ui(
         Screen::Notifications => notifications::ui(ui, state),
         Screen::NotificationDetail(id) => notifications::detail(ui, state, id),
         Screen::Exams => exams::ui(ui, state),
+        Screen::Gpa => gpa::ui(ui, state),
         Screen::Balance => balance::ui(ui, state),
         // CCA Points is drawn by UIKit on iPhone only; elsewhere More stays.
         Screen::Cca => more::ui(ui, state, barcode),
