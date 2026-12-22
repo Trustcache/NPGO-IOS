@@ -423,18 +423,23 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
 
     private func makeFilterMenu() -> UIMenu {
         let actions: [UIAction] = MarkKind.allCases.map { kind in
-            UIAction(
+            let action = UIAction(
                 title: kind.title,
                 image: UIImage(systemName: kind.symbol),
                 state: hiddenMarks.contains(kind.rawValue) ? .off : .on
-            ) { [weak self] _ in
-                self?.toggleMarks(kind)
+            ) { [weak self] tapped in
+                self?.toggleMarks(kind, action: tapped)
             }
+            if #available(iOS 16.4, *) {
+                // The menu stays open so several kinds can be switched; a tap outside closes it.
+                action.attributes.insert(.keepsMenuPresented)
+            }
+            return action
         }
         return UIMenu(title: "Filters", children: actions)
     }
 
-    private func toggleMarks(_ kind: MarkKind) {
+    private func toggleMarks(_ kind: MarkKind, action: UIAction) {
         Haptics.light()
         if hiddenMarks.contains(kind.rawValue) {
             hiddenMarks.remove(kind.rawValue)
@@ -442,7 +447,8 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
             hiddenMarks.insert(kind.rawValue)
         }
         UserDefaults.standard.set(Array(hiddenMarks), forKey: CampusMapViewController.hiddenMarksKey)
-        navigationItem.rightBarButtonItem?.menu = makeFilterMenu()
+        // The row's mark is changed in place: building a new menu would close the open one.
+        action.state = hiddenMarks.contains(kind.rawValue) ? .off : .on
         pushHiddenMarks()
     }
 
