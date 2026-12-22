@@ -41,7 +41,7 @@ fn empty_state(ui: &mut Ui, hint: &str) {
                 ui.add_space(8.0);
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new("No notifications")
+                        egui::RichText::new("No announcements")
                             .font(theme::font_bold(22.0))
                             .color(theme::text_strong()),
                     )
@@ -62,7 +62,7 @@ fn empty_state(ui: &mut Ui, hint: &str) {
 
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     // A sheet: the X on the right closes it, and so does a pull down from anywhere.
-    if widgets::sheet_header(ui, "Notifications") == HeaderAction::Back {
+    if widgets::sheet_header(ui, "Announcements") == HeaderAction::Back {
         widgets::request_sheet_dismiss(ui.ctx());
         return None;
     }
@@ -72,13 +72,13 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     if state.view().notifications_blocked {
         widgets::notice(
             ui,
-            "Notifications are blocked for this student account by the server.",
+            "Announcements are blocked for this student account by the server.",
         );
     }
 
     let total = state.view().notifications.len();
     if total == 0 {
-        empty_state(ui, &super::empty_hint(&state.view().source, "notifications"));
+        empty_state(ui, &super::empty_hint(&state.view().source, "announcements"));
     }
     let shown = state.notification_page_size().min(total);
     let mut open = None;
@@ -183,7 +183,7 @@ pub fn detail(ui: &mut Ui, state: &mut AppState, id: i64) -> Option<Screen> {
     let Some(notification) = notification else {
         widgets::empty(
             ui,
-            &super::empty_hint(&state.view().source, "notification detail"),
+            &super::empty_hint(&state.view().source, "announcement detail"),
         );
         return None;
     };

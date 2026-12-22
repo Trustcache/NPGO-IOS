@@ -92,7 +92,7 @@ fn page(state: &AppState) -> Value {
     json!({
         "blocked": view.notifications_blocked,
         "error": state.last_error().map(|error| error.message.clone()).unwrap_or_default(),
-        "empty_hint": crate::screens::empty_hint(&view.source, "notifications"),
+        "empty_hint": crate::screens::empty_hint(&view.source, "announcements"),
         "total": total,
         "shown": shown,
         "items": items,
@@ -203,7 +203,7 @@ mod tests {
         let snapshot: Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(snapshot["screen"], "notifications");
         assert_eq!(snapshot["notifications"]["total"], 0);
-        assert!(snapshot["notifications"]["empty_hint"].as_str().unwrap().contains("notifications"));
+        assert!(snapshot["notifications"]["empty_hint"].as_str().unwrap().contains("announcements"));
     }
 
     #[test]

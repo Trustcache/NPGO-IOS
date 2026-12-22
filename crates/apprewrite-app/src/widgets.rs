@@ -2146,7 +2146,7 @@ fn header_bell_row(
         ui.painter().circle_filled(center, 4.5, theme::danger());
     }
     ui.add_space(14.0);
-    (response.on_hover_text("Notifications").clicked(), maps_tapped, name_tapped)
+    (response.on_hover_text("Announcements").clicked(), maps_tapped, name_tapped)
 }
 
 /// The glass pill with the map symbol and "Maps": Apple's glass button on iPhone with Liquid

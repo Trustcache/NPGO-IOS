@@ -148,7 +148,7 @@ private func glassButtonLabel(for symbol: String) -> String {
     switch symbol {
     case "chevron.left": return "Back"
     case "arrow.clockwise": return "Refresh"
-    case "bell": return "Notifications"
+    case "bell": return "Announcements"
     case "xmark": return "Close"
     case "qrcode.viewfinder": return "Scan attendance QR code"
     default: return "More"

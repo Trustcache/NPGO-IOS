@@ -423,7 +423,7 @@ private final class NotifCell: UITableViewCell {
     }
 }
 
-/// "No notifications": a plain symbol, a title and a line, centred.
+/// "No announcements": a plain symbol, a title and a line, centred.
 private final class NotifEmptyCell: UITableViewCell {
     private let icon = UIImageView()
     private let titleLabel = UILabel()
@@ -436,7 +436,7 @@ private final class NotifEmptyCell: UITableViewCell {
         icon.contentMode = .scaleAspectFit
         icon.tintColor = .label
         icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 38, weight: .regular)
-        titleLabel.text = "No notifications"
+        titleLabel.text = "No announcements"
         titleLabel.font = UIFont.systemFont(ofSize: 22, weight: .bold)
         titleLabel.textAlignment = .center
         hintLabel.font = UIFont.systemFont(ofSize: 16)
@@ -466,7 +466,7 @@ private final class NotifEmptyCell: UITableViewCell {
     func configure(hint: String) {
         hintLabel.text = hint
         hintLabel.isHidden = hint.isEmpty
-        accessibilityLabel = ["No notifications", hint].filter { !$0.isEmpty }.joined(separator: ", ")
+        accessibilityLabel = ["No announcements", hint].filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }
 
@@ -486,7 +486,7 @@ final class NotifListViewController: UIViewController, UITableViewDataSource, UI
     init(sheet: NotificationsSheet) {
         self.sheet = sheet
         super.init(nibName: nil, bundle: nil)
-        title = "Notifications"
+        title = "Announcements"
         navigationItem.largeTitleDisplayMode = .always
         navigationItem.rightBarButtonItem = UIBarButtonItem(
             barButtonSystemItem: .close, target: self, action: #selector(closeTapped)
@@ -541,7 +541,7 @@ final class NotifListViewController: UIViewController, UITableViewDataSource, UI
         if model.blocked {
             notices.append(.notice(
                 symbol: "exclamationmark.triangle.fill", tint: .systemOrange,
-                text: "Notifications are blocked for this student account by the server."
+                text: "Announcements are blocked for this student account by the server."
             ))
         }
         if !model.error.isEmpty {
@@ -761,7 +761,7 @@ final class NotifDetailViewController: UIViewController, UITableViewDataSource, 
         let model = sheet.model
         var built: [(title: String, rows: [NotifDetailRow])] = []
         guard let item = model.item(id) else {
-            built.append((title: "", rows: [.message(model.emptyHint.isEmpty ? "This notification is no longer available." : model.emptyHint)]))
+            built.append((title: "", rows: [.message(model.emptyHint.isEmpty ? "This announcement is no longer available." : model.emptyHint)]))
             sections = built
             footer = ""
             return

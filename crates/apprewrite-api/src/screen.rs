@@ -39,7 +39,7 @@ impl Screen {
             Self::ModuleClasses(_) => "Module classes",
             Self::Attendance => "Attendance",
             Self::ECard => "eCard",
-            Self::Notifications => "Notifications",
+            Self::Notifications => "Announcements",
             Self::NotificationDetail(_) => "Notification",
             Self::Exams => "Exam Results",
             Self::Gpa => "GPA Calculator",
