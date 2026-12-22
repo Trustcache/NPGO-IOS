@@ -1295,8 +1295,11 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             Haptics.light()
             if event == "open_system_notifications" {
                 // The app's own page in iOS Settings → Notifications.
-                let target = UIApplication.openNotificationSettingsURLString
-                if let url = URL(string: target) ?? URL(string: UIApplication.openSettingsURLString) {
+                var target = UIApplication.openSettingsURLString
+                if #available(iOS 16.0, *) {
+                    target = UIApplication.openNotificationSettingsURLString
+                }
+                if let url = URL(string: target) {
                     UIApplication.shared.open(url)
                 }
                 break
