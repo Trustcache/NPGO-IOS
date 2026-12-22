@@ -95,7 +95,11 @@ enum NPStore {
             ),
         ]
         let snapshot = WSnapshot(
-            v: 1, today: dayKey.string(from: now), signed_in: true, nickname: nil,
+            v: 1, deadlines: [
+                WDeadline(d: dayKey.string(from: now), t: "11:59 PM", n: "Chapter 5 Quiz", k: "Quiz", p: "Closes", w: now.timeIntervalSince1970 + 86400),
+                WDeadline(d: dayKey.string(from: now.addingTimeInterval(172800)), t: "5:00 PM", n: "Lab Report 2", k: "Assignment", p: "Due", w: now.timeIntervalSince1970 + 172800),
+            ],
+            today: dayKey.string(from: now), signed_in: true, nickname: nil,
             hero: 0x3A3F9E, primary: 0x4F5BD5, danger: 0xE5484D, classes: [], blue: []
         )
         return (snapshot, lessons)
@@ -617,10 +621,14 @@ struct NPGoCalendarWidget: Widget {
 
 struct DeadlineProvider: TimelineProvider {
     func placeholder(in context: Context) -> NPEntry {
-        NPEntry(date: Date(), snapshot: nil, lessons: [])
+        NPEntry(date: Date(), snapshot: NPStore.sample(now: Date()).0, lessons: [])
     }
 
     func getSnapshot(in context: Context, completion: @escaping (NPEntry) -> Void) {
+        if context.isPreview {
+            completion(placeholder(in: context))
+            return
+        }
         completion(NPEntry(date: Date(), snapshot: NPStore.load(), lessons: []))
     }
 
