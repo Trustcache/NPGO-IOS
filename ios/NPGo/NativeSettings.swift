@@ -810,38 +810,36 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
             ? [SettingsRow(id: "remove_profile_picture", kind: .picture(title: "Remove Profile Picture", remove: true))]
             : [])),
         SettingsSection(
-            id: "display", header: nil,
-            footer: values.bool("haptics")
-                ? "Haptics are taps from the tab bar, controls and sliders. Drag Haptic Strength to feel each step."
-                : "Haptics are taps from the tab bar, controls and sliders.",
+            id: "home", header: "Home",
+            footer: "A CT/Exam Card will appear on your home tab " + leadDays + " before your CT/Exam.",
             rows: [
                 SettingsRow(id: "barcode_home", kind: .toggle(key: "barcode_home", title: "Barcode on Home")),
+                SettingsRow(id: "deadlines_home", kind: .toggle(key: "deadlines_home", title: "Show Deadlines on Home")),
+                SettingsRow(id: "ct_home_lead", kind: .daysMenu(key: "ct_home_lead", title: "Exam Timetable Visibility", presets: [1, 3, 7])),
+            ]
+        ),
+        SettingsSection(
+            id: "brightspace", header: "Brightspace",
+            footer: "In Brightspace open Calendar, tap Subscribe, copy the link and paste it here.",
+            rows: [SettingsRow(id: "deadlines_url", kind: .text(key: "deadlines_url", title: "Calendar Link", placeholder: "Paste link"))]
+        ),
+        SettingsSection(id: "pages", header: nil, footer: nil, rows: [
+            SettingsRow(id: "notifications_page", kind: .page(title: "Notifications", action: "notifications")),
+            SettingsRow(id: "campus_page", kind: .page(title: "Campus Map Preferences", action: "campus")),
+        ]),
+        SettingsSection(
+            id: "general", header: "General", footer: nil,
+            rows: [
                 SettingsRow(id: "barcode_more", kind: .toggle(key: "barcode_more", title: "Barcode on More")),
                 SettingsRow(id: "haptics", kind: .toggle(key: "haptics", title: "Haptics")),
             ] + (values.bool("haptics")
                 ? [SettingsRow(id: "haptic_strength", kind: .slider(key: "haptic_strength", title: "Haptic Strength", minKey: "haptic_strength_min", maxKey: "haptic_strength_max", unit: "%", step: 5, ticks: true, test: false))]
-                : [])
-        ),
-        SettingsSection(
-            id: "ct_home", header: nil,
-            footer: "A CT/Exam Card will appear on your home tab " + leadDays + " before your CT/Exam.",
-            rows: [SettingsRow(id: "ct_home_lead", kind: .daysMenu(key: "ct_home_lead", title: "Exam Timetable Visibility", presets: [1, 3, 7]))]
-        ),
-        SettingsSection(
-            id: "deadlines", header: nil,
-            footer: "In Brightspace open Calendar, tap Subscribe, copy the link and paste it here.",
-            rows: [
-                SettingsRow(id: "notifications_page", kind: .page(title: "Notifications", action: "notifications")),
-                SettingsRow(id: "campus_page", kind: .page(title: "Campus Map Preferences", action: "campus")),
-                SettingsRow(id: "deadlines_url", kind: .text(key: "deadlines_url", title: "Brightspace Calendar Link", placeholder: "Paste link")),
-                SettingsRow(id: "deadlines_home", kind: .toggle(key: "deadlines_home", title: "Show Deadlines on Home")),
+                : []) + [
+                SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Biometrics")),
             ]
         ),
     ]
     main.append(contentsOf: [
-        SettingsSection(id: "security", header: "Security", footer: "Ask for biometrics (or your passcode) every time you open NP Stop!", rows: [
-            SettingsRow(id: "face_id", kind: .toggle(key: "face_id", title: "Unlock with Biometrics")),
-        ]),
         SettingsSection(id: "developer", header: nil, footer: nil, rows: [
             SettingsRow(id: "developer", kind: .page(title: "Developer Options", action: "developer")),
         ]),
