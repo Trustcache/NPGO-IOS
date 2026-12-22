@@ -400,8 +400,8 @@ final class GlassPillView: UIView {
         bar.center = CGPoint(x: bounds.maxX + 16 - size.width / 2, y: bounds.midY)
         bar.layoutIfNeeded()
         guard #available(iOS 17.0, *), window != nil else { return }
-        let item = barItem.frame(in: bar)
-        if !item.isNull, !item.isEmpty {
+        // nil until the bar has made a view for the item.
+        if let item = barItem.frame(in: bar), !item.isNull, !item.isEmpty {
             bar.center = CGPoint(
                 x: bounds.midX + size.width / 2 - item.midX,
                 y: bounds.midY + size.height / 2 - item.midY
