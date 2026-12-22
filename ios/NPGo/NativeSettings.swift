@@ -784,6 +784,18 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
             footer: "A CT/Exam Card will appear on your home tab " + leadDays + " before your CT/Exam.",
             rows: [SettingsRow(id: "ct_home_lead", kind: .daysMenu(key: "ct_home_lead", title: "Exam Timetable Visibility", presets: [1, 3, 7]))]
         ),
+        SettingsSection(
+            id: "deadlines", header: nil,
+            footer: { () -> String in
+                let status = values.string("deadlines_status")
+                let how = "In Brightspace open Calendar, tap Subscribe, copy the link and paste it here. Deadlines show on Home and in the Timetable's Deadlines tab, where the ⋯ menu filters them."
+                return status.isEmpty ? how : how + "\n" + status
+            }(),
+            rows: [
+                SettingsRow(id: "deadlines_url", kind: .text(key: "deadlines_url", title: "Brightspace Link", placeholder: "Paste link")),
+                SettingsRow(id: "deadlines_month", kind: .toggle(key: "deadlines_month", title: "Show in Monthly View")),
+            ]
+        ),
         SettingsSection(id: "campus_page", header: nil, footer: nil, rows: [
             SettingsRow(id: "campus_page", kind: .page(title: "Campus Map Preferences", action: "campus")),
         ]),
@@ -1198,7 +1210,11 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             cell.useRoundedHighlight(dark: theme.dark)
         case let .text(key, title, placeholder):
             guard let cell = cell as? SettingsTextCell else { return }
-            cell.configure(title: title, placeholder: placeholder, text: values.string(key), maxLength: values.int("nickname_max", 24))
+            cell.configure(
+                title: title, placeholder: placeholder, text: values.string(key),
+                maxLength: key == "deadlines_url" ? 800 : values.int("nickname_max", 24),
+                isLink: key == "deadlines_url"
+            )
             cell.onChange = { text in
                 NativeSettings.shared.change(key, text)
             }
@@ -1560,10 +1576,13 @@ final class SettingsTextCell: UITableViewCell, UITextFieldDelegate {
         fatalError("init(coder:) is not used")
     }
 
-    func configure(title: String, placeholder: String, text: String, maxLength: Int) {
+    func configure(title: String, placeholder: String, text: String, maxLength: Int, isLink: Bool = false) {
         titleLabel.text = title
         field.placeholder = placeholder
         self.maxLength = max(maxLength, 1)
+        // A link is typed (or pasted) as it is: no capitals, the web keyboard.
+        field.keyboardType = isLink ? .URL : .default
+        field.autocapitalizationType = isLink ? .none : .words
         // What is being typed belongs to the finger; the app's copy catches up afterwards.
         if !field.isFirstResponder, field.text != text {
             field.text = text

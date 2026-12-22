@@ -122,6 +122,11 @@ pub fn ui(
         ui.add_space(10.0);
     }
 
+    // Brightspace deadlines in the coming week (only when a calendar link is set).
+    if super::deadlines::home_card(ui, state, today) {
+        state.show_timetable_deadlines();
+        return Some(Screen::Timetable);
+    }
     if barcode.has_image() && state.show_barcode_home() {
         widgets::barcode_card(ui, barcode, true, "");
         ui.add_space(8.0);

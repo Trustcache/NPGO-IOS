@@ -44,14 +44,25 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
     // The CT & Exam list has nothing to do with adding classes or views: its menu is only the
     // switch for the exams the school has not confirmed yet.
     let tests_open = state.timetable_tests_open();
+    let deadlines_open = state.timetable_deadlines_open();
     let show_tentative = state.show_tentative_exams();
-    let entries = if tests_open {
+    // The Deadlines tab has its own menu: the filter, and a refresh.
+    let deadline_entries = super::deadlines::menu_entries(state);
+    let entries = if deadlines_open {
+        Vec::new()
+    } else if tests_open {
         tests_menu_entries(show_tentative)
     } else {
         menu_entries(show_oal, ct_only, month)
     };
-    let items: Vec<widgets::MenuItem> = entries.iter().map(|(_, item)| item.clone()).collect();
-    let subtitle = if month && !state.timetable_tests_open() {
+    let items: Vec<widgets::MenuItem> = if deadlines_open {
+        deadline_entries.iter().map(|(_, item)| *item).collect()
+    } else {
+        entries.iter().map(|(_, item)| *item).collect()
+    };
+    let subtitle = if deadlines_open {
+        "Brightspace".to_owned()
+    } else if month && !state.timetable_tests_open() {
         super::timetable_month::month_title(ui.ctx(), today)
     } else {
         week_range(monday)
@@ -61,7 +72,11 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
         state.back();
         return;
     }
-    if let Some(entry) = pick.and_then(|index| entries.get(index)).map(|(entry, _)| *entry) {
+    if deadlines_open {
+        if let Some(entry) = pick.and_then(|index| deadline_entries.get(index)).map(|(entry, _)| *entry) {
+            super::deadlines::apply(state, entry);
+        }
+    } else if let Some(entry) = pick.and_then(|index| entries.get(index)).map(|(entry, _)| *entry) {
         if entry == MenuEntry::Tentative {
             state.set_show_tentative_exams(!show_tentative);
         } else {
@@ -77,18 +92,18 @@ pub fn pinned(ui: &mut Ui, state: &mut AppState) {
 
     // A top-level switch keeps CT & Exam one tap away instead of below the
     // whole week board.
-    let tab = usize::from(state.timetable_tests_open());
-    if let Some(index) = widgets::segmented(ui, &["Timetable", "CT & Exam"], tab) {
-        if index == 1 {
-            state.show_timetable_tests();
-        } else {
-            state.show_timetable_tab();
+    let tab = if deadlines_open { 2 } else { usize::from(state.timetable_tests_open()) };
+    if let Some(index) = widgets::segmented(ui, &["Timetable", "CT & Exam", "Deadlines"], tab) {
+        match index {
+            2 => state.show_timetable_deadlines(),
+            1 => state.show_timetable_tests(),
+            _ => state.show_timetable_tab(),
         }
     }
     ui.add_space(12.0);
 
     // The days stay put above the week as it scrolls under them (the month view has its own).
-    if !state.timetable_tests_open() && !state.timetable_month() {
+    if !state.timetable_tests_open() && !state.timetable_deadlines_open() && !state.timetable_month() {
         let width = ui.available_width().max(1.0);
         let chip_width = ((width - WEEK_TIME_WIDTH - COLUMN_GAP * 4.0) / 5.0).max(1.0);
         ui.horizontal(|ui| {
@@ -114,7 +129,9 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     state.ensure_ct_list();
     let monday = shown_monday(state, &classes, today);
 
-    if state.timetable_tests_open() {
+    if state.timetable_deadlines_open() {
+        super::deadlines::panel(ui, state);
+    } else if state.timetable_tests_open() {
         tests_panel(ui, state);
     } else if state.timetable_month() {
         if let Some(class) = super::timetable_month::month_view(ui, state, &classes, today) {

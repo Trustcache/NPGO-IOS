@@ -3,8 +3,12 @@
 //! Live network is always available; signing in is the only gate before a
 //! screen issues its own typed core request.
 
+// The settings snapshot is one long `json!` literal: it outgrew the default expansion depth.
+#![recursion_limit = "512"]
+
 pub mod academic_calendar;
 pub mod calendar_sync;
+pub mod deadlines;
 pub mod widget_snapshot;
 pub mod app;
 pub mod class_countdown;

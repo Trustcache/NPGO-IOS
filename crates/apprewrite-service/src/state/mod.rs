@@ -715,6 +715,7 @@ pub struct AppState {
     /// A request is dispatched once on first open and the outcome is cached for
     /// the session; only the error state exposes a manual retry.
     timetable_tests_open: bool,
+    timetable_deadlines_open: bool,
     timetable_tests_loading: bool,
     timetable_tests_error: Option<String>,
     timetable_tests: Option<TimetableTests>,
@@ -874,6 +875,7 @@ impl AppState {
             timetable_selected: None,
             class_details: ClassDetailsCache::default(),
             timetable_tests_open: false,
+            timetable_deadlines_open: false,
             timetable_tests_loading: false,
             timetable_tests_error: None,
             timetable_tests: None,
@@ -1402,6 +1404,62 @@ impl AppState {
         }
         self.settings.leave_by_enabled = on;
         self.persist_settings();
+    }
+
+    /// The Brightspace calendar link, as the student pasted it.
+    pub fn deadlines_url(&self) -> &str {
+        &self.settings.deadlines_url
+    }
+
+    pub fn set_deadlines_url(&mut self, url: &str) {
+        let url = url.trim().to_owned();
+        if self.settings.deadlines_url == url {
+            return;
+        }
+        self.settings.deadlines_url = url;
+        self.persist_settings();
+    }
+
+    /// What the deadlines filter hides (see `deadlines::is_visible`).
+    pub fn deadlines_hidden(&self) -> &[String] {
+        &self.settings.deadlines_hidden
+    }
+
+    /// Hide or show one filter key.
+    pub fn set_deadline_hidden(&mut self, key: &str, hidden: bool) {
+        let list = &mut self.settings.deadlines_hidden;
+        let present = list.iter().any(|entry| entry == key);
+        if present == hidden {
+            return;
+        }
+        if hidden {
+            list.push(key.to_owned());
+        } else {
+            list.retain(|entry| entry != key);
+        }
+        self.persist_settings();
+    }
+
+    pub fn deadlines_in_month(&self) -> bool {
+        self.settings.deadlines_in_month
+    }
+
+    pub fn set_deadlines_in_month(&mut self, on: bool) {
+        if self.settings.deadlines_in_month == on {
+            return;
+        }
+        self.settings.deadlines_in_month = on;
+        self.persist_settings();
+    }
+
+    /// Whether the Timetable page shows its Deadlines tab (not kept between launches).
+    pub fn timetable_deadlines_open(&self) -> bool {
+        self.timetable_deadlines_open
+    }
+
+    pub fn show_timetable_deadlines(&mut self) {
+        self.timetable_deadlines_open = true;
+        self.timetable_tests_open = false;
     }
 
     /// Spare minutes wanted on top of the travel time: 0, 5 or 10.
@@ -2700,12 +2758,14 @@ impl AppState {
     /// while hidden, so switching back does not repeat the read.
     pub fn show_timetable_tab(&mut self) {
         self.timetable_tests_open = false;
+        self.timetable_deadlines_open = false;
     }
 
     /// Show the CT & Exam tab. The first open dispatches the single tests
     /// read; later opens reuse the cached outcome.
     pub fn show_timetable_tests(&mut self) {
         self.timetable_tests_open = true;
+        self.timetable_deadlines_open = false;
         if self.timetable_tests_stale && !self.timetable_tests_loading {
             // The shared data was refreshed after this list was read: read it again.
             self.timetable_tests_stale = false;

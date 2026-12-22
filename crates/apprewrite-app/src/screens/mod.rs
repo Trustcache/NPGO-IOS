@@ -1,6 +1,7 @@
 //! Screen modules and dispatch.
 
 mod attendance;
+pub(crate) mod deadlines;
 mod library;
 mod map;
 pub(crate) mod balance;

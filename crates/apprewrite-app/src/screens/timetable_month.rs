@@ -214,6 +214,18 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
         entries
     };
     let test_dates: HashSet<NaiveDate> = tests.iter().map(|test| test.date).collect();
+    // Brightspace deadlines (a small square in the accent colour under the day), when switched on.
+    let (deadline_items, deadline_hidden) = if state.deadlines_in_month() {
+        crate::deadlines::tick(ui.ctx(), state.deadlines_url());
+        (crate::deadlines::snapshot().items, state.deadlines_hidden().to_vec())
+    } else {
+        (std::sync::Arc::new(Vec::new()), Vec::new())
+    };
+    let deadline_days: HashSet<NaiveDate> = deadline_items
+        .iter()
+        .filter(|item| crate::deadlines::is_visible(item, &deadline_hidden))
+        .map(crate::deadlines::Deadline::date)
+        .collect();
 
     let width = ui.available_width().max(1.0);
 
@@ -338,6 +350,12 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
                 ui.painter().circle_filled(at, 2.6, theme::primary());
             }
         }
+        if deadline_days.contains(&date) {
+            // Beside the class dot when there is one, else under the number.
+            let x = if entries.is_empty() { cell.center().x } else { cell.center().x + 8.0 };
+            let square = Rect::from_center_size(Pos2::new(x, cell.bottom() - 7.0), Vec2::splat(5.0));
+            ui.painter().rect_filled(square, CornerRadius::same(1), theme::accent());
+        }
     }
     if let Some(date) = picked_day {
         if date != view.selected {
@@ -360,6 +378,10 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
             (Mark::Red, "CT/Exam"),
         ],
     );
+    if !deadline_days.is_empty() {
+        ui.add_space(2.0);
+        legend(ui, width, ct, &[(Mark::Square, "Brightspace deadline")]);
+    }
     ui.add_space(12.0);
 
     // --- the selected day ------------------------------------------------------------------
@@ -379,7 +401,11 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
     let mut day_tests: Vec<&UiClass> = tests.iter().filter(|test| test.date == date).collect();
     day_tests.sort_by(|a, b| a.start.cmp(&b.start));
     let mut picked = None;
-    if entries.is_empty() && day_tests.is_empty() {
+    let day_deadlines: Vec<&crate::deadlines::Deadline> = deadline_items
+        .iter()
+        .filter(|item| item.date() == date && crate::deadlines::is_visible(item, &deadline_hidden))
+        .collect();
+    if entries.is_empty() && day_tests.is_empty() && day_deadlines.is_empty() {
         let message = match (&note, known_until(classes)) {
             _ if ct_only => "CT Timetable is on: no common test this day.".to_owned(),
             (Some(note), _) => format!("{note}. No classes."),
@@ -403,6 +429,10 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
             class_row(ui, width, ct, test, false, test.kind.tag());
             ui.add_space(8.0);
         }
+        for item in &day_deadlines {
+            super::deadlines::row(ui, width, item, today);
+            ui.add_space(6.0);
+        }
         if entries.iter().any(|entry| entry.expected) {
             ui.label(
                 egui::RichText::new("Expected classes repeat your latest synced week. The school may change them.")
@@ -420,6 +450,7 @@ enum Mark {
     Dot,
     Ring,
     Red,
+    Square,
 }
 
 /// The legend: laid out by hand so it wraps inside `width` and never makes the page wider.
@@ -459,6 +490,9 @@ fn legend(ui: &mut Ui, width: f32, ct: Color32, items: &[(Mark, &str)]) {
             }
             Mark::Red => {
                 painter.text(mark_center, Align2::CENTER_CENTER, "12", theme::font_bold(11.5), ct);
+            }
+            Mark::Square => {
+                painter.rect_filled(Rect::from_center_size(mark_center, Vec2::splat(6.0)), CornerRadius::same(1), theme::accent());
             }
         }
         painter.galley(
