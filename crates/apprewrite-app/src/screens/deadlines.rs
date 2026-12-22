@@ -42,6 +42,10 @@ pub fn menu_entries(state: &AppState) -> Vec<(Entry, MenuItem<'static>)> {
         MenuItem::toggle("Opening dates", !is_hidden(deadlines::OPENS_KEY)),
     ));
     entries.push((Entry::InMonth, MenuItem::toggle("Show in Monthly View", state.deadlines_in_month())));
+    // A filter: on iPhone it stays open while kinds are ticked.
+    for (_, item) in &mut entries {
+        item.keeps_open = true;
+    }
     entries
 }
 

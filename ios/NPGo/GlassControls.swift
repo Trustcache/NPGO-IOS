@@ -397,7 +397,7 @@ final class GlassPillView: UIView {
 
         if spec.menu != appliedMenu {
             appliedMenu = spec.menu
-            opensPopover = TogglePopover.hasMarks(spec.menu)
+            opensPopover = TogglePopover.keepsOpen(spec.menu)
             if spec.menu.isEmpty || opensPopover {
                 button.menu = nil
                 button.showsMenuAsPrimaryAction = false

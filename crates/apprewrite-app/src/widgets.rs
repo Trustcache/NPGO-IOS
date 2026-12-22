@@ -1505,6 +1505,9 @@ pub struct MenuItem<'a> {
     pub checked: Option<bool>,
     /// A divider line before this entry.
     pub divider_before: bool,
+    /// iPhone: the menu stays open while its ticks are switched (a filter). Only the Deadlines
+    /// filter asks for this; every other menu is the system's own and closes at a tap.
+    pub keeps_open: bool,
 }
 
 impl<'a> MenuItem<'a> {
@@ -1513,6 +1516,7 @@ impl<'a> MenuItem<'a> {
             title,
             checked: None,
             divider_before: false,
+            keeps_open: false,
         }
     }
 
@@ -1521,6 +1525,7 @@ impl<'a> MenuItem<'a> {
             title,
             checked: Some(on),
             divider_before: true,
+            keeps_open: false,
         }
     }
 }
@@ -1528,6 +1533,10 @@ impl<'a> MenuItem<'a> {
 /// The platform's one-line-per-entry menu text.
 fn menu_text(items: &[MenuItem]) -> String {
     let mut text = String::new();
+    // "K": a filter menu that stays open (see `MenuItem::keeps_open`).
+    if items.first().is_some_and(|item| item.keeps_open) {
+        text.push_str("K\n");
+    }
     for (index, item) in items.iter().enumerate() {
         if index > 0 && item.divider_before {
             text.push_str("-\n");
@@ -4312,6 +4321,9 @@ mod tests {
             menu_text(&items),
             "A\tAdd class\nA\tExport\n-\n1\tShow OAL classes\n"
         );
+        let mut filter = MenuItem::toggle("Only", true);
+        filter.keeps_open = true;
+        assert_eq!(menu_text(&[filter]), "K\n1\tOnly\n");
         let off = [MenuItem::toggle("Only", false)];
         // A divider before the very first entry would be an empty group: it is left out.
         assert_eq!(menu_text(&off), "0\tOnly\n");

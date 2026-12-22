@@ -205,9 +205,10 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
         return rows
     }
 
-    /// Whether a menu text has any row with a mark (those open as this popover).
-    static func hasMarks(_ text: String) -> Bool {
-        text.split(separator: "\n").contains { $0.hasPrefix("0\t") || $0.hasPrefix("1\t") }
+    /// Whether a menu text asks to stay open ("K" on its first line): only the Deadlines filter
+    /// does. Every other menu is a system menu.
+    static func keepsOpen(_ text: String) -> Bool {
+        text.hasPrefix("K\n")
     }
 
     /// The controller to present from: the top one of the window.
@@ -229,7 +230,7 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
         if let controller = popover.popoverPresentationController {
             controller.sourceView = source
             controller.sourceRect = source.bounds
-            controller.permittedArrowDirections = .up
+            controller.permittedArrowDirections = []
             controller.delegate = popover
         }
         presenter.present(popover, animated: true)
@@ -244,7 +245,7 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
         let popover = TogglePopover(rows: rows, heading: heading, onPick: onPick)
         if let controller = popover.popoverPresentationController {
             controller.barButtonItem = item
-            controller.permittedArrowDirections = .up
+            controller.permittedArrowDirections = []
             controller.delegate = popover
         }
         presenter.present(popover, animated: true)
