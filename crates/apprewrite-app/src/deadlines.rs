@@ -4,7 +4,7 @@
 //! it once in Settings; this module reads it in the background, keeps the last good copy so the
 //! list works offline, and sorts every entry into a kind (assignment, quiz, test, discussion,
 //! task) and a phase (due, closes, opens) so the student can hide the ones that are noise, such as
-//! the "opens" dates or the eTests. Nothing here needs the student to be signed in: the link
+//! the "opens" dates or the eTests (the practice quizzes in the "(eTest)" courses). Nothing here needs the student to be signed in: the link
 //! carries its own key, which is why it is never logged.
 
 use apprewrite_platform as platform;
@@ -31,8 +31,10 @@ const SINGAPORE_OFFSET_SECS: i64 = 8 * 3600;
 pub enum Kind {
     Assignment,
     Quiz,
-    /// Tests, eTests and exams.
+    /// Tests that need a password or the lockdown browser, and exams.
     Test,
+    /// Anything from an "(eTest)" course (the practice and revision material), or called an eTest.
+    ETest,
     Discussion,
     Task,
     Other,
@@ -51,10 +53,11 @@ pub enum Phase {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Assignment,
         Kind::Quiz,
         Kind::Test,
+        Kind::ETest,
         Kind::Discussion,
         Kind::Task,
         Kind::Other,
@@ -64,7 +67,8 @@ impl Kind {
         match self {
             Kind::Assignment => "Assignments",
             Kind::Quiz => "Quizzes",
-            Kind::Test => "Tests & eTests",
+            Kind::Test => "Tests",
+            Kind::ETest => "eTests",
             Kind::Discussion => "Discussions",
             Kind::Task => "Tasks",
             Kind::Other => "Other",
@@ -77,6 +81,7 @@ impl Kind {
             Kind::Assignment => "Assignment",
             Kind::Quiz => "Quiz",
             Kind::Test => "Test",
+            Kind::ETest => "eTest",
             Kind::Discussion => "Discussion",
             Kind::Task => "Task",
             Kind::Other => "Event",
@@ -88,6 +93,7 @@ impl Kind {
             Kind::Assignment => "assignment",
             Kind::Quiz => "quiz",
             Kind::Test => "test",
+            Kind::ETest => "etest",
             Kind::Discussion => "discussion",
             Kind::Task => "task",
             Kind::Other => "other",
@@ -312,8 +318,8 @@ fn to_deadline(props: &[(String, String, String)]) -> Option<Deadline> {
     let categories = find(props, "CATEGORIES").map(|(_, _, text)| unescape(text)).unwrap_or_default();
     let uid = find(props, "UID").map(|(_, _, text)| text.trim().to_owned()).unwrap_or_default();
     let (title, phase) = split_phase(&summary);
-    let kind = classify(&title, &description);
     let course = if !location.is_empty() { location } else { categories };
+    let kind = classify(&title, &description, &course);
     Some(Deadline {
         uid: if uid.is_empty() { format!("{title}@{stamp}") } else { uid },
         title,
@@ -382,24 +388,80 @@ fn split_phase(summary: &str) -> (String, Phase) {
     (summary.to_owned(), Phase::Event)
 }
 
-/// The kind of a deadline: from the words in its title, and failing that from the Brightspace
-/// address in its description (which names the tool it belongs to).
-fn classify(title: &str, description: &str) -> Kind {
-    let title = title.to_ascii_lowercase();
-    let description = description.to_ascii_lowercase();
-    let has = |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
-    if has(&title, &["discussion", "forum"]) {
+/// The lower-case words of a text (letters and digits; everything else separates).
+fn words(text: &str) -> Vec<String> {
+    text.split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+        .map(str::to_lowercase)
+        .collect()
+}
+
+/// Whether one of `list` is a whole word of the text, or that word with an "s" ("exams"): never
+/// a piece of a longer word ("examples" is not "exam", "label" is not "lab").
+fn has_word(text: &[String], list: &[&str]) -> bool {
+    text.iter().any(|word| {
+        list.iter()
+            .any(|wanted| word == wanted || (word.len() == wanted.len() + 1 && word.starts_with(wanted) && word.ends_with('s')))
+    })
+}
+
+/// An eTest: the practice and revision material that lives in a course called "(eTest) ...", whose
+/// code ends in "-ET". The word eTest in a title counts too.
+fn is_etest(course: &[String], title: &[String], description: &[String]) -> bool {
+    let named = |text: &[String]| {
+        has_word(text, &["etest"]) || text.windows(2).any(|pair| pair[0] == "e" && has_word(&pair[1..], &["test"]))
+    };
+    // A course code such as 26S2-28DIGF_012422-ET: the word "et" next to a word that starts with a digit.
+    let code = course.iter().any(|word| word == "et") && course.iter().any(|word| word.starts_with(|ch: char| ch.is_ascii_digit()));
+    named(course) || named(title) || named(description) || code
+}
+
+/// The kind of a deadline.
+///
+/// An eTest is whatever comes from an "(eTest)" course. A test is one that asks for a password or the
+/// lockdown browser, or that is called a test or an exam (unless it is only revision for one). The
+/// rest is told from the words of the title, whole words only, and failing that from the
+/// Brightspace address in the description (which names the tool it belongs to).
+fn classify(title: &str, description: &str, course: &str) -> Kind {
+    let title_words = words(title);
+    let description_words = words(description);
+    let course_words = words(course);
+    if is_etest(&course_words, &title_words, &description_words) {
+        return Kind::ETest;
+    }
+    if has_word(&title_words, &["discussion", "forum"]) {
         return Kind::Discussion;
     }
-    if has(&title, &["etest", "e-test", "e test", "test", "exam", "midterm", "final assessment"]) {
+    let spoken = format!("{} {}", title.to_lowercase(), description.to_lowercase());
+    let locked = ["lockdown", "lock down", "respondus", "safe exam browser", "password"]
+        .iter()
+        .any(|hint| spoken.contains(hint));
+    let revision = has_word(
+        &title_words,
+        &[
+            "revision", "revise", "practice", "past", "mock", "sample", "review", "prepare", "preparation", "tutorial", "guide",
+            "briefing", "video", "solution", "answer", "paper", "consultation",
+        ],
+    );
+    let called_a_test =
+        has_word(&title_words, &["test", "exam", "examination", "midterm"]) || spoken.contains("final assessment");
+    if locked || (called_a_test && !revision) {
         return Kind::Test;
     }
-    if has(&title, &["quiz"]) {
+    if has_word(&title_words, &["quiz", "quizzes"]) {
         return Kind::Quiz;
     }
-    if has(&title, &["assignment", "assgn", "essay", "report", "project", "worksheet", "submission", "presentation", "reflection", "lab"]) {
+    if has_word(
+        &title_words,
+        &[
+            "assignment", "assgn", "essay", "report", "project", "worksheet", "submission", "presentation", "reflection", "lab",
+            "homework",
+        ],
+    ) {
         return Kind::Assignment;
     }
+    let has = |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
+    let description = description.to_ascii_lowercase();
     if has(&description, &["/discussions/", "/discussion/"]) {
         return Kind::Discussion;
     }
@@ -498,7 +560,11 @@ pub fn tick(ctx: &egui::Context, link_text: &str) {
         }
     }
     let age = now - guard.fetched_at;
-    let due = guard.force || guard.fetched_at == 0 || !(0..REFRESH_AFTER_SECS).contains(&age);
+    // A failed read is tried again after a short wait, not left until the copy is 15 minutes old.
+    let due = guard.force
+        || guard.fetched_at == 0
+        || guard.error.is_some()
+        || !(0..REFRESH_AFTER_SECS).contains(&age);
     let waited = now - guard.attempted_at >= if guard.error.is_some() { RETRY_AFTER_SECS } else { 5 };
     if !due || !waited {
         return;
@@ -698,11 +764,44 @@ END:VCALENDAR\r\n";
         let by = |uid: &str| items.iter().find(|item| item.uid == uid).unwrap();
         assert_eq!((by("a1@d2l").kind, by("a1@d2l").phase), (Kind::Assignment, Phase::Due));
         assert_eq!((by("a2@d2l").kind, by("a2@d2l").phase), (Kind::Assignment, Phase::Opens));
-        assert_eq!((by("a3@d2l").kind, by("a3@d2l").phase), (Kind::Test, Phase::Closes));
+        assert_eq!((by("a3@d2l").kind, by("a3@d2l").phase), (Kind::ETest, Phase::Closes));
         assert_eq!((by("a4@d2l").kind, by("a4@d2l").phase), (Kind::Discussion, Phase::Due));
         // No word in the title, but a checklist address in the description.
         assert_eq!(by("t1").kind, Kind::Task);
         assert_eq!(by("a1@d2l").course, "ABC1234 Maths");
+    }
+
+    fn kind_of(title: &str, description: &str, course: &str) -> Kind {
+        classify(title, description, course)
+    }
+
+    /// The titles from a real calendar that were wrong: "Examples" is not "exam", and the practice
+    /// material in the eTest courses is eTest, not Test.
+    #[test]
+    fn words_are_whole_words_and_etests_come_from_their_course() {
+        let course = "ENGINEERING MATHEMATICS 2";
+        assert_eq!(kind_of("Chapter 3 (Video Examples)", "", course), Kind::Other);
+        assert_eq!(kind_of("Chapter 4 (Video Examples)", "see /d2l/lms/quizzing/user/x.d2l", course), Kind::Quiz);
+        assert_eq!(kind_of("Written Test Revision", "", course), Kind::Other);
+        assert_eq!(kind_of("Revision for Written Test, Common Test and Exam", "", course), Kind::Other);
+        assert_eq!(kind_of("Common Test Chapter Revisions and Past Year Papers", "", course), Kind::Other);
+        assert_eq!(kind_of("Table label", "", course), Kind::Other);
+        // The same titles inside an eTest course are eTests.
+        let etest = "(eTest) ENGINEERING MATHEMATICS 2 (28EMAT_012421)";
+        assert_eq!(kind_of("Chapter 3 (Video Examples)", "", etest), Kind::ETest);
+        assert_eq!(kind_of("Written Test Revision", "", etest), Kind::ETest);
+        assert_eq!(kind_of("Chapter 3", "", "26S2-28DIGF_012422-ET"), Kind::ETest);
+        assert_eq!(kind_of("eTest 2 (Week 7)", "", course), Kind::ETest);
+        assert_eq!(kind_of("E-Test 1", "", course), Kind::ETest);
+        // A test is one that asks for a password or the lockdown browser, or is called a test.
+        assert_eq!(kind_of("Chapter 5 Quiz", "Requires Respondus LockDown Browser", course), Kind::Test);
+        assert_eq!(kind_of("Chapter 5 Quiz", "Password: given in class", course), Kind::Test);
+        assert_eq!(kind_of("Common Test 1", "", course), Kind::Test);
+        assert_eq!(kind_of("Midterm exams", "", course), Kind::Test);
+        assert_eq!(kind_of("Chapter 5 Quiz", "", course), Kind::Quiz);
+        assert_eq!(kind_of("Lab reports", "", course), Kind::Assignment);
+        assert_eq!(kind_of("Week 3 Discussion", "", etest), Kind::ETest);
+        assert_eq!(kind_of("Week 3 Discussion", "", course), Kind::Discussion);
     }
 
     #[test]
@@ -712,8 +811,9 @@ END:VCALENDAR\r\n";
         let shown: Vec<&str> = items.iter().filter(|item| is_visible(item, &hidden)).map(|item| item.uid.as_str()).collect();
         assert!(!shown.contains(&"a2@d2l"), "the opens date is hidden by default");
         assert_eq!(shown.len(), 4);
-        let hidden = vec![OPENS_KEY.to_owned(), kind_key(Kind::Test)];
-        assert!(!items.iter().filter(|item| is_visible(item, &hidden)).any(|item| item.kind == Kind::Test));
+        let hidden = vec![OPENS_KEY.to_owned(), kind_key(Kind::ETest)];
+        assert!(!items.iter().filter(|item| is_visible(item, &hidden)).any(|item| item.kind == Kind::ETest));
+        assert_eq!(items.iter().filter(|item| is_visible(item, &hidden)).count(), 3);
         let nothing_hidden: Vec<String> = Vec::new();
         assert_eq!(items.iter().filter(|item| is_visible(item, &nothing_hidden)).count(), 5);
     }

@@ -437,8 +437,8 @@ pub struct SettingsFile {
     pub deadlines_url: String,
     /// What the deadlines filter hides: `kind:test`, `phase:opens`, and so on.
     pub deadlines_hidden: Vec<String>,
-    /// Whether deadlines also show on the month view of the Timetable.
-    pub deadlines_in_month: bool,
+    /// Whether the "Due soon" card shows on Home.
+    pub deadlines_on_home: bool,
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -503,7 +503,7 @@ impl Default for SettingsFile {
             leave_by_extra_min: 5,
             deadlines_url: String::new(),
             deadlines_hidden: vec!["phase:opens".to_owned()],
-            deadlines_in_month: true,
+            deadlines_on_home: true,
         }
     }
 }
@@ -1091,7 +1091,7 @@ mod tests {
             leave_by_extra_min: 5,
             deadlines_url: String::new(),
             deadlines_hidden: vec!["phase:opens".to_owned()],
-            deadlines_in_month: true,
+            deadlines_on_home: true,
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1328,7 +1328,7 @@ mod tests {
             leave_by_extra_min: 5,
             deadlines_url: String::new(),
             deadlines_hidden: vec!["phase:opens".to_owned()],
-            deadlines_in_month: true,
+            deadlines_on_home: true,
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1458,7 +1458,7 @@ mod tests {
             leave_by_extra_min: 5,
             deadlines_url: String::new(),
             deadlines_hidden: vec!["phase:opens".to_owned()],
-            deadlines_in_month: true,
+            deadlines_on_home: true,
             },
         )
         .unwrap();

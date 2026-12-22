@@ -786,14 +786,10 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
         ),
         SettingsSection(
             id: "deadlines", header: nil,
-            footer: { () -> String in
-                let status = values.string("deadlines_status")
-                let how = "In Brightspace open Calendar, tap Subscribe, copy the link and paste it here. Deadlines show on Home and in the Timetable's Deadlines tab, where the ⋯ menu filters them."
-                return status.isEmpty ? how : how + "\n" + status
-            }(),
+            footer: "In Brightspace open Calendar, tap Subscribe, copy the link and paste it here.",
             rows: [
                 SettingsRow(id: "deadlines_url", kind: .text(key: "deadlines_url", title: "Brightspace Link", placeholder: "Paste link")),
-                SettingsRow(id: "deadlines_month", kind: .toggle(key: "deadlines_month", title: "Show in Monthly View")),
+                SettingsRow(id: "deadlines_home", kind: .toggle(key: "deadlines_home", title: "Show on Home")),
             ]
         ),
         SettingsSection(id: "campus_page", header: nil, footer: nil, rows: [

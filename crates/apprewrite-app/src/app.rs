@@ -1615,6 +1615,10 @@ impl eframe::App for NpgoApp {
         }
 
         if pull_refresh && !self.state.has_pending_work() && self.motion.sheet_drag.is_none() {
+            // Pulling Home or the Timetable also reads the Brightspace calendar again.
+            if matches!(self.state.screen(), apprewrite_api::Screen::Home | apprewrite_api::Screen::Timetable) {
+                crate::deadlines::refresh_now();
+            }
             self.state.refresh_current_screen();
             if self.state.has_pending_work() {
                 self.pull.refresh_started(ui.ctx());

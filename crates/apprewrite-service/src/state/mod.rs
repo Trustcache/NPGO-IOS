@@ -1440,15 +1440,15 @@ impl AppState {
         self.persist_settings();
     }
 
-    pub fn deadlines_in_month(&self) -> bool {
-        self.settings.deadlines_in_month
+    pub fn deadlines_on_home(&self) -> bool {
+        self.settings.deadlines_on_home
     }
 
-    pub fn set_deadlines_in_month(&mut self, on: bool) {
-        if self.settings.deadlines_in_month == on {
+    pub fn set_deadlines_on_home(&mut self, on: bool) {
+        if self.settings.deadlines_on_home == on {
             return;
         }
-        self.settings.deadlines_in_month = on;
+        self.settings.deadlines_on_home = on;
         self.persist_settings();
     }
 

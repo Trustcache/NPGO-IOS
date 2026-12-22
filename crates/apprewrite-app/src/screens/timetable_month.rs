@@ -214,13 +214,11 @@ pub fn month_view(ui: &mut Ui, state: &mut AppState, classes: &[UiClass], today:
         entries
     };
     let test_dates: HashSet<NaiveDate> = tests.iter().map(|test| test.date).collect();
-    // Brightspace deadlines (a small square in the accent colour under the day), when switched on.
-    let (deadline_items, deadline_hidden) = if state.deadlines_in_month() {
-        crate::deadlines::tick(ui.ctx(), state.deadlines_url());
-        (crate::deadlines::snapshot().items, state.deadlines_hidden().to_vec())
-    } else {
-        (std::sync::Arc::new(Vec::new()), Vec::new())
-    };
+    // Brightspace deadlines (a small square in the accent colour under the day), once a calendar
+    // link is set; the filter in the Deadlines tab's menu decides which ones show.
+    crate::deadlines::tick(ui.ctx(), state.deadlines_url());
+    let deadline_items = crate::deadlines::snapshot().items;
+    let deadline_hidden = state.deadlines_hidden().to_vec();
     let deadline_days: HashSet<NaiveDate> = deadline_items
         .iter()
         .filter(|item| crate::deadlines::is_visible(item, &deadline_hidden))

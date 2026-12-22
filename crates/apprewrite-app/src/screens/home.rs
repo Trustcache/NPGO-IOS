@@ -123,7 +123,7 @@ pub fn ui(
     }
 
     // Brightspace deadlines in the coming week (only when a calendar link is set).
-    if super::deadlines::home_card(ui, state, today) {
+    if state.deadlines_on_home() && super::deadlines::home_card(ui, state, today) {
         state.show_timetable_deadlines();
         return Some(Screen::Timetable);
     }

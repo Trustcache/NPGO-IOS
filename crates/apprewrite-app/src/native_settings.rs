@@ -186,8 +186,7 @@ pub fn snapshot(state: &AppState) -> String {
         "map_app": state.map_app(),
         "leave_by": state.leave_by_enabled(),
         "deadlines_url": state.deadlines_url(),
-        "deadlines_month": state.deadlines_in_month(),
-        "deadlines_status": deadlines_status(state),
+        "deadlines_home": state.deadlines_on_home(),
         // 0, 5 and 10 minutes are the segments 0, 1 and 2.
         "leave_by_extra": match state.leave_by_extra_min() { 0 => 0, 5 => 1, _ => 2 },
         "haptic_strength_min": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.0,
@@ -203,27 +202,6 @@ pub fn snapshot(state: &AppState) -> String {
         "storage_dir": if diagnostics { state.storage_info().directory } else { String::new() },
     })
     .to_string()
-}
-
-/// The line under the Brightspace link: how the reading is going.
-fn deadlines_status(state: &AppState) -> String {
-    let link = state.deadlines_url().trim();
-    if link.is_empty() {
-        return String::new();
-    }
-    let snapshot = crate::deadlines::snapshot();
-    if let Some(error) = snapshot.error {
-        return error;
-    }
-    if snapshot.loading && snapshot.items.is_empty() {
-        return "Reading your calendar…".to_owned();
-    }
-    if snapshot.fetched_at == 0 {
-        return String::new();
-    }
-    let hidden = state.deadlines_hidden();
-    let shown = snapshot.items.iter().filter(|item| crate::deadlines::is_visible(item, hidden)).count();
-    format!("{} deadlines read, {} shown.", snapshot.items.len(), shown)
 }
 
 fn flag(value: &str) -> bool {
@@ -321,7 +299,7 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
         }
         "leave_by" => state.set_leave_by_enabled(flag(value)),
         "deadlines_url" => state.set_deadlines_url(value),
-        "deadlines_month" => state.set_deadlines_in_month(flag(value)),
+        "deadlines_home" => state.set_deadlines_on_home(flag(value)),
         "leave_by_extra" => {
             if let Ok(index) = value.parse::<u8>() {
                 state.set_leave_by_extra_min(match index { 0 => 0, 1 => 5, _ => 10 });
@@ -511,7 +489,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.6");
+        assert_eq!(display_version(), "4.6.1");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -684,11 +662,13 @@ mod tests {
         let mut state = state();
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["deadlines_url"], "");
-        assert_eq!(value["deadlines_month"], true);
+        assert_eq!(value["deadlines_home"], true);
         apply_event(&mut state, "deadlines_url", "  https://school.brightspace.com/feed.ics?token=abc ");
         assert_eq!(state.deadlines_url(), "https://school.brightspace.com/feed.ics?token=abc");
-        apply_event(&mut state, "deadlines_month", "0");
-        assert!(!state.deadlines_in_month());
+        apply_event(&mut state, "deadlines_home", "0");
+        assert!(!state.deadlines_on_home());
+        apply_event(&mut state, "deadlines_home", "1");
+        assert!(state.deadlines_on_home());
         // The opening dates are hidden until the student turns them on; kinds toggle one by one.
         assert_eq!(state.deadlines_hidden(), ["phase:opens"]);
         state.set_deadline_hidden("kind:test", true);

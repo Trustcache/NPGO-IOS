@@ -16,13 +16,12 @@ const MAX_ROWS: usize = 120;
 /// How many rows the Home card lists.
 const HOME_ROWS: usize = 3;
 
-/// The entries of the Deadlines tab's ⋯ menu.
+/// The entries of the Deadlines tab's ⋯ menu (a pull down refreshes the list, so no entry for it).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
     Kind(Kind),
     Opens,
-    InMonth,
-    Refresh,
+    OnHome,
 }
 
 pub fn menu_entries(state: &AppState) -> Vec<(Entry, MenuItem<'static>)> {
@@ -42,14 +41,7 @@ pub fn menu_entries(state: &AppState) -> Vec<(Entry, MenuItem<'static>)> {
         Entry::Opens,
         MenuItem::toggle("Opening dates", !is_hidden(deadlines::OPENS_KEY)),
     ));
-    entries.push((
-        Entry::InMonth,
-        MenuItem::toggle("Show in Monthly View", state.deadlines_in_month()),
-    ));
-    entries.push((
-        Entry::Refresh,
-        MenuItem { divider_before: true, ..MenuItem::action("Refresh now") },
-    ));
+    entries.push((Entry::OnHome, MenuItem::toggle("Show on Home", state.deadlines_on_home())));
     entries
 }
 
@@ -65,11 +57,10 @@ pub fn apply(state: &mut AppState, entry: Entry) {
             let now_hidden = hidden(state, deadlines::OPENS_KEY);
             state.set_deadline_hidden(deadlines::OPENS_KEY, !now_hidden);
         }
-        Entry::InMonth => {
-            let on = state.deadlines_in_month();
-            state.set_deadlines_in_month(!on);
+        Entry::OnHome => {
+            let on = state.deadlines_on_home();
+            state.set_deadlines_on_home(!on);
         }
-        Entry::Refresh => deadlines::refresh_now(),
     }
 }
 
@@ -219,6 +210,7 @@ pub fn row(ui: &mut Ui, width: f32, item: &Deadline, today: NaiveDate) {
 fn kind_color(kind: Kind) -> Color32 {
     match kind {
         Kind::Test => theme::danger(),
+        Kind::ETest => theme::accent(),
         Kind::Quiz => theme::warning(),
         Kind::Assignment => theme::primary(),
         Kind::Discussion => theme::info(),
@@ -307,7 +299,7 @@ mod tests {
             "https://school.brightspace.com/feed.ics?token=abc",
             vec![
                 item("An overdue worksheet", -1, Kind::Assignment, Phase::Due),
-                item("eTest 2 on a very long title that would run past the edge of the card for sure", 0, Kind::Test, Phase::Closes),
+                item("eTest 2 on a very long title that would run past the edge of the card for sure", 0, Kind::ETest, Phase::Closes),
                 item("Week 5 discussion", 2, Kind::Discussion, Phase::Due),
                 item("Quiz 3 opens", 2, Kind::Quiz, Phase::Opens),
             ],
@@ -317,7 +309,7 @@ mod tests {
         apprewrite_theme::apply(&ctx, apprewrite_theme::ThemePreference::Light, None);
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(430.0, 900.0));
         for hide_tests in [false, true] {
-            state.set_deadline_hidden("kind:test", hide_tests);
+            state.set_deadline_hidden("kind:etest", hide_tests);
             let input = egui::RawInput { screen_rect: Some(screen), time: Some(0.1), ..Default::default() };
             let mut width = 0.0;
             let mut output = ctx.run_ui(input, |root| {
@@ -330,10 +322,12 @@ mod tests {
             output.textures_delta.clear();
             assert!(width <= screen.width() + 0.5, "the Deadlines tab grew to {width} on a {} wide screen", screen.width());
         }
-        // The menu lists every kind, the opening dates, the month switch and the refresh.
+        // The menu lists every kind, the opening dates and the switch for Home: no refresh entry
+        // (pulling the page down does that).
         let titles: Vec<&str> = menu_entries(&state).iter().map(|(_, entry)| entry.title).collect();
-        assert_eq!(titles.len(), Kind::ALL.len() + 3);
-        assert!(titles.contains(&"Tests & eTests") && titles.contains(&"Refresh now"));
+        assert_eq!(titles.len(), Kind::ALL.len() + 2);
+        assert!(titles.contains(&"Tests") && titles.contains(&"eTests") && titles.contains(&"Show on Home"));
+        assert!(!titles.iter().any(|title| title.contains("Refresh") || title.contains("Monthly")));
         let _ = std::fs::remove_dir_all(dir);
     }
 }
