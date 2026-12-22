@@ -438,7 +438,7 @@ final class CampusMapViewController: UIViewController, WKScriptMessageHandler, W
                 startsGroup: false
             )
         }
-        TogglePopover.present(rows: rows, from: item, in: self) { [weak self] index in
+        TogglePopover.present(rows: rows, heading: "Filters", from: item, in: self) { [weak self] index in
             guard let self, kinds.indices.contains(index) else { return }
             self.toggleMarks(kinds[index])
         }

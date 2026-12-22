@@ -449,6 +449,11 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         pushSubpage(.campus)
     }
 
+    /// Settings → Notifications: a page of this stack like Developer Options.
+    func pushNotifications() {
+        pushSubpage(.notifications)
+    }
+
     private func pushSubpage(_ kind: SettingsPage) {
         guard let nav, !closing, nav.transitionCoordinator == nil,
               nav.topViewController === settingsController
@@ -685,6 +690,7 @@ private enum SettingsPage {
     case main
     case developer
     case campus
+    case notifications
 }
 
 /// Every notification the app can give, each with its own switch. The deadline options show only
@@ -707,7 +713,6 @@ private func notificationRows(_ values: NativeSettingsValues) -> [SettingsRow] {
         rows.append(toggle("notify_dl_etests", "eTests"))
         rows.append(toggle("notify_dl_discussions", "Discussions"))
     }
-    rows.append(SettingsRow(id: "notify_system", kind: .action(event: "open_system_notifications", title: "iOS Notification Settings")))
     return rows
 }
 
@@ -738,6 +743,20 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
                     ? [SettingsRow(id: "leave_by_extra", kind: .segmented(key: "leave_by_extra", title: "Extra Buffer Time", options: ["None", "5 min", "10 min"]))]
                     : [])
             ),
+        ]
+    }
+    if page == .notifications {
+        return [
+            SettingsSection(
+                id: "notifications", header: nil,
+                footer: values.bool("notify_deadlines")
+                    ? "Reminders arrive even when the app is closed. Deadlines come from your Brightspace link; open the app now and then so new ones are scheduled."
+                    : "Reminders arrive even when the app is closed.",
+                rows: notificationRows(values)
+            ),
+            SettingsSection(id: "notify_system", header: nil, footer: nil, rows: [
+                SettingsRow(id: "notify_system", kind: .action(event: "open_system_notifications", title: "iOS Notification Settings")),
+            ]),
         ]
     }
     if page == .developer {
@@ -816,13 +835,9 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
                 SettingsRow(id: "deadlines_home", kind: .toggle(key: "deadlines_home", title: "Show on Home")),
             ]
         ),
-        SettingsSection(
-            id: "notifications", header: "Notifications",
-            footer: values.bool("notify_deadlines")
-                ? "Reminders arrive even when the app is closed. Deadlines come from your Brightspace link; open the app now and then so new ones are scheduled."
-                : "Reminders arrive even when the app is closed.",
-            rows: notificationRows(values)
-        ),
+        SettingsSection(id: "notifications_page", header: nil, footer: nil, rows: [
+            SettingsRow(id: "notifications_page", kind: .page(title: "Notifications", action: "notifications")),
+        ]),
     ]
     main.append(contentsOf: [
         SettingsSection(id: "campus_page", header: nil, footer: nil, rows: [
@@ -859,6 +874,7 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
         switch page {
         case .developer: title = "Developer Options"
         case .campus: title = "Preferences"
+        case .notifications: title = "Notifications"
         case .main: title = "Settings"
         }
         navigationItem.largeTitleDisplayMode = .always
@@ -1311,6 +1327,8 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
                 NativeSettings.shared.pushDeveloper()
             } else if action == "campus" {
                 NativeSettings.shared.pushCampus()
+            } else if action == "notifications" {
+                NativeSettings.shared.pushNotifications()
             } else if action == "diagnostics" {
                 NativeSettings.shared.change("open_diagnostics", "")
             }

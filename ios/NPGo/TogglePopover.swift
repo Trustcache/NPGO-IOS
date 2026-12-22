@@ -43,8 +43,8 @@ private final class PopoverRow: UIControl {
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -16),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 12),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 11),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -11),
             heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
         ])
         isAccessibilityElement = true
@@ -86,10 +86,14 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
     private var rows: [Row]
     private var views: [PopoverRow] = []
     private let onPick: (Int) -> Void
-    private static let width: CGFloat = 280
+    /// A small grey heading above the rows, as a system menu's title is.
+    private let heading: String?
+    /// As wide as a system menu.
+    private static let width: CGFloat = 250
 
-    init(rows: [Row], onPick: @escaping (Int) -> Void) {
+    init(rows: [Row], heading: String? = nil, onPick: @escaping (Int) -> Void) {
         self.rows = rows
+        self.heading = heading
         self.onPick = onPick
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .popover
@@ -107,6 +111,22 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
         stack.alignment = .fill
         stack.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(stack)
+        if let heading, !heading.isEmpty {
+            let label = UILabel()
+            label.text = heading
+            label.font = UIFont.systemFont(ofSize: 13, weight: .semibold)
+            label.textColor = .secondaryLabel
+            let holder = UIView()
+            holder.addSubview(label)
+            label.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                label.leadingAnchor.constraint(equalTo: holder.leadingAnchor, constant: 16),
+                label.trailingAnchor.constraint(equalTo: holder.trailingAnchor, constant: -16),
+                label.topAnchor.constraint(equalTo: holder.topAnchor, constant: 8),
+                label.bottomAnchor.constraint(equalTo: holder.bottomAnchor, constant: -2),
+            ])
+            stack.addArrangedSubview(holder)
+        }
         for (index, row) in rows.enumerated() {
             if row.startsGroup && index > 0 {
                 let line = UIView()
@@ -216,9 +236,12 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
     }
 
     /// Show the popover under a bar button item.
-    static func present(rows: [Row], from item: UIBarButtonItem, in presenter: UIViewController, onPick: @escaping (Int) -> Void) {
+    static func present(
+        rows: [Row], heading: String? = nil, from item: UIBarButtonItem, in presenter: UIViewController,
+        onPick: @escaping (Int) -> Void
+    ) {
         guard !rows.isEmpty, presenter.presentedViewController == nil else { return }
-        let popover = TogglePopover(rows: rows, onPick: onPick)
+        let popover = TogglePopover(rows: rows, heading: heading, onPick: onPick)
         if let controller = popover.popoverPresentationController {
             controller.barButtonItem = item
             controller.permittedArrowDirections = .up
