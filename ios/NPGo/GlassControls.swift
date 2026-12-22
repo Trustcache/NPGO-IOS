@@ -293,6 +293,14 @@ final class GlassPillView: UIView {
     /// A menu with check marks opens as a popover that stays open (see TogglePopover), not as a
     /// system menu, which closes at every tap.
     private var opensPopover = false
+    /// The stay-open popover needs a real bar button item: iOS 26 grows a popover out of one and
+    /// shrinks it back, but draws it beside any other button. So on such a pill a bar of its own
+    /// stands in for the button, holding the same kind of item as the map's ... button.
+    private var bar: UINavigationBar?
+    private var barItem: UIBarButtonItem?
+    /// The pill size the bar was last lined up with.
+    private var barPlaced: CGSize?
+    private var barAttempts = 0
 
     var isPressed: Bool { button.isHighlighted || button.isTracking }
 
@@ -329,11 +337,92 @@ final class GlassPillView: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         button.frame = bounds
+        placeBar()
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil, bar != nil {
+            setNeedsLayout()
+        }
     }
 
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
-        return hit === self ? button : hit
+        guard hit === self else { return hit }
+        if let bar, !bar.isHidden {
+            return bar
+        }
+        return button
+    }
+
+    private func showBar(symbol: String) {
+        if bar == nil {
+            let item = UIBarButtonItem(
+                image: UIImage(systemName: symbol),
+                style: .plain,
+                target: self,
+                action: #selector(showPopoverFromBar(_:))
+            )
+            item.tintColor = .label
+            item.accessibilityLabel = Self.spokenName(for: symbol)
+            let contents = UINavigationItem()
+            contents.rightBarButtonItem = item
+            let newBar = UINavigationBar()
+            let clear = UINavigationBarAppearance()
+            clear.configureWithTransparentBackground()
+            newBar.standardAppearance = clear
+            newBar.scrollEdgeAppearance = clear
+            newBar.compactAppearance = clear
+            newBar.setItems([contents], animated: false)
+            addSubview(newBar)
+            bar = newBar
+            barItem = item
+        }
+        bar?.isHidden = false
+        button.isHidden = true
+        setNeedsLayout()
+    }
+
+    private func hideBar() {
+        bar?.isHidden = true
+        button.isHidden = false
+    }
+
+    /// Moves the bar so that its item sits exactly where the pill is. Done once per pill size:
+    /// while the popover is open it stands in for the item, which must not move.
+    private func placeBar() {
+        guard let bar, let barItem, !bar.isHidden, bounds.width > 0, barPlaced != bounds.size else { return }
+        let height = max(bar.sizeThatFits(bounds.size).height, bounds.height)
+        let size = CGSize(width: bounds.width + 64, height: height)
+        bar.bounds = CGRect(origin: .zero, size: size)
+        // Until the item can be measured: the usual 16 point margin.
+        bar.center = CGPoint(x: bounds.maxX + 16 - size.width / 2, y: bounds.midY)
+        bar.layoutIfNeeded()
+        guard #available(iOS 17.0, *), window != nil else { return }
+        let item = barItem.frame(in: bar)
+        if !item.isNull, !item.isEmpty {
+            bar.center = CGPoint(
+                x: bounds.midX + size.width / 2 - item.midX,
+                y: bounds.midY + size.height / 2 - item.midY
+            )
+            barPlaced = bounds.size
+        } else if barAttempts < 5 {
+            barAttempts += 1
+            DispatchQueue.main.async { [weak self] in self?.setNeedsLayout() }
+        }
+    }
+
+    @objc private func showPopoverFromBar(_ item: UIBarButtonItem) {
+        let identifier = id
+        Haptics.light()
+        guard let presenter = TogglePopover.presenter(for: self) else { return }
+        // The same call as the map's filter.
+        TogglePopover.present(
+            rows: TogglePopover.rows(from: appliedMenu), heading: "Filters", from: item, in: presenter
+        ) { index in
+            npgo_ios_on_glass_menu(identifier, Int32(index))
+        }
     }
 
     /// What the button currently shows. Scrolling moves a pill every frame but never changes
@@ -366,7 +455,7 @@ final class GlassPillView: UIView {
             accent: accent,
             compact: compact
         )
-        applyMenu(spec.menu)
+        applyMenu(spec.menu, symbol: spec.symbol)
         if content == wanted {
             return
         }
@@ -396,10 +485,15 @@ final class GlassPillView: UIView {
     }
 
     /// Gives the button its system menu, or notes that it opens the stay-open popover.
-    private func applyMenu(_ text: String) {
+    private func applyMenu(_ text: String, symbol: String) {
         guard text != appliedMenu else { return }
         appliedMenu = text
         opensPopover = TogglePopover.keepsOpen(text)
+        if #available(iOS 26.0, *), opensPopover, !symbol.isEmpty {
+            showBar(symbol: symbol)
+        } else {
+            hideBar()
+        }
         if text.isEmpty || opensPopover {
             button.menu = nil
             button.showsMenuAsPrimaryAction = false

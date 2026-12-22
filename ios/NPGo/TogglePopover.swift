@@ -228,15 +228,10 @@ final class TogglePopover: UIViewController, UIPopoverPresentationControllerDele
         guard !rows.isEmpty, let presenter = presenter(for: source), presenter.presentedViewController == nil else { return }
         let popover = TogglePopover(rows: rows, heading: heading, onPick: onPick)
         if let controller = popover.popoverPresentationController {
-            // `sourceItem`, not `sourceView`: only then does iOS 26 grow the popover out of the
-            // glass button and shrink it back, as the map's ... button does.
-            if #available(iOS 16.0, *) {
-                controller.sourceItem = source
-            } else {
-                controller.sourceView = source
-                controller.sourceRect = source.bounds
-            }
-            controller.permittedArrowDirections = .up
+            // Only before iOS 26: there, the pill opens from a bar button item instead.
+            controller.sourceView = source
+            controller.sourceRect = source.bounds
+            controller.permittedArrowDirections = []
             controller.delegate = popover
         }
         presenter.present(popover, animated: true)
