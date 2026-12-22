@@ -687,6 +687,30 @@ private enum SettingsPage {
     case campus
 }
 
+/// Every notification the app can give, each with its own switch. The deadline options show only
+/// while Deadline Reminders is on.
+private func notificationRows(_ values: NativeSettingsValues) -> [SettingsRow] {
+    func toggle(_ key: String, _ title: String) -> SettingsRow {
+        SettingsRow(id: key, kind: .toggle(key: key, title: title))
+    }
+    var rows: [SettingsRow] = [
+        toggle("notify_lessons", "Class Reminders"),
+        toggle("notify_scan", "Scan-In Countdown"),
+        toggle("notify_deadlines", "Deadline Reminders"),
+    ]
+    if values.bool("notify_deadlines") {
+        rows.append(toggle("notify_dl_day", "1 Day Before"))
+        rows.append(toggle("notify_dl_hour", "1 Hour Before"))
+        rows.append(toggle("notify_dl_assignments", "Assignments"))
+        rows.append(toggle("notify_dl_quizzes", "Quizzes"))
+        rows.append(toggle("notify_dl_tests", "Tests"))
+        rows.append(toggle("notify_dl_etests", "eTests"))
+        rows.append(toggle("notify_dl_discussions", "Discussions"))
+    }
+    rows.append(SettingsRow(id: "notify_system", kind: .action(event: "open_system_notifications", title: "iOS Notification Settings")))
+    return rows
+}
+
 private func buildSettingsSections(_ values: NativeSettingsValues, page: SettingsPage = .main) -> [SettingsSection] {
     let storage = values.string("storage_dir")
     let leadDays = dayWord(max(values.int("ct_home_lead", 7), 1))
@@ -757,7 +781,7 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
             ]),
         ]
     }
-    return [
+    var main: [SettingsSection] = [
         SettingsSection(id: "appearance", header: "Appearance", footer: nil, rows: [
             SettingsRow(id: "theme_choice", kind: .segmented(key: "theme_choice", title: nil, options: ["System", "Light", "Dark"])),
             SettingsRow(id: "themes", kind: .themes),
@@ -792,6 +816,15 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
                 SettingsRow(id: "deadlines_home", kind: .toggle(key: "deadlines_home", title: "Show on Home")),
             ]
         ),
+        SettingsSection(
+            id: "notifications", header: "Notifications",
+            footer: values.bool("notify_deadlines")
+                ? "Reminders arrive even when the app is closed. Deadlines come from your Brightspace link; open the app now and then so new ones are scheduled."
+                : "Reminders arrive even when the app is closed.",
+            rows: notificationRows(values)
+        ),
+    ]
+    main.append(contentsOf: [
         SettingsSection(id: "campus_page", header: nil, footer: nil, rows: [
             SettingsRow(id: "campus_page", kind: .page(title: "Campus Map Preferences", action: "campus")),
         ]),
@@ -804,7 +837,8 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
         SettingsSection(id: "about", header: "About", footer: nil, rows: [
             SettingsRow(id: "about", kind: .info(title: "NP Stop!", detail: "Version \(values.string("version"))")),
         ]),
-    ]
+    ])
+    return main
 }
 
 final class SettingsViewController: UIViewController, UITableViewDataSource, UITableViewDelegate {
@@ -1259,6 +1293,14 @@ final class SettingsViewController: UIViewController, UITableViewDataSource, UIT
             }
         case let .action(event, _):
             Haptics.light()
+            if event == "open_system_notifications" {
+                // The app's own page in iOS Settings → Notifications.
+                let target = UIApplication.openNotificationSettingsURLString
+                if let url = URL(string: target) ?? URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+                break
+            }
             NativeSettings.shared.change(event, "")
         case let .page(_, action):
             Haptics.light()

@@ -122,6 +122,53 @@ pub(crate) fn ct_color(state: &AppState) -> egui::Color32 {
 /// still lists them), so while "Show CT Timetable" is on the ordinary classes of such a week are
 /// left out, exactly as the Timetable's CT view leaves them out. Tests and classes the student
 /// added by hand stay.
+/// "today at 14:03", "yesterday at 14:03" or "on Mon 21 Dec at 14:03" for a saved copy.
+pub(crate) fn saved_text(saved_at: i64) -> String {
+    use chrono::TimeZone;
+    let Some(when) = chrono::Local.timestamp_opt(saved_at, 0).single() else {
+        return "earlier".to_owned();
+    };
+    let today = chrono::Local::now().date_naive();
+    let day = when.date_naive();
+    let time = when.format("%H:%M");
+    if day == today {
+        format!("today at {time}")
+    } else if day == today - chrono::Duration::days(1) {
+        format!("yesterday at {time}")
+    } else {
+        format!("on {} at {time}", when.format("%a %-d %b"))
+    }
+}
+
+/// The strip at the top of Home and the Timetable in offline mode: what is shown, and a way back.
+pub(crate) fn offline_banner(ui: &mut Ui, state: &mut AppState) {
+    use apprewrite_theme as theme;
+    let Some(saved_at) = state.offline_since() else {
+        return;
+    };
+    widgets::card(ui, |ui| {
+        ui.label(
+            egui::RichText::new("Offline")
+                .font(theme::font_semi(15.0))
+                .color(theme::text_strong()),
+        );
+        ui.add_space(2.0);
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(format!("Showing the timetable saved {}.", saved_text(saved_at)))
+                    .font(theme::font_body(12.5))
+                    .color(theme::muted()),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+        if theme::cta(ui, "Reconnect", false) {
+            state.leave_offline();
+        }
+    });
+    ui.add_space(10.0);
+}
+
 pub(crate) fn held_classes(state: &AppState) -> Vec<apprewrite_api::model::UiClass> {
     let classes = state.home_classes();
     match state.timetable_tests() {

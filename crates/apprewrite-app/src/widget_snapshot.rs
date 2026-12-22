@@ -57,12 +57,16 @@ fn rows_from(snapshot: &crate::deadlines::Snapshot, hidden: &[String], today: Na
     crate::deadlines::upcoming(&snapshot.items, hidden, today, 25)
         .iter()
         .map(|item| {
+            // `w` is the moment it drops off the widget's list (seconds since the epoch): the due
+            // time, or the end of the day for an entry with no time of day.
+            let due = item.stamp - crate::deadlines::SINGAPORE_OFFSET_SECS;
             json!({
                 "d": day_text(item.date()),
                 "t": item.time_text(),
                 "n": item.title.trim(),
                 "k": item.kind.short(),
                 "p": item.phase_text(),
+                "w": if item.all_day { due + 86_399 } else { due },
             })
         })
         .collect()
@@ -198,6 +202,7 @@ mod tests {
         assert_eq!(rows[0]["k"], "Assignment");
         assert_eq!(rows[0]["p"], "Due");
         assert_eq!(rows[1]["p"], "Closes");
+        assert_eq!(rows[0]["w"], at(23, "x", Kind::Assignment, Phase::Due).stamp - 8 * 3600);
         let without_link = Snapshot { has_link: false, ..snapshot };
         assert!(rows_from(&without_link, &[], today).is_empty());
     }

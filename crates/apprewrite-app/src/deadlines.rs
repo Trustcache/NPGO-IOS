@@ -22,7 +22,7 @@ const RETRY_AFTER_SECS: i64 = 90;
 const MAX_FEED_BYTES: usize = 6 * 1024 * 1024;
 const USER_AGENT: &str = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) NPGo";
 /// Singapore is a fixed UTC+8: the feed's UTC times are moved by this much.
-const SINGAPORE_OFFSET_SECS: i64 = 8 * 3600;
+pub(crate) const SINGAPORE_OFFSET_SECS: i64 = 8 * 3600;
 
 // MARK: kinds
 

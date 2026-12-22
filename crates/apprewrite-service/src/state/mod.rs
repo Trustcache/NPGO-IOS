@@ -716,6 +716,13 @@ pub struct AppState {
     /// the session; only the error state exposes a manual retry.
     timetable_tests_open: bool,
     timetable_deadlines_open: bool,
+    /// The last live schedule rows, kept so the lesson reminders can be made again the moment
+    /// their switch is turned back on (Settings → Notifications).
+    lesson_rows: Vec<apprewrite_core::model::ClassInfo>,
+    /// Offline mode: the saved timetable is shown instead of live data (see `enter_offline`).
+    offline: bool,
+    /// When the timetable shown in offline mode was read (seconds since the epoch).
+    offline_saved: i64,
     timetable_tests_loading: bool,
     timetable_tests_error: Option<String>,
     timetable_tests: Option<TimetableTests>,
@@ -876,6 +883,9 @@ impl AppState {
             class_details: ClassDetailsCache::default(),
             timetable_tests_open: false,
             timetable_deadlines_open: false,
+            lesson_rows: Vec::new(),
+            offline: false,
+            offline_saved: 0,
             timetable_tests_loading: false,
             timetable_tests_error: None,
             timetable_tests: None,
@@ -1450,6 +1460,125 @@ impl AppState {
         }
         self.settings.deadlines_in_month = on;
         self.persist_settings();
+    }
+
+    // MARK: offline mode
+
+    /// Keep the schedule just read, so the timetable can be opened with no connection. Not
+    /// written for an empty reply (that would wipe a good copy) or in offline mode itself.
+    fn save_offline_schedule(&mut self) {
+        // A live reply means the connection is back: leave offline mode.
+        self.offline = false;
+        if self.lesson_rows.is_empty() || self.profile_dir.is_empty() {
+            return;
+        }
+        let cache = storage::OfflineSchedule {
+            saved_at: chrono::Utc::now().timestamp(),
+            name: self.session.user_name.clone(),
+            rows: self.lesson_rows.clone(),
+        };
+        if let Err(err) = storage::write_offline_schedule(&self.profile_dir, &cache) {
+            self.log.push(format!("Offline copy: {err}"));
+        }
+    }
+
+    pub fn is_offline(&self) -> bool {
+        self.offline
+    }
+
+    /// While offline: when the timetable shown was read (seconds since the epoch).
+    pub fn offline_since(&self) -> Option<i64> {
+        self.offline.then_some(self.offline_saved)
+    }
+
+    /// When the saved timetable was read (seconds since the epoch), if there is one to open.
+    pub fn offline_saved_at(&self) -> Option<i64> {
+        if self.session.logged_in {
+            return None;
+        }
+        storage::read_offline_schedule(&self.profile_dir).map(|cache| cache.saved_at)
+    }
+
+    /// Open the app on the saved timetable, with no sign-in. False when there is no saved copy.
+    pub fn enter_offline(&mut self) -> bool {
+        if self.session.logged_in {
+            return false;
+        }
+        let Some(cache) = storage::read_offline_schedule(&self.profile_dir) else {
+            return false;
+        };
+        apprewrite_api::view::map_schedule(&cache.rows, &mut self.view);
+        self.offline = true;
+        self.offline_saved = cache.saved_at;
+        self.session.logged_in = true;
+        self.session.role = "Student".to_owned();
+        self.session.user_name = cache.name;
+        self.login.message.clear();
+        self.status = "Offline: showing your saved timetable.".to_owned();
+        self.history.clear();
+        self.screen = Screen::Home;
+        true
+    }
+
+    /// Leave offline mode: back to the sign-in, which restores the session when it can.
+    pub fn leave_offline(&mut self) {
+        if !self.offline {
+            return;
+        }
+        self.offline = false;
+        self.reset_live_session();
+        self.auto_login.attempted = false;
+        self.auto_login.optimistic_tried = false;
+        self.auto_login.refresh_attempted = false;
+        self.auto_login.reset_warmup();
+        self.sso = SsoState::default();
+        self.login.message = "Reconnecting…".to_owned();
+    }
+
+    /// Which notifications may be given (Settings → Notifications).
+    pub fn notification_prefs(&self) -> &storage::NotificationPrefs {
+        &self.settings.notifications
+    }
+
+    /// Switch one notification on or off by its settings key (`notify_lessons`, …). Returns
+    /// false for a key that is not one of them.
+    pub fn set_notification_pref(&mut self, key: &str, on: bool) -> bool {
+        let prefs = &mut self.settings.notifications;
+        let slot = match key {
+            "notify_lessons" => &mut prefs.lessons,
+            "notify_scan" => &mut prefs.scan_countdown,
+            "notify_deadlines" => &mut prefs.deadlines,
+            "notify_dl_day" => &mut prefs.deadline_day,
+            "notify_dl_hour" => &mut prefs.deadline_hour,
+            "notify_dl_assignments" => &mut prefs.deadline_assignments,
+            "notify_dl_quizzes" => &mut prefs.deadline_quizzes,
+            "notify_dl_tests" => &mut prefs.deadline_tests,
+            "notify_dl_etests" => &mut prefs.deadline_etests,
+            "notify_dl_discussions" => &mut prefs.deadline_discussions,
+            _ => return false,
+        };
+        if *slot != on {
+            *slot = on;
+            self.persist_settings();
+            if key == "notify_lessons" {
+                self.sync_lesson_reminders();
+            }
+        }
+        true
+    }
+
+    /// Make the IPL lesson reminders match the switch: planned from the last live schedule when
+    /// on, all removed when off.
+    pub fn sync_lesson_reminders(&mut self) {
+        if self.settings.notifications.lessons {
+            let rows = self.lesson_rows.clone();
+            self.log.extend(crate::notifications::synchronize_schedule(
+                &rows,
+                chrono::Utc::now().timestamp_millis(),
+            ));
+        } else if let Err(err) = crate::notifications::clear_session_reminders() {
+            self.log.push(format!("IPL reminders: {err}"));
+        }
     }
 
     pub fn deadlines_on_home(&self) -> bool {
@@ -2502,6 +2631,11 @@ impl AppState {
     }
 
     fn guard_live(&mut self) -> bool {
+        if self.offline {
+            // Offline mode shows the saved timetable and asks the network for nothing.
+            self.status = "You are offline.".to_owned();
+            return false;
+        }
         if self.session.live_enabled {
             true
         } else {
@@ -2646,7 +2780,7 @@ impl AppState {
     /// in-flight worker call finishes, so a resume racing a scan or reply
     /// still refreshes instead of being dropped.
     pub fn on_app_resume(&mut self) {
-        if self.session.logged_in {
+        if self.session.logged_in && !self.offline {
             self.resume_refresh_pending = true;
             self.home_status.reset_polls();
         }
@@ -3099,6 +3233,10 @@ impl AppState {
 
     /// Refresh the active screen without exposing transport operations to the UI.
     pub fn refresh_current_screen(&mut self) {
+        if self.offline {
+            self.status = "You are offline. Tap Reconnect to sign in again.".to_owned();
+            return;
+        }
         if !self.session.logged_in {
             self.status = "Sign in to load live data.".to_owned();
             return;
@@ -4586,6 +4724,7 @@ impl AppState {
         // A new live session may belong to a different student. Drop any
         // pending IPL alarms before the new schedule arrives; the schedule
         // reply installs the new plan.
+        self.lesson_rows.clear();
         if let Err(err) = crate::notifications::clear_session_reminders() {
             self.log.push(format!("IPL reminders: {err}"));
         }
@@ -4656,10 +4795,9 @@ impl AppState {
     fn apply_home_refresh(&mut self, refresh: apprewrite_core::api::HomeRefresh) {
         apprewrite_api::view::map_schedule(&refresh.schedule, &mut self.view);
         self.remember_active_schedule(&refresh.schedule);
-        self.log.extend(crate::notifications::synchronize_schedule(
-            &refresh.schedule,
-            chrono::Utc::now().timestamp_millis(),
-        ));
+        self.lesson_rows = refresh.schedule.clone();
+        self.save_offline_schedule();
+        self.sync_lesson_reminders();
         apprewrite_api::view::map_reminder(&refresh.reminder, &mut self.view);
         if refresh.card.student.name.is_empty() {
             // Keep any earlier card; HomeRefresh may omit the card block.
@@ -4813,10 +4951,9 @@ impl AppState {
                 // Schedule the IPL reminders from the raw live rows: the board
                 // also carries OAL rows and custom classes live elsewhere, and
                 // neither may produce a notification.
-                self.log.extend(crate::notifications::synchronize_schedule(
-                    &rows,
-                    chrono::Utc::now().timestamp_millis(),
-                ));
+                self.lesson_rows = rows.clone();
+                self.save_offline_schedule();
+                self.sync_lesson_reminders();
                 // A late schedule reply must not leave a second copy of the
                 // same class inside the open CT & Exam panel.
                 self.remove_panel_board_duplicates();
@@ -5020,6 +5157,7 @@ impl AppState {
         self.cancel_sso();
         // A different student may sign in next. Never let the previous
         // student's IPL reminders reach them.
+        self.lesson_rows.clear();
         if let Err(err) = crate::notifications::clear_session_reminders() {
             self.log.push(format!("IPL reminders: {err}"));
         }
@@ -5061,6 +5199,7 @@ impl AppState {
         // Check-in marks are session data too: an explicit sign-out must not
         // leave them for the next student who uses this profile.
         storage::remove_attendance_marks(&self.profile_dir);
+        storage::remove_offline_schedule(&self.profile_dir);
         // The barcode identifies one student. Drop the decoded copy, the PNG,
         // the owner metadata and the cached files so the next student can never
         // see it. The cache survives ordinary app restarts only while the same
@@ -5074,6 +5213,7 @@ impl AppState {
     /// Profile files (timetable, barcode) and the server session are left to
     /// the caller.
     fn reset_live_session(&mut self) {
+        self.offline = false;
         self.unproven_sign_in = false;
         self.mc = McState::default();
         self.session = Session::default();
@@ -7410,6 +7550,54 @@ mod tests {
             class_type_id: apprewrite_core::model::CLASS_TYPE_IPL,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn offline_mode_opens_the_saved_timetable_and_asks_the_network_for_nothing() {
+        let (mut state, dir) = timetable_state("offline");
+        assert!(state.offline_saved_at().is_none(), "nothing saved yet");
+        assert!(!state.enter_offline());
+
+        // A live schedule reply is kept on disk.
+        state.session.logged_in = true;
+        state.session.user_name = "Live Student".to_owned();
+        state.lesson_rows = vec![live_schedule_class("A1")];
+        state.save_offline_schedule();
+        assert!(dir.join("schedule.json").exists());
+        // An empty reply never wipes a good copy.
+        state.lesson_rows.clear();
+        state.save_offline_schedule();
+        assert!(dir.join("schedule.json").exists());
+
+        // A new launch, signed out: the copy can be opened.
+        let mut state = AppState::new_with_worker(Some(dir.clone()), Worker::new_recording());
+        assert!(state.offline_saved_at().is_some());
+        assert!(state.enter_offline());
+        assert!(state.is_offline() && state.is_logged_in());
+        assert!(state.offline_since().is_some());
+        assert_eq!(*state.screen(), Screen::Home);
+        assert_eq!(state.view().classes.len(), 1);
+        assert_eq!(state.view().classes[0].subject, "Cyber Ops");
+        // Nothing is asked of the network, and a refresh says why.
+        assert!(!state.typed_request(TypedOp::HomeRefresh, HOME_REFRESH_LABEL));
+        assert!(state.pending.is_empty());
+        state.refresh_current_screen();
+        assert!(state.status().contains("offline"));
+        assert!(state.last_error.is_none(), "offline is not an error");
+
+        // Reconnect goes back to sign-in and starts the restore again.
+        state.leave_offline();
+        assert!(!state.is_offline() && !state.is_logged_in());
+        assert_eq!(*state.screen(), Screen::Login);
+        assert!(!state.auto_login.attempted);
+        assert!(state.view().classes.is_empty());
+        // The saved copy is still there for next time.
+        assert!(state.offline_saved_at().is_some());
+
+        // A real sign-out removes it, so the next student never sees it.
+        state.session.logged_in = true;
+        state.logout();
+        assert!(state.offline_saved_at().is_none());
     }
 
     fn fill_add_form(state: &mut AppState, subject: &str, weekday: Option<u8>) {

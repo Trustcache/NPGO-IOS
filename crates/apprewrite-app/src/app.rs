@@ -116,6 +116,9 @@ pub struct NpgoApp {
     more_scroll_epoch: u32,
     /// The class countdown last handed to the system, and when the classes were last looked at.
     countdown_sent: Option<String>,
+    /// The deadline reminders last handed to the platform (as JSON), and when they were last checked.
+    deadline_reminders_sent: Option<String>,
+    deadline_reminders_checked: Option<std::time::Instant>,
     countdown_checked: Option<std::time::Instant>,
     /// The last "leave by" request sent to Swift, and when.
     leave_by_sent: Option<(String, std::time::Instant)>,
@@ -233,12 +236,46 @@ impl NpgoApp {
             barcode_wanted_since: None,
             more_scroll_epoch: 0,
             countdown_sent: None,
+            deadline_reminders_sent: None,
+            deadline_reminders_checked: None,
             countdown_checked: None,
             leave_by_sent: None,
             leave_by_checked: None,
             home_wanted_since: None,
             destination_wanted: None,
         }
+    }
+
+    /// Keep the Brightspace deadline reminders in step with the deadlines and the switches in
+    /// Settings → Notifications. The deadlines are read here too (not only when a page that shows
+    /// them is open), so the reminders and the widget are right after the app is merely launched.
+    fn deadline_reminders(&mut self, ctx: &egui::Context) {
+        use std::time::Duration;
+        if !cfg!(target_os = "ios") {
+            return;
+        }
+        crate::deadlines::tick(ctx, self.state.deadlines_url());
+        let looked = self.deadline_reminders_checked.is_some_and(|at| at.elapsed() < Duration::from_secs(3));
+        if looked {
+            return;
+        }
+        self.deadline_reminders_checked = Some(std::time::Instant::now());
+        let snapshot = crate::deadlines::snapshot();
+        // A link whose saved copy is not loaded yet: wait, so nothing is cleared for a moment.
+        if snapshot.has_link && snapshot.fetched_at == 0 && snapshot.error.is_none() {
+            return;
+        }
+        let items = if snapshot.has_link { snapshot.items.as_slice() } else { &[] };
+        let now_ms = chrono::Utc::now().timestamp_millis();
+        let planned = crate::deadline_reminders::plan(items, self.state.notification_prefs(), now_ms);
+        let json = apprewrite_platform::payload_json(&planned);
+        if self.deadline_reminders_sent.as_deref() == Some(json.as_str()) {
+            return;
+        }
+        if apprewrite_platform::sync_deadline_reminders(&planned).is_ok() && !planned.is_empty() {
+            let _ = apprewrite_platform::request_notification_permission();
+        }
+        self.deadline_reminders_sent = Some(json);
     }
 
     /// The Lock Screen / Dynamic Island countdown for the 4:59 after a class starts, the time
@@ -258,7 +295,9 @@ impl NpgoApp {
         }
         self.countdown_checked = Some(std::time::Instant::now());
         let now = chrono::Local::now();
-        let classes = if self.state.is_logged_in() { screens::held_classes(&self.state) } else { Vec::new() };
+        // Off in Settings → Notifications: no classes, so no countdown (and a running one ends).
+        let wanted = self.state.is_logged_in() && self.state.notification_prefs().scan_countdown;
+        let classes = if wanted { screens::held_classes(&self.state) } else { Vec::new() };
         let state = &self.state;
         let marked = |class: &apprewrite_api::model::UiClass| state.home_mark(class).is_some();
         let due = crate::class_countdown::due(&classes, now, marked);
@@ -1351,6 +1390,7 @@ impl eframe::App for NpgoApp {
         self.native_settings.sync(&mut self.state, ui.ctx());
         self.native_sheets.sync(&mut self.state, ui.ctx());
         self.class_countdown(ui.ctx());
+        self.deadline_reminders(ui.ctx());
         self.leave_by(ui.ctx());
         self.native_settings.sync_library(&self.state);
 

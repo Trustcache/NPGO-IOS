@@ -190,6 +190,15 @@ pub fn publish_widget_snapshot(json: &str) {
     let _ = json;
 }
 
+/// Share a picture of the week's timetable through the system share sheet. `json` describes the
+/// week (see the app's `share_json`). iOS only.
+pub fn share_timetable(json: &str) {
+    #[cfg(target_os = "ios")]
+    ios::share_timetable(json);
+    #[cfg(not(target_os = "ios"))]
+    let _ = json;
+}
+
 /// Show, update or end the iOS Live Activity counting down to a class. `json` is the countdown
 /// (see the app's `class_countdown`), or an empty string for none. iOS only.
 pub fn set_class_countdown(json: &str) {
@@ -825,6 +834,18 @@ pub fn sync_ipl_reminders(reminders: &[PlannedReminder]) -> Result<(), String> {
 
 #[cfg(all(not(target_os = "android"), not(target_os = "ios")))]
 pub fn sync_ipl_reminders(_reminders: &[PlannedReminder]) -> Result<(), String> {
+    Ok(())
+}
+
+/// Replace the pending Brightspace deadline reminders with `reminders` (an empty list removes
+/// them all). iOS only; elsewhere nothing is scheduled.
+#[cfg(target_os = "ios")]
+pub fn sync_deadline_reminders(reminders: &[PlannedReminder]) -> Result<(), String> {
+    ios::sync_deadline_reminders(reminders)
+}
+
+#[cfg(not(target_os = "ios"))]
+pub fn sync_deadline_reminders(_reminders: &[PlannedReminder]) -> Result<(), String> {
     Ok(())
 }
 

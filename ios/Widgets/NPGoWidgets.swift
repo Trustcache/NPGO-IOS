@@ -13,8 +13,20 @@ struct WClass: Decodable {
     let t: Int?
 }
 
+/// One Brightspace deadline (see `deadline_rows` in widget_snapshot.rs).
+struct WDeadline: Decodable {
+    let d: String
+    let t: String
+    let n: String
+    let k: String
+    let p: String
+    /// Seconds since the epoch at which it drops off the list.
+    let w: Double?
+}
+
 struct WSnapshot: Decodable {
     let v: Int?
+    let deadlines: [WDeadline]?
     let today: String?
     let signed_in: Bool?
     let nickname: String?
@@ -601,9 +613,191 @@ struct NPGoCalendarWidget: Widget {
     }
 }
 
+// MARK: - Deadlines (Brightspace)
+
+struct DeadlineProvider: TimelineProvider {
+    func placeholder(in context: Context) -> NPEntry {
+        NPEntry(date: Date(), snapshot: nil, lessons: [])
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (NPEntry) -> Void) {
+        completion(NPEntry(date: Date(), snapshot: NPStore.load(), lessons: []))
+    }
+
+    /// An entry at every moment a deadline passes in the next day, and at midnight, so "Today"
+    /// and "Tomorrow" and the list itself stay right without the app running.
+    func getTimeline(in context: Context, completion: @escaping (Timeline<NPEntry>) -> Void) {
+        let now = Date()
+        let snapshot = NPStore.load()
+        var moments: Set<Date> = [now]
+        let horizon = now.addingTimeInterval(36 * 3600)
+        for item in snapshot?.deadlines ?? [] {
+            if let w = item.w {
+                let moment = Date(timeIntervalSince1970: w)
+                if moment > now && moment < horizon { moments.insert(moment) }
+            }
+        }
+        if let midnight = Calendar.current.date(byAdding: .day, value: 1, to: Calendar.current.startOfDay(for: now)) {
+            moments.insert(midnight)
+        }
+        let entries = moments.sorted().prefix(40).map { NPEntry(date: $0, snapshot: snapshot, lessons: []) }
+        completion(Timeline(entries: Array(entries), policy: .after(now.addingTimeInterval(30 * 60))))
+    }
+}
+
+extension NPEntry {
+    /// The deadlines still ahead at this entry's time (the app already hid what the student
+    /// filtered out).
+    func deadlinesAhead(_ limit: Int) -> [WDeadline] {
+        let now = date.timeIntervalSince1970
+        return (snapshot?.deadlines ?? []).filter { ($0.w ?? 0) > now }.prefix(limit).map { $0 }
+    }
+}
+
+private let deadlineDayParser: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = .current
+    formatter.dateFormat = "yyyy-MM-dd"
+    return formatter
+}()
+
+private let deadlineDayShown: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "en_US_POSIX")
+    formatter.dateFormat = "EEE d MMM"
+    return formatter
+}()
+
+/// "Today", "Tomorrow" or "Wed 24 Dec", then the time when there is one.
+private func whenText(_ item: WDeadline, now: Date) -> String {
+    var day = item.d
+    if let date = deadlineDayParser.date(from: item.d) {
+        let calendar = Calendar.current
+        if calendar.isDate(date, inSameDayAs: now) {
+            day = "Today"
+        } else if let tomorrow = calendar.date(byAdding: .day, value: 1, to: now), calendar.isDate(date, inSameDayAs: tomorrow) {
+            day = "Tomorrow"
+        } else {
+            day = deadlineDayShown.string(from: date)
+        }
+    }
+    return item.t.isEmpty ? day : "\(day) \(item.t)"
+}
+
+struct DeadlinesView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: NPEntry
+
+    var body: some View {
+        switch family {
+        case .accessoryInline:
+            inline
+        case .accessoryRectangular:
+            rectangular
+        case .systemSmall:
+            list(limit: 3)
+        default:
+            list(limit: 4)
+        }
+    }
+
+    private var inline: some View {
+        if let next = entry.deadlinesAhead(1).first {
+            return Text("\(next.k): \(next.n)")
+        }
+        return Text("Nothing due")
+    }
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            if let next = entry.deadlinesAhead(1).first {
+                Text(heading(for: next))
+                    .font(.system(size: 11, weight: .semibold))
+                    .widgetAccentable()
+                Text(next.n)
+                    .font(.system(size: 14, weight: .semibold))
+                    .lineLimit(2)
+                Text(whenText(next, now: entry.date))
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            } else {
+                Text("DEADLINES")
+                    .font(.system(size: 11, weight: .semibold))
+                    .widgetAccentable()
+                Text(emptyText)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .widgetURL(NPGoShared.deadlinesURL)
+    }
+
+    private func heading(for item: WDeadline) -> String {
+        let verb = item.p.isEmpty ? "DUE" : item.p.uppercased()
+        return verb + " · " + item.k.uppercased()
+    }
+
+    private var emptyText: String {
+        entry.snapshot == nil ? "Open NP Stop!" : "Nothing due soon"
+    }
+
+    private func list(limit: Int) -> some View {
+        let items = entry.deadlinesAhead(limit)
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 5) {
+                Image(systemName: "checklist")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("Due soon")
+                    .font(.system(size: 13, weight: .bold))
+            }
+            .foregroundStyle(entry.primary)
+            if items.isEmpty {
+                Spacer(minLength: 0)
+                Text(emptyText)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            } else {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text(item.n)
+                            .font(.system(size: 13, weight: .semibold))
+                            .lineLimit(1)
+                        Text(item.k + " · " + whenText(item, now: entry.date))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .widgetURL(NPGoShared.deadlinesURL)
+        .npPlainBackground()
+    }
+}
+
+struct NPGoDeadlinesWidget: Widget {
+    let kind = "NPGoDeadlines"
+
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: kind, provider: DeadlineProvider()) { entry in
+            DeadlinesView(entry: entry)
+        }
+        .configurationDisplayName("Deadlines")
+        .description("What is due next on Brightspace, from the link in Settings.")
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline])
+    }
+}
+
 @main
 struct NPGoWidgetBundle: WidgetBundle {
     var body: some Widget {
+        NPGoDeadlinesWidget()
         NPGoScanWidget()
         NPGoNextWidget()
         NPGoCalendarWidget()

@@ -48,6 +48,8 @@ unsafe extern "C" {
     fn npgo_ios_stored_npgo_cookies() -> *mut c_char;
     fn npgo_ios_widget_publish(json: *const c_char);
     fn npgo_ios_class_countdown(json: *const c_char);
+    fn npgo_ios_share_timetable(json: *const c_char);
+    fn npgo_ios_sync_deadline_reminders(json: *const c_char) -> bool;
     fn npgo_ios_plan_leave_by(json: *const c_char);
     fn npgo_ios_clear_npgo_session_cookies() -> bool;
     fn npgo_ios_restore_npgo_session_cookies(header: *const c_char) -> bool;
@@ -364,6 +366,14 @@ pub fn set_class_countdown(json: &str) {
     unsafe { npgo_ios_class_countdown(text.as_ptr()) };
 }
 
+/// Open the share sheet with a picture of the week (see the app's `share_json`).
+pub fn share_timetable(json: &str) {
+    let Ok(text) = CString::new(json) else {
+        return;
+    };
+    unsafe { npgo_ios_share_timetable(text.as_ptr()) };
+}
+
 pub fn plan_leave_by(json: &str) {
     let Ok(text) = CString::new(json) else {
         return;
@@ -407,6 +417,17 @@ pub fn sync_ipl_reminders(reminders: &[PlannedReminder]) -> Result<(), String> {
         Ok(())
     } else {
         Err("Could not schedule iOS local notifications".to_owned())
+    }
+}
+
+/// Replace the deadline reminders (see the app's `deadline_reminders`) with `reminders`.
+pub fn sync_deadline_reminders(reminders: &[PlannedReminder]) -> Result<(), String> {
+    let payload = crate::payload_json(reminders);
+    let c_payload = CString::new(payload).map_err(|_| "invalid reminder payload".to_owned())?;
+    if unsafe { npgo_ios_sync_deadline_reminders(c_payload.as_ptr()) } {
+        Ok(())
+    } else {
+        Err("Could not schedule deadline reminders".to_owned())
     }
 }
 

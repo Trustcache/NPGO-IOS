@@ -309,6 +309,7 @@ impl AppState {
     /// revoking it on the server or touching the saved accounts.
     fn end_session_locally(&mut self) {
         self.cancel_sso();
+        self.lesson_rows.clear();
         if let Err(err) = crate::notifications::clear_session_reminders() {
             self.log.push(format!("IPL reminders: {err}"));
         }

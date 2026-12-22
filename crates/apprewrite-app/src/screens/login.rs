@@ -17,6 +17,8 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState) -> Option<Screen> {
     sign_in_card(ui, state);
     ui.add_space(10.0);
 
+    offline_card(ui, state);
+
     fallback_card(ui, state);
     ui.add_space(10.0);
 
@@ -29,6 +31,38 @@ pub fn ui(ui: &mut egui::Ui, state: &mut AppState) -> Option<Screen> {
         next = Some(Screen::Diagnostics);
     }
     next
+}
+
+/// With a saved timetable on the phone: open it with no sign-in (no connection, or Wi-Fi that
+/// will not sign in).
+fn offline_card(ui: &mut egui::Ui, state: &mut AppState) {
+    let Some(saved_at) = state.offline_saved_at() else {
+        return;
+    };
+    widgets::card(ui, |ui| {
+        ui.label(
+            RichText::new("No connection?")
+                .font(theme::font_semi(15.0))
+                .color(theme::text_strong()),
+        );
+        ui.add_space(2.0);
+        ui.add(
+            egui::Label::new(
+                RichText::new(format!(
+                    "Open the timetable saved {}. Deadlines, widgets and reminders keep working too.",
+                    super::saved_text(saved_at)
+                ))
+                .font(theme::font_body(12.5))
+                .color(theme::muted()),
+            )
+            .wrap(),
+        );
+        ui.add_space(8.0);
+        if theme::cta(ui, "Continue Offline", false) {
+            state.enter_offline();
+        }
+    });
+    ui.add_space(10.0);
 }
 
 fn brand_hero(ui: &mut egui::Ui, state: &AppState) {

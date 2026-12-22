@@ -187,6 +187,16 @@ pub fn snapshot(state: &AppState) -> String {
         "leave_by": state.leave_by_enabled(),
         "deadlines_url": state.deadlines_url(),
         "deadlines_home": state.deadlines_on_home(),
+        "notify_lessons": state.notification_prefs().lessons,
+        "notify_scan": state.notification_prefs().scan_countdown,
+        "notify_deadlines": state.notification_prefs().deadlines,
+        "notify_dl_day": state.notification_prefs().deadline_day,
+        "notify_dl_hour": state.notification_prefs().deadline_hour,
+        "notify_dl_assignments": state.notification_prefs().deadline_assignments,
+        "notify_dl_quizzes": state.notification_prefs().deadline_quizzes,
+        "notify_dl_tests": state.notification_prefs().deadline_tests,
+        "notify_dl_etests": state.notification_prefs().deadline_etests,
+        "notify_dl_discussions": state.notification_prefs().deadline_discussions,
         // 0, 5 and 10 minutes are the segments 0, 1 and 2.
         "leave_by_extra": match state.leave_by_extra_min() { 0 => 0, 5 => 1, _ => 2 },
         "haptic_strength_min": apprewrite_service::state::HAPTIC_STRENGTH_RANGE.0,
@@ -300,6 +310,9 @@ pub fn apply_event(state: &mut AppState, key: &str, value: &str) {
         "leave_by" => state.set_leave_by_enabled(flag(value)),
         "deadlines_url" => state.set_deadlines_url(value),
         "deadlines_home" => state.set_deadlines_on_home(flag(value)),
+        key if key.starts_with("notify_") => {
+            state.set_notification_pref(key, flag(value));
+        }
         "leave_by_extra" => {
             if let Ok(index) = value.parse::<u8>() {
                 state.set_leave_by_extra_min(match index { 0 => 0, 1 => 5, _ => 10 });
@@ -489,7 +502,7 @@ mod tests {
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert_eq!(value["screen"], "settings");
         assert_eq!(value["version"], display_version());
-        assert_eq!(display_version(), "4.7.1");
+        assert_eq!(display_version(), "4.8");
         assert_eq!(readable_version("4.0.0"), "4.0");
         assert_eq!(readable_version("3.9.0"), "3.9");
         assert_eq!(readable_version("3.9.5"), "3.95");
@@ -655,6 +668,40 @@ mod tests {
         state.navigate(Screen::Settings);
         let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
         assert!(value["page"].is_null());
+    }
+
+    #[test]
+    fn every_notification_has_a_switch_that_reaches_the_app() {
+        let mut state = state();
+        let keys = [
+            "notify_lessons",
+            "notify_scan",
+            "notify_deadlines",
+            "notify_dl_day",
+            "notify_dl_hour",
+            "notify_dl_assignments",
+            "notify_dl_quizzes",
+            "notify_dl_tests",
+            "notify_dl_etests",
+            "notify_dl_discussions",
+        ];
+        let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+        for key in keys {
+            // Everything is on at first except discussions.
+            assert_eq!(value[key], key != "notify_dl_discussions", "{key} at first");
+        }
+        for key in keys {
+            let on = key == "notify_dl_discussions";
+            apply_event(&mut state, key, if on { "0" } else { "1" });
+            apply_event(&mut state, key, if on { "1" } else { "0" });
+            let value: serde_json::Value = serde_json::from_str(&snapshot(&state)).unwrap();
+            assert_eq!(value[key], on, "{key} after switching");
+        }
+        assert!(!state.notification_prefs().lessons);
+        assert!(!state.notification_prefs().scan_countdown);
+        assert!(state.notification_prefs().deadline_discussions);
+        // A key that is not a notification is ignored.
+        assert!(!state.set_notification_pref("notify_nothing", true));
     }
 
     #[test]

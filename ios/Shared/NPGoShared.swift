@@ -11,6 +11,8 @@ enum NPGoShared {
     static let fileName = "widget.json"
     /// Opens the attendance scanner in the app.
     static let scanURL = URL(string: "com.apprewrite.npgo://scan")!
+    /// Opens the Deadlines tab in the app.
+    static let deadlinesURL = URL(string: "com.apprewrite.npgo://deadlines")!
 
     private static func groups(in bundle: Bundle?) -> [String] {
         (bundle?.object(forInfoDictionaryKey: "ALTAppGroups") as? [String]) ?? []

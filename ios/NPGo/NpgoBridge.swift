@@ -769,6 +769,51 @@ public func npgo_ios_sync_ipl_reminders(_ payloadPtr: UnsafePointer<CChar>?) -> 
     return true
 }
 
+/// Brightspace deadline reminders: the same shape as the lesson reminders, kept apart by the
+/// identifier prefix so replacing one set never touches the other.
+@_cdecl("npgo_ios_sync_deadline_reminders")
+public func npgo_ios_sync_deadline_reminders(_ payloadPtr: UnsafePointer<CChar>?) -> Bool {
+    guard let payloadPtr else { return false }
+    let json = String(cString: payloadPtr)
+    guard let data = json.data(using: .utf8),
+          let items = try? JSONDecoder().decode([PlannedReminderPayload].self, from: data) else {
+        return false
+    }
+    let prefix = "npgo.dl."
+    let center = UNUserNotificationCenter.current()
+    center.getPendingNotificationRequests { pending in
+        let oldIds = pending.map(\.identifier).filter { $0.hasPrefix(prefix) }
+        if !oldIds.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: oldIds)
+        }
+        let now = Date()
+        var seen = Set<Int32>()
+        for item in items {
+            guard item.requestCode > 0,
+                  item.triggerAtMillis > 0,
+                  !item.title.isEmpty,
+                  seen.insert(item.requestCode).inserted else {
+                continue
+            }
+            let fireDate = Date(timeIntervalSince1970: TimeInterval(item.triggerAtMillis) / 1000.0)
+            guard fireDate > now else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = item.title
+            content.body = item.body
+            content.sound = .default
+            let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: fireDate)
+            let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
+            let request = UNNotificationRequest(
+                identifier: "\(prefix)\(item.requestCode)",
+                content: content,
+                trigger: trigger
+            )
+            center.add(request, withCompletionHandler: nil)
+        }
+    }
+    return true
+}
+
 @_cdecl("npgo_ios_clear_ipl_reminders")
 public func npgo_ios_clear_ipl_reminders() -> Bool {
     let center = UNUserNotificationCenter.current()

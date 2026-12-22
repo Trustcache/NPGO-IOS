@@ -83,6 +83,7 @@ pub fn ui(
         return None;
     }
     let mut open_class: Option<UiClass> = None;
+    super::offline_banner(ui, state);
     // When it is nearly time to set off for the next class, the countdown to it comes first.
     if let Some(card) = crate::leave_by::card(&crate::leave_by::plans(), &classes, now.timestamp()) {
         leave_by_card(ui, &card);

@@ -10,3 +10,4 @@ pub mod state;
 pub(crate) mod storage;
 
 pub use state::AppState;
+pub use storage::NotificationPrefs;

@@ -292,6 +292,43 @@ pub fn remove_barcode(directory: &str) {
     remove_barcode_owner(directory);
 }
 
+/// The last schedule read from the server, kept so the timetable can be shown with no connection
+/// (Offline mode). One file per account profile; an explicit sign-out removes it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OfflineSchedule {
+    /// Seconds since the epoch when it was read.
+    pub saved_at: i64,
+    /// The student's name, for the screens that greet them.
+    pub name: String,
+    pub rows: Vec<apprewrite_core::model::ClassInfo>,
+}
+
+pub fn read_offline_schedule(directory: &str) -> Option<OfflineSchedule> {
+    if directory == "<unavailable>" {
+        return None;
+    }
+    let text = std::fs::read_to_string(Path::new(directory).join(SCHEDULE_CACHE_FILE)).ok()?;
+    let cache: OfflineSchedule = serde_json::from_str(&text).ok()?;
+    (cache.saved_at > 0 && !cache.rows.is_empty()).then_some(cache)
+}
+
+pub fn write_offline_schedule(directory: &str, cache: &OfflineSchedule) -> Result<(), String> {
+    if directory == "<unavailable>" || directory.is_empty() {
+        return Err("app storage directory is unavailable".to_owned());
+    }
+    let text = serde_json::to_string(cache).map_err(|err| format!("cannot encode schedule: {err}"))?;
+    write_private_file(&Path::new(directory).join(SCHEDULE_CACHE_FILE), text.as_bytes())
+        .map_err(|err| format!("cannot write schedule: {err}"))
+}
+
+pub fn remove_offline_schedule(directory: &str) {
+    if directory == "<unavailable>" {
+        return;
+    }
+    let _ = std::fs::remove_file(Path::new(directory).join(SCHEDULE_CACHE_FILE));
+}
+
 /// Delete one account profile's per-student files (timetable, cached schedule,
 /// cached check-in marks and barcode). Shared files in the same directory, such
 /// as settings, are left alone.
@@ -441,6 +478,47 @@ pub struct SettingsFile {
     pub deadlines_on_home: bool,
     /// Whether deadlines also show on the month view of the Timetable.
     pub deadlines_in_month: bool,
+    /// Which notifications the app may give (Settings → Notifications).
+    pub notifications: NotificationPrefs,
+}
+
+/// Every kind of notification the app can give, each with its own switch. All are on except
+/// discussion posts, which are many and rarely urgent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationPrefs {
+    /// "IPL lesson in 30 minutes".
+    pub lessons: bool,
+    /// The Lock Screen countdown for scanning in to a class that has started.
+    pub scan_countdown: bool,
+    /// Reminders for Brightspace deadlines (the switches below choose which and when).
+    pub deadlines: bool,
+    /// A reminder the day before.
+    pub deadline_day: bool,
+    /// A reminder an hour before.
+    pub deadline_hour: bool,
+    pub deadline_assignments: bool,
+    pub deadline_quizzes: bool,
+    pub deadline_tests: bool,
+    pub deadline_etests: bool,
+    pub deadline_discussions: bool,
+}
+
+impl Default for NotificationPrefs {
+    fn default() -> Self {
+        Self {
+            lessons: true,
+            scan_countdown: true,
+            deadlines: true,
+            deadline_day: true,
+            deadline_hour: true,
+            deadline_assignments: true,
+            deadline_quizzes: true,
+            deadline_tests: true,
+            deadline_etests: true,
+            deadline_discussions: false,
+        }
+    }
 }
 
 /// The Phase B file shape kept only so an existing imported timetable is
@@ -507,6 +585,7 @@ impl Default for SettingsFile {
             deadlines_hidden: vec!["phase:opens".to_owned()],
             deadlines_on_home: true,
             deadlines_in_month: true,
+            notifications: NotificationPrefs::default(),
         }
     }
 }
@@ -1096,6 +1175,7 @@ mod tests {
             deadlines_hidden: vec!["phase:opens".to_owned()],
             deadlines_on_home: true,
             deadlines_in_month: true,
+            notifications: NotificationPrefs::default(),
         };
         write_settings(&directory, &previous).unwrap();
         write_private_file_with(&dir.join(SETTINGS_FILE), interrupted).unwrap_err();
@@ -1334,6 +1414,7 @@ mod tests {
             deadlines_hidden: vec!["phase:opens".to_owned()],
             deadlines_on_home: true,
             deadlines_in_month: true,
+            notifications: NotificationPrefs::default(),
         };
         write_settings(&directory, &settings).unwrap();
         assert_eq!(read_settings(&directory).unwrap(), settings);
@@ -1465,6 +1546,7 @@ mod tests {
             deadlines_hidden: vec!["phase:opens".to_owned()],
             deadlines_on_home: true,
             deadlines_in_month: true,
+            notifications: NotificationPrefs::default(),
             },
         )
         .unwrap();

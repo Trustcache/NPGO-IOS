@@ -128,6 +128,7 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     let today = Local::now().date_naive();
     state.ensure_ct_list();
     let monday = shown_monday(state, &classes, today);
+    super::offline_banner(ui, state);
 
     if state.timetable_deadlines_open() {
         super::deadlines::panel(ui, state);
@@ -381,6 +382,7 @@ fn menu_entries(show_oal: bool, ct_only: bool, month: bool) -> Vec<(MenuEntry, w
     let mut entries = vec![
         (MenuEntry::Add, widgets::MenuItem::action("Add class")),
         (MenuEntry::Export, widgets::MenuItem::action("Export timetable")),
+        (MenuEntry::Share, widgets::MenuItem::action("Share as image")),
         (MenuEntry::Import, widgets::MenuItem::action("Import timetable")),
         (MenuEntry::Saved, widgets::MenuItem::action("Saved timetables")),
         // The view switch is a group of its own.
@@ -430,6 +432,7 @@ enum MenuEntry {
     Tentative,
     Add,
     Export,
+    Share,
     Import,
     Saved,
     Month,
@@ -442,6 +445,7 @@ fn menu_actions(state: &mut AppState, entry: MenuEntry, show_oal: bool, ct_only:
     match entry {
         MenuEntry::Add => state.open_add_modal(),
         MenuEntry::Export => state.open_export_modal(),
+        MenuEntry::Share => share_week(state),
         MenuEntry::Import => state.open_import_modal(),
         MenuEntry::Saved => state.open_saved_list(),
         MenuEntry::Month => state.set_timetable_month(!month),
@@ -449,6 +453,65 @@ fn menu_actions(state: &mut AppState, entry: MenuEntry, show_oal: bool, ct_only:
         MenuEntry::CtTimetable => state.set_ct_only(!ct_only),
         MenuEntry::Tentative => {}
     }
+}
+
+/// The week on show as JSON for the share sheet: Swift draws it as a picture. The days and
+/// classes are exactly what the board shows (the CT view shows only the common tests).
+pub(crate) fn share_json(state: &AppState, today: NaiveDate) -> String {
+    let classes = state.home_classes();
+    let monday = shown_monday(state, &classes, today);
+    let rows: Vec<UiClass> = if state.ct_only() {
+        match state.timetable_tests() {
+            Some(list) => {
+                let show_tentative = state.show_tentative_exams();
+                let mut rows = ct_rows_in_week(list, monday);
+                rows.retain(|row| show_tentative || !is_tentative(row));
+                rows
+            }
+            None => Vec::new(),
+        }
+    } else {
+        let mut visible: Vec<UiClass> = week_classes(&classes, monday).into_iter().cloned().collect();
+        if let Some(list) = state.timetable_tests() {
+            visible.retain(|class| !listed_ct(class, list));
+        }
+        visible
+    };
+    let days: Vec<serde_json::Value> = (0..5)
+        .map(|offset| {
+            let date = monday + Duration::days(offset);
+            let mut day: Vec<&UiClass> = rows.iter().filter(|class| class.date == date).collect();
+            day.sort_by_key(|class| clock_minutes(&class.start).unwrap_or(u32::MAX));
+            let entries: Vec<serde_json::Value> = merge_week_classes(&day)
+                .iter()
+                .map(|class| {
+                    serde_json::json!({
+                        "s": class.start.trim(),
+                        "e": class.end.trim(),
+                        "n": class.subject.trim(),
+                        "l": class.location.trim(),
+                    })
+                })
+                .collect();
+            serde_json::json!({
+                "label": date.format("%a %-d").to_string(),
+                "today": date == today,
+                "classes": entries,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "name": state.nickname(),
+        "week": week_range(monday),
+        "days": days,
+    })
+    .to_string()
+}
+
+/// Hand the week to the system share sheet as a picture.
+fn share_week(state: &mut AppState) {
+    let json = share_json(state, Local::now().date_naive());
+    apprewrite_platform::share_timetable(&json);
 }
 
 fn day_chip(ui: &mut Ui, date: NaiveDate, today: NaiveDate, width: f32) {
@@ -1647,11 +1710,39 @@ mod tests {
     }
 
     #[test]
+    fn the_shared_picture_holds_the_days_and_classes_of_the_board() {
+        let mut state = AppState::new(None);
+        // A Monday in the week on show: the class is inside Monday–Friday, a Saturday one is not.
+        let today = date(2026, 12, 23);
+        state.seed_custom_classes(vec![UiClass {
+            key: "c1".to_owned(),
+            date: date(2026, 12, 22),
+            subject: "Cyber Ops".to_owned(),
+            location: "BLK 1".to_owned(),
+            start: "09:00".to_owned(),
+            end: "11:00".to_owned(),
+            kind: ClassKind::Custom,
+            seat: String::new(),
+            module_id: String::new(),
+            repeat_weekly: false,
+        }]);
+        let json: serde_json::Value = serde_json::from_str(&share_json(&state, today)).unwrap();
+        assert_eq!(json["days"].as_array().unwrap().len(), 5);
+        assert_eq!(json["days"][0]["label"], "Mon 21");
+        assert_eq!(json["week"], "21 – 25 December 2026");
+        let first = &json["days"][1]["classes"][0];
+        assert_eq!(first["n"], "Cyber Ops");
+        assert_eq!(first["s"], "09:00");
+        assert_eq!(first["l"], "BLK 1");
+        assert_eq!(json["days"][2]["today"], true);
+    }
+
+    #[test]
     fn the_view_switch_is_its_own_group_and_oal_and_ct_share_one() {
         assert_eq!(
             menu_groups(false, false, false),
             vec![
-                vec!["Add class", "Export timetable", "Import timetable", "Saved timetables"],
+                vec!["Add class", "Export timetable", "Share as image", "Import timetable", "Saved timetables"],
                 vec!["Monthly View"],
                 vec!["Show OAL classes", "Show CT Timetable"],
             ]
