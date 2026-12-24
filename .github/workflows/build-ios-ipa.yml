@@ -49,6 +49,20 @@ jobs:
           test -n "$VERSION"
           echo "v=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Check the Siri shortcuts inside the IPA
+        run: |
+          set -euo pipefail
+          IPA="ios/build/NpStop!-Unsigned-${{ steps.ver.outputs.v }}.ipa"
+          ls -l "$IPA"
+          unzip -p "$IPA" 'Payload/NPGo.app/Metadata.appintents/extract.actionsdata' > actions.json
+          python3 - <<'PY'
+          import json
+          data = json.load(open("actions.json"))
+          print("actions:", sorted(data.get("actions", {})))
+          print("app shortcuts:", len(data.get("autoShortcuts", [])))
+          assert len(data.get("autoShortcuts", [])) == 6, "expected 6 app shortcuts"
+          PY
+
       - name: Upload NpStop!-Unsigned IPA artifact
         uses: actions/upload-artifact@v4
         with:

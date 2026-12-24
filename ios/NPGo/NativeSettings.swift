@@ -716,6 +716,17 @@ private func notificationRows(_ values: NativeSettingsValues) -> [SettingsRow] {
     return rows
 }
 
+/// How many app shortcuts the copy of the app on this phone declares to iOS (read from the
+/// metadata inside the bundle, so it shows what survived the sideloading tool).
+private func installedShortcutCount() -> String {
+    guard let url = Bundle.main.url(
+        forResource: "extract", withExtension: "actionsdata", subdirectory: "Metadata.appintents"
+    ), let data = try? Data(contentsOf: url) else { return "None" }
+    let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    guard let shortcuts = root?["autoShortcuts"] as? [Any] else { return "Unknown" }
+    return String(shortcuts.count)
+}
+
 private func buildSettingsSections(_ values: NativeSettingsValues, page: SettingsPage = .main) -> [SettingsSection] {
     let storage = values.string("storage_dir")
     let leadDays = dayWord(max(values.int("ct_home_lead", 7), 1))
@@ -761,6 +772,11 @@ private func buildSettingsSections(_ values: NativeSettingsValues, page: Setting
     }
     if page == .developer {
         return [
+            SettingsSection(
+                id: "siri_check", header: nil,
+                footer: "Should say 6. If it does and the Shortcuts app shows fewer, iOS is still showing an old list.",
+                rows: [SettingsRow(id: "siri_count", kind: .info(title: "Siri shortcuts inside", detail: installedShortcutCount()))]
+            ),
             SettingsSection(
                 id: "hold_gap", header: nil,
                 footer: "The pause between the two clicks when you press and hold Modules for the QR scanner. Drag to set it; let go to feel the two clicks. Lower is tighter.",

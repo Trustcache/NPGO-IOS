@@ -167,7 +167,13 @@ mod ios_entry {
         static ONCE: Once = Once::new();
         ONCE.call_once(|| {
             if log::set_boxed_logger(Box::new(IosLogger)).is_ok() {
-                log::set_max_level(log::LevelFilter::Debug);
+                // Debug lines from the libraries (network, graphics) cost work on every
+                // request and are only of use while developing.
+                log::set_max_level(if cfg!(debug_assertions) {
+                    log::LevelFilter::Debug
+                } else {
+                    log::LevelFilter::Info
+                });
             }
             // A panic on iOS otherwise aborts with no message. Record it through the
             // same os_log path so Console.app / Xcode show what failed and where.

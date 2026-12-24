@@ -334,8 +334,10 @@ impl NpgoApp {
             return;
         }
         self.leave_by_checked = Some(std::time::Instant::now());
-        ctx.request_repaint_after(Duration::from_secs(30));
         let enabled = self.state.is_logged_in() && self.state.leave_by_enabled();
+        if enabled {
+            ctx.request_repaint_after(Duration::from_secs(30));
+        }
         let legs = if enabled {
             crate::leave_by::legs(&screens::held_classes(&self.state), chrono::Local::now())
         } else {
