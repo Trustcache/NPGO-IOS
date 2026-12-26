@@ -1,5 +1,6 @@
 #import <UIKit/UIKit.h>
 #import <CoreSpotlight/CoreSpotlight.h>
+#import <objc/runtime.h>
 #import "npgo_bridge.h"
 
 @interface NpgoLifecycleHook : NSObject
