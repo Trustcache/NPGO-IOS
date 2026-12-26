@@ -130,8 +130,22 @@ pub fn build(state: &AppState, today: NaiveDate) -> String {
             .map(|test| class_row(test, false, true)),
     );
 
+    // For iPhone search. Empty until the live module list has been read.
+    let modules: Vec<Value> = if state.is_logged_in() && state.is_live() {
+        state
+            .view()
+            .modules
+            .iter()
+            .map(|module| json!({ "i": module.id, "c": module.code, "n": module.name }))
+            .collect()
+    } else {
+        Vec::new()
+    };
+
     json!({
         "v": 1,
+        "modules": modules,
+        "who": state.account_key(),
         "deadlines": deadline_rows(state, today),
         "today": day_text(today),
         "signed_in": state.is_logged_in(),

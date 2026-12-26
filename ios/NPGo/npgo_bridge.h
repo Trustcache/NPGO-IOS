@@ -78,6 +78,7 @@ int32_t npgo_ios_main(void);
 void npgo_applock_boot(void);
 void npgo_cookies_prewarm(void);
 void npgo_shortcuts_refresh(void);
+void npgo_spotlight_refresh(void);
 
 void npgo_ios_on_resumed(void);
 void npgo_ios_on_nav_tap(int32_t index);

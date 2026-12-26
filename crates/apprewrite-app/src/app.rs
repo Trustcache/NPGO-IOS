@@ -127,6 +127,8 @@ pub struct NpgoApp {
     home_wanted_since: Option<std::time::Instant>,
     /// A page a Siri shortcut asked for, and since when (kept until the student is signed in).
     destination_wanted: Option<(&'static str, std::time::Instant)>,
+    /// A module tapped in iPhone search, held until the module list has it.
+    module_wanted: Option<(String, std::time::Instant, bool)>,
 }
 
 /// What kind of change brought the current screen in. Switching between the tab-bar pages
@@ -243,6 +245,7 @@ impl NpgoApp {
             leave_by_checked: None,
             home_wanted_since: None,
             destination_wanted: None,
+            module_wanted: None,
         }
     }
 
@@ -308,8 +311,9 @@ impl NpgoApp {
             apprewrite_platform::set_class_countdown(&json);
             self.countdown_sent = Some(json);
         }
-        let wake = if due.is_some() {
-            Some(Duration::from_secs(1))
+        let wake = if let Some(open) = &due {
+            // Swift counts the seconds itself; this only has to notice the window closing.
+            Some(Duration::from_secs((open.deadline - now.timestamp()).clamp(1, 5) as u64))
         } else {
             crate::class_countdown::seconds_until_window(&classes, now, marked)
                 // Look again a little early, never less than a second and never later than five
@@ -406,6 +410,27 @@ impl NpgoApp {
                 self.destination_wanted = None;
             }
         }
+        // A module tapped in iPhone search: the Modules tab, which reads the list if it has
+        // not yet, then that module's page. Going somewhere else in the meantime cancels it.
+        if let Some(id) = apprewrite_platform::take_module_request() {
+            self.module_wanted = Some((id, std::time::Instant::now(), false));
+        }
+        if let Some((id, since, shown)) = self.module_wanted.take() {
+            let waiting = since.elapsed() <= std::time::Duration::from_secs(20);
+            let moved_on = shown && *self.state.screen() != apprewrite_api::Screen::Modules;
+            if self.state.is_logged_in() && !moved_on {
+                if !shown {
+                    self.state.switch_tab(apprewrite_api::Screen::Modules);
+                }
+                if self.state.view().modules.iter().any(|module| module.id == id) {
+                    self.state.navigate(apprewrite_api::Screen::ModuleClasses(id));
+                } else if waiting {
+                    self.module_wanted = Some((id, since, true));
+                }
+            } else if waiting && !moved_on {
+                self.module_wanted = Some((id, since, shown));
+            }
+        }
         // The Action Button's "Show Student Barcode": Home, with the student barcode popped out
         // over it (the same popup the name at the top of Home opens).
         if apprewrite_platform::take_barcode_request() {
@@ -433,7 +458,12 @@ impl NpgoApp {
         let due = self
             .widget_checked
             .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(4));
-        if due {
+        // While a remembered account is still being signed back in, "signed out" is not news:
+        // publishing it would blank the widgets, Siri and iPhone search for a moment (or until
+        // the next open, if the app is closed just then). Signing out clears the memory, so a
+        // real sign-out is still published.
+        let signing_in = !self.state.is_logged_in() && self.state.remembers_sign_in();
+        if due && !signing_in {
             self.widget_checked = Some(std::time::Instant::now());
             let json = crate::widget_snapshot::build(&self.state, chrono::Local::now().date_naive());
             if json != self.widget_sent {

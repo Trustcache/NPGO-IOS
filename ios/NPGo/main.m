@@ -1,5 +1,5 @@
 #import <UIKit/UIKit.h>
-#import <objc/runtime.h>
+#import <CoreSpotlight/CoreSpotlight.h>
 #import "npgo_bridge.h"
 
 @interface NpgoLifecycleHook : NSObject
@@ -29,17 +29,44 @@ static UIStatusBarStyle npgo_preferredStatusBarStyle(id self, SEL _cmd) {
     return gStatusBarDarkUi ? UIStatusBarStyleLightContent : UIStatusBarStyleDefault;
 }
 
-static BOOL npgo_applicationOpenURL(id self, SEL _cmd, UIApplication *app, NSURL *url, NSDictionary<UIApplicationOpenURLOptionsKey, id> *options) {
-    (void)self;
-    (void)_cmd;
-    (void)app;
-    (void)options;
-    if (url != nil && url.absoluteString != nil) {
-        npgo_ios_on_open_url(url.absoluteString.UTF8String);
-        return YES;
+/// A tapped iPhone search result: its identifier is one of the app's own links.
+static BOOL npgo_openUserActivity(NSUserActivity *activity) {
+    if (![activity.activityType isEqualToString:CSSearchableItemActionType]) {
+        return NO;
     }
-    return NO;
+    NSString *identifier = activity.userInfo[CSSearchableItemActivityIdentifier];
+    if (![identifier isKindOfClass:[NSString class]] || identifier.length == 0) {
+        return NO;
+    }
+    npgo_ios_on_open_url(identifier.UTF8String);
+    return YES;
 }
+
+/// winit leaves the application without a delegate, so links and search results opened while
+/// the app is running had nowhere to go. This one receives only those.
+@interface NpgoAppDelegate : NSObject <UIApplicationDelegate>
+@end
+
+@implementation NpgoAppDelegate
+
+- (BOOL)application:(UIApplication *)app openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey, id> *)options {
+    if (url.absoluteString == nil) {
+        return NO;
+    }
+    npgo_ios_on_open_url(url.absoluteString.UTF8String);
+    return YES;
+}
+
+- (BOOL)application:(UIApplication *)application
+    continueUserActivity:(NSUserActivity *)userActivity
+      restorationHandler:(void (^)(NSArray<id<UIUserActivityRestoring>> *))restorationHandler {
+    return npgo_openUserActivity(userActivity);
+}
+
+@end
+
+/// UIApplication does not retain its delegate.
+static NpgoAppDelegate *gAppDelegate = nil;
 
 @implementation NpgoLifecycleHook
 
@@ -62,21 +89,23 @@ static BOOL npgo_applicationOpenURL(id self, SEL _cmd, UIApplication *app, NSURL
 + (void)onDidEnterBackground:(NSNotification *)note {
     (void)note;
     gBackgroundedAt = CFAbsoluteTimeGetCurrent();
+    npgo_spotlight_refresh();
 }
 
 + (void)onDidFinishLaunching:(NSNotification *)note {
     npgo_applock_boot();
     npgo_cookies_prewarm();
     npgo_shortcuts_refresh();
-    id<UIApplicationDelegate> delegate = [UIApplication sharedApplication].delegate;
-    if (delegate != nil) {
-        Class cls = object_getClass(delegate);
-        SEL sel = @selector(application:openURL:options:);
-        if (!class_addMethod(cls, sel, (IMP)npgo_applicationOpenURL, "B@:@@@")) {
-            Method m = class_getInstanceMethod(cls, sel);
-            if (m != NULL) {
-                method_setImplementation(m, (IMP)npgo_applicationOpenURL);
-            }
+    if ([UIApplication sharedApplication].delegate == nil) {
+        gAppDelegate = [NpgoAppDelegate new];
+        [UIApplication sharedApplication].delegate = gAppDelegate;
+    }
+
+    // Launched by tapping a search result (opening it twice changes nothing).
+    NSDictionary *activities = note.userInfo[UIApplicationLaunchOptionsUserActivityDictionaryKey];
+    for (id value in activities.allValues) {
+        if ([value isKindOfClass:[NSUserActivity class]]) {
+            npgo_openUserActivity(value);
         }
     }
 

@@ -408,6 +408,7 @@ public func npgo_cookies_prewarm() {
 public func npgo_ios_widget_publish(_ json: UnsafePointer<CChar>?) {
     guard let json else { return }
     let text = String(cString: json)
+    SpotlightIndex.update(json: text)
     DispatchQueue.global(qos: .utility).async {
         guard let url = NPGoShared.fileURL, let data = text.data(using: .utf8) else { return }
         if let old = try? Data(contentsOf: url), old == data { return }

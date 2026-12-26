@@ -436,9 +436,10 @@ fn next_up(
                         .request_repaint_after(std::time::Duration::from_secs(1));
                 }
             } else {
-                // Re-evaluate the check-in window even when nothing is tapped.
+                // Re-evaluate the check-in window even when nothing is tapped. Nothing on the
+                // card counts seconds, so it need not be often.
                 ui.ctx()
-                    .request_repaint_after(std::time::Duration::from_secs(1));
+                    .request_repaint_after(std::time::Duration::from_secs(10));
             }
         });
     let tap = ui.interact(

@@ -85,6 +85,8 @@ targets:
           - "ActivityKit"
           - "-weak_framework"
           - "AppIntents"
+          - "-framework"
+          - "CoreSpotlight"
           - "-lz"
           - "-liconv"
           - "-lresolv"

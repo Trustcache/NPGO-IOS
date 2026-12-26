@@ -152,6 +152,26 @@ pub fn take_destination() -> Option<&'static str> {
     }
 }
 
+/// A module asked for by tapping it in iPhone search, until the app takes it.
+static MODULE_REQUEST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Remember that a module was asked for from outside the app.
+pub fn request_module(id: &str) {
+    match MODULE_REQUEST.lock() {
+        Ok(mut slot) => *slot = Some(id.to_owned()),
+        Err(poisoned) => *poisoned.into_inner() = Some(id.to_owned()),
+    }
+    wake_ui();
+}
+
+/// Take the pending module request, if any.
+pub fn take_module_request() -> Option<String> {
+    match MODULE_REQUEST.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(poisoned) => poisoned.into_inner().take(),
+    }
+}
+
 /// The leave-by plan Swift worked out (a JSON array), kept for Home's countdown card.
 static LEAVE_PLAN: std::sync::Mutex<String> = std::sync::Mutex::new(String::new());
 

@@ -1,6 +1,7 @@
 import Foundation
 #if canImport(AppIntents)
 import AppIntents
+import SwiftUI
 
 // MARK: - Action Button: scan attendance, show the student barcode
 //
@@ -49,9 +50,34 @@ struct NextClassIntent: AppIntent {
     static let description = IntentDescription("Tells you your next class, when it starts and where it is.")
     static let openAppWhenRun: Bool = false
 
-    func perform() async throws -> some IntentResult & ProvidesDialog {
-        let answer = SiriAnswers.nextClass(after: Date())
-        return .result(dialog: "\(answer)")
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog & ShowsSnippetView {
+        let now = Date()
+        let answer = SiriAnswers.nextClass(after: now)
+        return .result(dialog: "\(answer)", view: NextClassCard(now: now, message: answer))
+    }
+}
+
+/// The card shown with the answer (Siri, iPhone search and the Shortcuts app).
+@available(iOS 16.0, *)
+struct NextClassCard: View {
+    let now: Date
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let found = SiriAnswers.currentOrNext(after: now) {
+                Text(found.running ? "NOW" : (found.lesson.test ? "NEXT TEST" : "NEXT CLASS"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text(found.lesson.name).font(.headline)
+                Text(SiriAnswers.details(found.lesson)).font(.subheadline)
+            } else {
+                Text(message).font(.subheadline)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding()
     }
 }
 
@@ -137,11 +163,18 @@ enum SiriAnswers {
 
     private static let notReady = "Open NP Stop! once so it can share your timetable with Siri."
 
-    static func nextClass(after now: Date) -> String {
-        guard let snapshot = snapshot() else { return notReady }
-        if (snapshot["signed_in"] as? Bool) == false { return "Sign in to NP Stop! first." }
+    struct Lesson {
+        let start: Date
+        let end: Date
+        let name: String
+        let place: String
+        let test: Bool
+    }
+
+    /// The class on now, else the next one to start.
+    static func currentOrNext(in snapshot: [String: Any], after now: Date) -> (lesson: Lesson, running: Bool)? {
         let stamp = formatter("yyyy-MM-dd HH:mm")
-        var lessons: [(start: Date, end: Date, name: String, place: String, test: Bool)] = []
+        var lessons: [Lesson] = []
         for row in (snapshot["classes"] as? [[String: Any]]) ?? [] {
             guard let day = row["d"] as? String,
                   let from = row["s"] as? String,
@@ -149,7 +182,7 @@ enum SiriAnswers {
                   let start = stamp.date(from: day + " " + from),
                   let end = stamp.date(from: day + " " + to)
             else { continue }
-            lessons.append((
+            lessons.append(Lesson(
                 start: start,
                 end: end,
                 name: (row["n"] as? String) ?? "",
@@ -159,16 +192,43 @@ enum SiriAnswers {
         }
         lessons.sort { $0.start < $1.start }
         if let current = lessons.first(where: { $0.start <= now && now < $0.end }) {
-            var line = "You are in \(current.name) now, until \(spokenTime(current.end))"
-            if !current.place.isEmpty { line += ", at \(current.place)" }
-            return line + "."
+            return (current, true)
         }
-        guard let next = lessons.first(where: { $0.start > now }) else {
+        return lessons.first(where: { $0.start > now }).map { (lesson: $0, running: false) }
+    }
+
+    static func currentOrNext(after now: Date) -> (lesson: Lesson, running: Bool)? {
+        guard let snapshot = snapshot(), (snapshot["signed_in"] as? Bool) != false else { return nil }
+        return currentOrNext(in: snapshot, after: now)
+    }
+
+    /// "Monday 4 January, 10:00 AM – 12:00 PM · 53-01-01". The full date, not "tomorrow": the
+    /// search index keeps this text past midnight.
+    static func details(_ lesson: Lesson) -> String {
+        let day = DateFormatter()
+        day.locale = Locale.current
+        day.timeZone = .current
+        day.dateFormat = "EEEE d MMMM"
+        var line = "\(day.string(from: lesson.start)), \(spokenTime(lesson.start)) – \(spokenTime(lesson.end))"
+        if !lesson.place.isEmpty { line += " · \(lesson.place)" }
+        return line
+    }
+
+    static func nextClass(after now: Date) -> String {
+        guard let snapshot = snapshot() else { return notReady }
+        if (snapshot["signed_in"] as? Bool) == false { return "Sign in to NP Stop! first." }
+        guard let found = currentOrNext(in: snapshot, after: now) else {
             return "You have no more classes in the days ahead."
         }
-        let noun = next.test ? "test" : "class"
-        var line = "Your next \(noun) is \(next.name), \(spokenDay(next.start, now: now)) at \(spokenTime(next.start))"
-        if !next.place.isEmpty { line += ", in \(next.place)" }
+        let lesson = found.lesson
+        if found.running {
+            var line = "You are in \(lesson.name) now, until \(spokenTime(lesson.end))"
+            if !lesson.place.isEmpty { line += ", at \(lesson.place)" }
+            return line + "."
+        }
+        let noun = lesson.test ? "test" : "class"
+        var line = "Your next \(noun) is \(lesson.name), \(spokenDay(lesson.start, now: now)) at \(spokenTime(lesson.start))"
+        if !lesson.place.isEmpty { line += ", in \(lesson.place)" }
         return line + "."
     }
 
@@ -204,6 +264,8 @@ struct NPGoShortcuts: AppShortcutsProvider {
             intent: NextClassIntent(),
             phrases: [
                 "What is my next class in \(.applicationName)",
+                "What's my next class in \(.applicationName)",
+                "When is my next class in \(.applicationName)",
                 "Next class in \(.applicationName)",
             ],
             shortTitle: "Next Class",

@@ -2043,6 +2043,16 @@ impl AppState {
     }
 
     /// Whether a live session has been established.
+    /// Whether an account is signed back in by itself at launch (off after signing out).
+    pub fn remembers_sign_in(&self) -> bool {
+        self.auto_login.enabled
+    }
+
+    /// The saved account in use, empty before there is one.
+    pub fn account_key(&self) -> &str {
+        self.accounts.active.as_deref().unwrap_or("")
+    }
+
     pub fn is_logged_in(&self) -> bool {
         self.session.logged_in
     }

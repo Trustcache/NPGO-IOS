@@ -70,6 +70,18 @@ if [[ ! -d "$APP_PATH" ]]; then
   exit 1
 fi
 
+# `xcodebuild build` leaves every symbol name in the programs (only an archive build strips
+# them). Nothing looks them up while the app runs, so drop them: a smaller download and less to
+# load at launch. Before signing, because it changes the files.
+echo "==> Stripping symbols..."
+for binary in "$APP_PATH/NPGo" "$APP_PATH/PlugIns/NPGoWidgets.appex/NPGoWidgets"; do
+  if [[ -f "$binary" ]]; then
+    before="$(stat -f %z "$binary")"
+    xcrun strip "$binary"
+    echo "    $(basename "$binary"): $before -> $(stat -f %z "$binary") bytes"
+  fi
+done
+
 # The widgets share data with the app through an app group, which is an entitlement. An unsigned
 # build carries none, so give both bundles an ad-hoc signature that holds it; the sideloading tool
 # replaces the signature with its own and keeps the entitlement. A failure only costs the widgets.
@@ -86,7 +98,7 @@ codesign --force --sign - --timestamp=none \
 echo "==> Packaging unsigned IPA..."
 cp -R "$APP_PATH" "$PAYLOAD_DIR/NPGo.app"
 cd "$BUILD_DIR"
-zip -qry "$IPA_PATH" Payload
+zip -9 -qry "$IPA_PATH" Payload
 
 echo "==> Done! Unsigned IPA created at:"
 echo "    $IPA_PATH"

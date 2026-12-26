@@ -567,9 +567,16 @@ pub extern "C" fn npgo_ios_on_open_url(uri: *const c_char) {
         super::request_scan();
         return;
     }
-    // A "leave by" notification: Home, where its countdown is.
-    if uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://home")) {
+    // A "leave by" notification, or "Next class" in iPhone search: Home, where the countdown is.
+    if uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://home"))
+        || uri_text.eq_ignore_ascii_case(&format!("{SSO_PACKAGE}://nextclass"))
+    {
         super::request_home();
+        return;
+    }
+    // A module tapped in iPhone search.
+    if let Some(id) = uri_text.strip_prefix(&format!("{SSO_PACKAGE}://module/")) {
+        super::request_module(id);
         return;
     }
     // Siri shortcuts that open a page of the app.
