@@ -725,6 +725,9 @@ pub struct AppState {
     offline: bool,
     /// When the timetable shown in offline mode was read (seconds since the epoch).
     offline_saved: i64,
+    /// Keys of the rows put on the board from the saved timetable, ahead of the live read
+    /// that replaces them (see `show_saved_timetable`).
+    saved_rows_shown: Vec<String>,
     /// Signed in, but the last requests could not reach the school.
     connection_lost: bool,
     timetable_tests_loading: bool,
@@ -890,6 +893,7 @@ impl AppState {
             lesson_rows: Vec::new(),
             offline: false,
             offline_saved: 0,
+            saved_rows_shown: Vec::new(),
             connection_lost: false,
             timetable_tests_loading: false,
             timetable_tests_error: None,
@@ -1485,6 +1489,29 @@ impl AppState {
         };
         if let Err(err) = storage::write_offline_schedule(&self.profile_dir, &cache) {
             self.log.push(format!("Offline copy: {err}"));
+        }
+    }
+
+    /// Fill the board from the saved timetable while the live one is on its way, so a launch
+    /// shows the classes at once instead of waiting for the school's server.
+    fn show_saved_timetable(&mut self) {
+        let Some(cache) = storage::read_offline_schedule(&self.profile_dir) else {
+            return;
+        };
+        let before = self.view.classes.len();
+        apprewrite_api::view::map_schedule(&cache.rows, &mut self.view);
+        self.saved_rows_shown = self.view.classes[before..]
+            .iter()
+            .map(|class| class.key.clone())
+            .collect();
+    }
+
+    /// The live timetable is here: take the saved rows off first, or a class that has since
+    /// been moved or cancelled would stay on the board.
+    fn drop_saved_rows(&mut self) {
+        let shown = std::mem::take(&mut self.saved_rows_shown);
+        if !shown.is_empty() {
+            self.view.classes.retain(|class| !shown.contains(&class.key));
         }
     }
 
@@ -4833,6 +4860,12 @@ impl AppState {
             };
             self.screen = Screen::Home;
             self.history.clear();
+            self.saved_rows_shown.clear();
+            // Only when the app is signing its own account back in: after a sign-in typed by
+            // hand or a change of account, the saved rows may be someone else's.
+            if !self.session_explicit && self.switching_to.is_none() {
+                self.show_saved_timetable();
+            }
         }
         // The cached image and its files survive for same-student reuse, but
         // nothing may show it until a card reply for this session proves the
@@ -4863,6 +4896,7 @@ impl AppState {
     }
 
     fn apply_home_refresh(&mut self, refresh: apprewrite_core::api::HomeRefresh) {
+        self.drop_saved_rows();
         apprewrite_api::view::map_schedule(&refresh.schedule, &mut self.view);
         self.remember_active_schedule(&refresh.schedule);
         self.lesson_rows = refresh.schedule.clone();
@@ -5016,6 +5050,7 @@ impl AppState {
                     self.view
                         .notice("Home schedule: the server returned 0 classes (no error).");
                 }
+                self.drop_saved_rows();
                 apprewrite_api::view::map_schedule(&rows, &mut self.view);
                 self.remember_active_schedule(&rows);
                 // Schedule the IPL reminders from the raw live rows: the board
@@ -5291,6 +5326,7 @@ impl AppState {
         self.session_bound_key = None;
         self.login = LoginState::default();
         self.view.clear();
+        self.saved_rows_shown.clear();
         self.live_data.clear();
         self.poll_details.clear();
         self.module_attendance_loaded = None;
@@ -7691,6 +7727,38 @@ mod tests {
         state.session.logged_in = true;
         state.logout();
         assert!(state.offline_saved_at().is_none());
+    }
+
+    #[test]
+    fn a_launch_shows_the_saved_timetable_until_the_live_one_replaces_it() {
+        let (mut state, dir) = timetable_state("saved-first");
+        state.session.logged_in = true;
+        state.lesson_rows = vec![live_schedule_class("OLD")];
+        state.save_offline_schedule();
+
+        let mut state = AppState::new_with_worker(Some(dir), Worker::new_recording());
+        state.auto_login.restoring = true;
+        state.enter_live("Live Student");
+        assert_eq!(state.view().classes.len(), 1, "on screen before any reply");
+        assert!(state.lesson_rows.is_empty(), "no reminders or saving from old rows");
+
+        // The live read no longer has that class.
+        state.drop_saved_rows();
+        apprewrite_api::view::map_schedule(&[live_schedule_class("NEW")], &mut state.view);
+        assert_eq!(state.view().classes.len(), 1);
+        assert_eq!(state.view().classes[0].key, "NEW");
+    }
+
+    #[test]
+    fn a_sign_in_typed_by_hand_does_not_show_the_saved_timetable() {
+        let (mut state, dir) = timetable_state("saved-not-first");
+        state.session.logged_in = true;
+        state.lesson_rows = vec![live_schedule_class("OLD")];
+        state.save_offline_schedule();
+
+        let mut state = AppState::new_with_worker(Some(dir), Worker::new_recording());
+        state.enter_live("Another Student");
+        assert!(state.view().classes.is_empty());
     }
 
     fn fill_add_form(state: &mut AppState, subject: &str, weekday: Option<u8>) {
