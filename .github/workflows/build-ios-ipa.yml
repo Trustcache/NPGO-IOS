@@ -7,7 +7,8 @@ on:
 
 jobs:
   build-ipa:
-    runs-on: macos-latest
+    # Intel Mac: GitHub's Apple silicon runners have been too busy to start jobs.
+    runs-on: macos-26-intel
 
     steps:
       - name: Checkout repository
@@ -29,10 +30,10 @@ jobs:
             target/
           # A fresh key per commit, so each run saves what it built; the next one starts from it
           # (a fixed key is never saved again once it exists, so every build recompiled).
-          key: ${{ runner.os }}-cargo-ios-${{ hashFiles('**/Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-ios-${{ hashFiles('**/Cargo.lock', 'Cargo.toml') }}-${{ github.sha }}
           restore-keys: |
-            ${{ runner.os }}-cargo-ios-${{ hashFiles('**/Cargo.lock', 'Cargo.toml') }}-
-            ${{ runner.os }}-cargo-ios-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-ios-${{ hashFiles('**/Cargo.lock', 'Cargo.toml') }}-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-ios-
 
       - name: Install XcodeGen
         run: brew install xcodegen
