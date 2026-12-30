@@ -42,6 +42,8 @@ pub struct AttendanceState {
 pub(super) struct PendingScan {
     token: String,
     queued_at: Instant,
+    /// Already sent once and refused for an expired session.
+    resent: bool,
 }
 
 /// Do not hold a scanned QR indefinitely when sign-in never completes.
@@ -132,6 +134,7 @@ impl AppState {
         self.pending_scan = Some(PendingScan {
             token,
             queued_at: Instant::now(),
+            resent: false,
         });
         self.poll_pending_scan();
     }
@@ -188,8 +191,15 @@ impl AppState {
         };
         self.attendance.reset_scan();
         self.attendance.loading = true;
+        // The result is shown on Attendance; a sign-in in between may have gone to Home.
+        self.navigate(Screen::Attendance);
         // Kept until the reply names the class.
         self.linked.remember_scan(&pending.token);
+        self.sent_scan = Some(PendingScan {
+            token: pending.token.clone(),
+            queued_at: pending.queued_at,
+            resent: pending.resent,
+        });
         if !self.typed_request(
             TypedOp::AttendanceInfo {
                 token: pending.token,
@@ -206,6 +216,7 @@ impl AppState {
 
     pub(super) fn apply_attendance_info(&mut self, info: Option<AttendanceInfoOutput>) {
         self.attendance.loading = false;
+        self.sent_scan = None;
         let Some(info) = info else {
             self.linked.forget_scan();
             self.attendance.summary = None;
@@ -303,6 +314,20 @@ impl AppState {
             self.linked.forget_scan();
         }
         self.attendance.fail_request();
+        // Refused because the sign-in had expired, not because of the code: hold the scan and
+        // send it again once the session is renewed (once only).
+        if label == "Attendance info"
+            && let Some(mut scan) = self.sent_scan.take()
+            && !scan.resent
+            && self.auto_login.enabled
+            && super::is_session_expired_error(&err.message)
+        {
+            scan.resent = true;
+            scan.queued_at = Instant::now();
+            self.pending_scan = Some(scan);
+            self.attendance.message = "Signing in again, then sending your scan…".to_owned();
+            return false;
+        }
         // Expired QR tokens are a normal user condition, not a transport
         // failure: drop the stale summary and show the actionable scan hint.
         // Nothing retries the same token.
@@ -456,6 +481,48 @@ mod tests {
         assert!(state.last_error.is_none());
         assert!(state.worker.take_typed_labels().is_empty());
         assert!(!state.auto_login.refresh_attempted);
+    }
+
+    #[test]
+    fn a_scan_refused_for_an_expired_sign_in_is_sent_again_after_the_refresh() {
+        let mut state = live_state();
+        state.enter_live("Live Student");
+        let _ = state.worker.take_typed_labels();
+        state.submit_attendance_scan("scanned-token".to_owned());
+        assert_eq!(
+            state.worker.take_typed_labels(),
+            vec!["Attendance info".to_owned()]
+        );
+
+        let expired = || LiveError {
+            kind: crate::live::LiveErrorKind::Server,
+            message: "unexpected HTTP status 401".to_owned(),
+        };
+        state.handle_error("Attendance info", expired());
+        assert!(state.auto_login.refreshing);
+        assert!(state.waiting_for_scan());
+        state.poll_pending_scan();
+        assert!(
+            !state
+                .worker
+                .take_typed_labels()
+                .contains(&"Attendance info".to_owned())
+        );
+
+        // The renewed session: the same code goes out again, on the Attendance screen.
+        state.sso.pending = false;
+        state.enter_live("Live Student");
+        let _ = state.worker.take_typed_labels();
+        state.poll_pending_scan();
+        assert_eq!(
+            state.worker.take_typed_labels(),
+            vec!["Attendance info".to_owned()]
+        );
+        assert_eq!(state.screen, Screen::Attendance);
+
+        // Refused a second time: given up, never a loop.
+        state.handle_error("Attendance info", expired());
+        assert!(!state.waiting_for_scan());
     }
 
     #[test]

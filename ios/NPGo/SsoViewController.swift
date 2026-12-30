@@ -226,7 +226,7 @@ private func clearNpgoAuthCookiesAsync(_ completion: @escaping () -> Void) {
 /// makes the school's server answer with its "System Message" error page instead of the sign-in,
 /// which is why signing in used to work reliably only on a fresh install. Microsoft's cookies stay,
 /// so the Microsoft step is still quick.
-private func clearAllNpgoSiteDataAsync(_ completion: @escaping () -> Void) {
+private func clearAllNpgoSiteDataAsync(keepCache: Bool = false, _ completion: @escaping () -> Void) {
     CookieJarCache.shared.mutate { store, done in
         store.getAllCookies { cookies in
             let targets = cookies.filter { c in
@@ -242,7 +242,11 @@ private func clearAllNpgoSiteDataAsync(_ completion: @escaping () -> Void) {
                 // Storage and caches (cookies were handled above and must not be touched again
                 // once the page has started loading).
                 let dataStore = WKWebsiteDataStore.default()
-                let types = WKWebsiteDataStore.allWebsiteDataTypes().subtracting([WKWebsiteDataTypeCookies])
+                var skip: Set<String> = [WKWebsiteDataTypeCookies]
+                if keepCache {
+                    skip.formUnion([WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache])
+                }
+                let types = WKWebsiteDataStore.allWebsiteDataTypes().subtracting(skip)
                 dataStore.fetchDataRecords(ofTypes: types) { records in
                     let mine = records.filter { $0.displayName.lowercased().contains("np.edu.sg") }
                     guard !mine.isEmpty else {
@@ -414,7 +418,9 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         }
 
         if clearNpgo || !silent {
-            clearAllNpgoSiteDataAsync(startLoad)
+            // A sign-in the student watches keeps the site's downloaded files, so its page does
+            // not fetch itself again; the error page's retry still clears everything.
+            clearAllNpgoSiteDataAsync(keepCache: !silent, startLoad)
         } else {
             // A restored Microsoft identity may still be landing in the cookie jar.
             CookieJarCache.shared.whenSettled(startLoad)

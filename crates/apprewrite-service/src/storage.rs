@@ -28,6 +28,7 @@ const SPLASH_GIF_MAX_BYTES: u64 = 12 * 1024 * 1024;
 const PROFILE_PICTURE_FILE: &str = "profile.png";
 const PROFILE_PICTURE_MAX_BYTES: u64 = 6 * 1024 * 1024;
 const TIMETABLE_FILE: &str = "timetable.json";
+const STUDENT_FILE: &str = "student.json";
 const SCHEDULE_CACHE_FILE: &str = "schedule.json";
 const SETTINGS_FILE: &str = "settings.json";
 /// Check-in results learned from a scan, kept per profile so a session or
@@ -304,6 +305,46 @@ pub struct OfflineSchedule {
     pub rows: Vec<apprewrite_core::model::ClassInfo>,
 }
 
+/// Who the profile belongs to, as the last card reply named them, so More and the student card
+/// are filled in at once on launch. One file per account profile; sign-out removes it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedStudent {
+    pub id: String,
+    pub name: String,
+    pub number: String,
+    pub course: String,
+    pub school: String,
+}
+
+pub fn read_saved_student(directory: &str) -> Option<SavedStudent> {
+    if directory == "<unavailable>" || directory.is_empty() {
+        return None;
+    }
+    let text = std::fs::read_to_string(Path::new(directory).join(STUDENT_FILE)).ok()?;
+    let student: SavedStudent = serde_json::from_str(&text).ok()?;
+    (!student.name.trim().is_empty()).then_some(student)
+}
+
+pub fn write_saved_student(directory: &str, student: &SavedStudent) {
+    if directory == "<unavailable>" || directory.is_empty() {
+        return;
+    }
+    if read_saved_student(directory).as_ref() == Some(student) {
+        return;
+    }
+    if let Ok(text) = serde_json::to_string(student) {
+        let _ = write_private_file(&Path::new(directory).join(STUDENT_FILE), text.as_bytes());
+    }
+}
+
+pub fn remove_saved_student(directory: &str) {
+    if directory == "<unavailable>" || directory.is_empty() {
+        return;
+    }
+    let _ = std::fs::remove_file(Path::new(directory).join(STUDENT_FILE));
+}
+
 pub fn read_offline_schedule(directory: &str) -> Option<OfflineSchedule> {
     if directory == "<unavailable>" {
         return None;
@@ -340,6 +381,7 @@ pub fn remove_profile_files(directory: &str) {
     let _ = std::fs::remove_file(Path::new(directory).join(TIMETABLE_FILE));
     let _ = std::fs::remove_file(Path::new(directory).join(SCHEDULE_CACHE_FILE));
     let _ = std::fs::remove_file(Path::new(directory).join(ATTENDANCE_MARKS_FILE));
+    remove_saved_student(directory);
 }
 
 /// On-disk shape of `timetable.json`. Timetable data is the only thing stored

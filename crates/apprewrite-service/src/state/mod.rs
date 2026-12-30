@@ -728,6 +728,8 @@ pub struct AppState {
     /// Keys of the rows put on the board from the saved timetable, ahead of the live read
     /// that replaces them (see `show_saved_timetable`).
     saved_rows_shown: Vec<String>,
+    /// The student shown is the saved one: no card reply has named anyone this session yet.
+    saved_student_shown: bool,
     /// Signed in, but the last requests could not reach the school.
     connection_lost: bool,
     timetable_tests_loading: bool,
@@ -776,6 +778,8 @@ pub struct AppState {
     home_status: StatusBoard,
     /// A scan queued until the live auth/session state is ready.
     pending_scan: Option<PendingScan>,
+    /// The scan in flight, kept in case the session turns out to have expired.
+    sent_scan: Option<PendingScan>,
     notifications: NotificationState,
     biometrics_enabled: bool,
     /// Typed quick-poll detail kept for building a core `QuickPollResponse`.
@@ -894,6 +898,7 @@ impl AppState {
             offline: false,
             offline_saved: 0,
             saved_rows_shown: Vec::new(),
+            saved_student_shown: false,
             connection_lost: false,
             timetable_tests_loading: false,
             timetable_tests_error: None,
@@ -925,6 +930,7 @@ impl AppState {
             attendance: AttendanceState::default(),
             home_status: StatusBoard::default(),
             pending_scan: None,
+            sent_scan: None,
             notifications: NotificationState {
                 page_size: 2,
                 ..Default::default()
@@ -1504,6 +1510,52 @@ impl AppState {
             .iter()
             .map(|class| class.key.clone())
             .collect();
+    }
+
+    /// Fill in the student (More, the student card and its barcode) the same way. The barcode
+    /// is shown only when it is saved as this student's own.
+    fn show_saved_student(&mut self) {
+        let Some(saved) = storage::read_saved_student(&self.profile_dir) else {
+            return;
+        };
+        let identity = barcode_identity(&saved.id, &saved.number);
+        self.view.student = apprewrite_api::model::UiStudent {
+            id: saved.id,
+            name: saved.name,
+            number: saved.number,
+            course: saved.course,
+            school: saved.school,
+        };
+        self.saved_student_shown = true;
+        if identity.is_some()
+            && self.barcode.as_ref().is_some_and(|barcode| {
+                barcode_owner_matches(barcode.owner.as_deref(), identity.as_deref())
+            })
+        {
+            self.barcode_proven = true;
+            self.view.card_has_barcode = true;
+        }
+    }
+
+    /// Keep who the live card reply named, for the next launch.
+    fn save_student(&mut self) {
+        self.saved_student_shown = false;
+        let student = &self.view.student;
+        storage::write_saved_student(
+            &self.profile_dir,
+            &storage::SavedStudent {
+                id: student.id.clone(),
+                name: student.name.clone(),
+                number: student.number.clone(),
+                course: student.course.clone(),
+                school: student.school.clone(),
+            },
+        );
+    }
+
+    /// No card reply of this session has named the student.
+    fn identity_unproven(&self) -> bool {
+        self.saved_student_shown || self.view.student.name.trim().is_empty()
     }
 
     /// The live timetable is here: take the saved rows off first, or a class that has since
@@ -2922,7 +2974,7 @@ impl AppState {
         let owner_matches = self.barcode.as_ref().is_some_and(|barcode| {
             barcode_owner_matches(barcode.owner.as_deref(), identity.as_deref())
         });
-        if !self.view.student.name.is_empty()
+        if !self.identity_unproven()
             && self.barcode_proven
             && self.barcode.is_some()
             && owner_matches
@@ -4872,6 +4924,12 @@ impl AppState {
         // owner. This also covers an empty new identity, which would otherwise
         // match the old owner.
         self.barcode_proven = false;
+        if !keeps_route {
+            self.saved_student_shown = false;
+            if !self.session_explicit && self.switching_to.is_none() {
+                self.show_saved_student();
+            }
+        }
         // Nothing from this session may be written to an account's profile
         // until its own card reply names the student.
         self.session_bound_key = None;
@@ -4913,6 +4971,7 @@ impl AppState {
             // A named student: this session is real.
             self.unproven_sign_in = false;
             self.apply_card_barcode(&refresh.card.student);
+            self.save_student();
         }
         self.status = format!("Home refresh: {} class(es) loaded", refresh.schedule.len());
         if refresh.schedule.is_empty() {
@@ -4932,7 +4991,7 @@ impl AppState {
     fn refresh_if_degraded(&mut self, source: &str) {
         if self.session.logged_in
             && self.is_live()
-            && self.view.student.name.trim().is_empty()
+            && self.identity_unproven()
             && self.auto_login.may_refresh()
         {
             self.on_session_expired(source);
@@ -5094,11 +5153,12 @@ impl AppState {
                     }
                     self.unproven_sign_in = false;
                     self.apply_card_barcode(&card.student);
+                    self.save_student();
                 }
                 // An adopted session can still pass the roles ping while its
                 // identity calls return nothing. That is a degraded session,
                 // not a legitimate profile-less student.
-                if self.view.student.name.trim().is_empty() {
+                if card.student.name.is_empty() {
                     self.refresh_if_degraded("Card info returned no identity");
                 }
             }
@@ -5305,6 +5365,7 @@ impl AppState {
         // leave them for the next student who uses this profile.
         storage::remove_attendance_marks(&self.profile_dir);
         storage::remove_offline_schedule(&self.profile_dir);
+        storage::remove_saved_student(&self.profile_dir);
         // The barcode identifies one student. Drop the decoded copy, the PNG,
         // the owner metadata and the cached files so the next student can never
         // see it. The cache survives ordinary app restarts only while the same
@@ -5327,6 +5388,7 @@ impl AppState {
         self.login = LoginState::default();
         self.view.clear();
         self.saved_rows_shown.clear();
+        self.saved_student_shown = false;
         self.live_data.clear();
         self.poll_details.clear();
         self.module_attendance_loaded = None;
@@ -5343,6 +5405,7 @@ impl AppState {
         self.attendance = AttendanceState::default();
         self.home_status = StatusBoard::default();
         self.pending_scan = None;
+        self.sent_scan = None;
         self.linked.reset_view();
         self.class_details.clear();
         self.reset_timetable_tests();
@@ -7759,6 +7822,41 @@ mod tests {
         let mut state = AppState::new_with_worker(Some(dir), Worker::new_recording());
         state.enter_live("Another Student");
         assert!(state.view().classes.is_empty());
+    }
+
+    #[test]
+    fn a_launch_shows_the_saved_student_until_a_card_reply_confirms_them() {
+        let (mut state, dir) = timetable_state("saved-student");
+        state.view.student = apprewrite_api::model::UiStudent {
+            id: "1".to_owned(),
+            name: "Saved Student".to_owned(),
+            number: "S1234".to_owned(),
+            ..Default::default()
+        };
+        state.save_student();
+        let profile = state.profile_dir.clone();
+
+        let mut state = AppState::new_with_worker(Some(dir), Worker::new_recording());
+        state.auto_login.restoring = true;
+        state.enter_live("Live Student");
+        assert_eq!(state.view().student.name, "Saved Student");
+        assert!(state.identity_unproven(), "a card reply is still awaited");
+
+        // Signing out forgets them.
+        state.logout();
+        assert!(storage::read_saved_student(&profile).is_none());
+        assert!(state.view().student.name.is_empty());
+    }
+
+    #[test]
+    fn a_sign_in_typed_by_hand_does_not_show_the_saved_student() {
+        let (mut state, dir) = timetable_state("saved-student-by-hand");
+        state.view.student.name = "Saved Student".to_owned();
+        state.save_student();
+
+        let mut state = AppState::new_with_worker(Some(dir), Worker::new_recording());
+        state.enter_live("Another Student");
+        assert!(state.view().student.name.is_empty());
     }
 
     fn fill_add_form(state: &mut AppState, subject: &str, weekday: Option<u8>) {
