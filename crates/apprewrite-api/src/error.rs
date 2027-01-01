@@ -57,10 +57,18 @@ impl UiError {
             #[allow(unreachable_patterns)]
             _ => UiErrorKind::Other,
         };
-        Self {
-            kind,
-            message: err.to_string(),
+        let mut message = err.to_string();
+        // reqwest says only "error sending request"; the reason (DNS, refused, TLS) is in the
+        // causes under it.
+        if let CoreError::Http(error) = &err {
+            let mut cause = std::error::Error::source(error);
+            while let Some(inner) = cause {
+                message.push_str(": ");
+                message.push_str(&inner.to_string());
+                cause = inner.source();
+            }
         }
+        Self { kind, message }
     }
 }
 

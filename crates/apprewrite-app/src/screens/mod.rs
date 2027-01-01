@@ -166,10 +166,34 @@ pub(crate) fn offline_banner(ui: &mut Ui, state: &mut AppState) {
             )
             .wrap(),
         );
-        ui.add_space(8.0);
-        if theme::cta(ui, "Reconnect", false) {
-            state.reconnect();
-        }
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            let (rect, _) =
+                ui.allocate_exact_size(egui::vec2(122.0, 34.0), egui::Sense::hover());
+            if widgets::glass_chip_at(
+                ui,
+                "offline_reconnect",
+                rect,
+                "Reconnect",
+                "arrow.clockwise",
+                None,
+            ) {
+                state.reconnect();
+            }
+            ui.add_space(6.0);
+            if state.is_reconnecting() {
+                crate::loaders::spinner(ui, 20.0, theme::muted());
+            } else if let Some(reason) = state.connection_reason() {
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(reason)
+                            .font(theme::font_body(12.5))
+                            .color(theme::muted()),
+                    )
+                    .wrap(),
+                );
+            }
+        });
     });
     ui.add_space(10.0);
 }

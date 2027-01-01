@@ -455,6 +455,48 @@ pub fn is_session_expired_error(message: &str) -> bool {
         || message.contains(apprewrite_core::WEB_PAGE_RESPONSE)
 }
 
+/// The shortest time the Reconnect spinner shows.
+const RECONNECT_SPIN_AT_LEAST: Duration = Duration::from_millis(800);
+
+/// Why the school could not be reached, short enough to sit beside the Reconnect button.
+fn connection_reason(err: &LiveError) -> String {
+    use crate::live::LiveErrorKind as Kind;
+    if is_session_expired_error(&err.message) {
+        return "Your sign-in has expired".to_owned();
+    }
+    let mut text = err.message.to_ascii_lowercase();
+    // The address is not a cause: a word inside it must not pick the reason.
+    if let Some(start) = text.find("for url (")
+        && let Some(length) = text[start..].find(')')
+    {
+        text.replace_range(start..=start + length, "");
+    }
+    if let Some(rest) = text.split("unexpected http status ").nth(1) {
+        let code: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        return format!("School server error ({code})");
+    }
+    let has = |word: &str| text.contains(word);
+    match err.kind {
+        Kind::Timeout => "The school server took too long to reply",
+        Kind::Network if has("dns error") || has("lookup address") => {
+            "Can't find the school server. Check your internet"
+        }
+        Kind::Network if has("unreachable") || has("not connected") => "No internet connection",
+        Kind::Network if has("refused") => "The school server refused the connection",
+        Kind::Network if has("certificate") || has("tls") || has("handshake") => {
+            "Secure connection failed. Check for a Wi-Fi sign-in page"
+        }
+        Kind::Network if has("reset") || has("closed") || has("broken pipe") => {
+            "The connection was cut off"
+        }
+        Kind::Network => "Can't reach the school server",
+        Kind::Server => "The school server returned an error",
+        Kind::ViewChanged => "The app needs an update",
+        _ => "Something went wrong",
+    }
+    .to_owned()
+}
+
 /// How often one run of the app starts a sign-in over by itself when the session it just got turned
 /// out unusable (the third time the student is left at the Login screen to try by hand).
 const MAX_DEAD_SIGN_IN_RESETS: u8 = 2;
@@ -732,6 +774,10 @@ pub struct AppState {
     saved_student_shown: bool,
     /// Signed in, but the last requests could not reach the school.
     connection_lost: bool,
+    /// Why the last attempt to reach the school failed, as the offline strip says it.
+    connection_reason: Option<String>,
+    /// When Reconnect was last tapped.
+    reconnect_tapped: Option<Instant>,
     timetable_tests_loading: bool,
     timetable_tests_error: Option<String>,
     timetable_tests: Option<TimetableTests>,
@@ -900,6 +946,8 @@ impl AppState {
             saved_rows_shown: Vec::new(),
             saved_student_shown: false,
             connection_lost: false,
+            connection_reason: None,
+            reconnect_tapped: None,
             timetable_tests_loading: false,
             timetable_tests_error: None,
             timetable_tests: None,
@@ -1485,6 +1533,7 @@ impl AppState {
         // A live reply means the connection is back: leave offline mode.
         self.offline = false;
         self.connection_lost = false;
+        self.connection_reason = None;
         if self.lesson_rows.is_empty() || self.profile_dir.is_empty() {
             return;
         }
@@ -1610,10 +1659,30 @@ impl AppState {
     pub fn reconnect(&mut self) {
         if self.offline {
             self.leave_offline();
-        } else {
+        } else if !self.is_reconnecting() {
             self.last_error = None;
+            self.connection_reason = None;
+            self.reconnect_tapped = Some(Instant::now());
             self.refresh_current_screen();
         }
+    }
+
+    /// Whether the offline strip should show its spinner: the school is being tried again.
+    pub fn is_reconnecting(&self) -> bool {
+        // Held for a moment: with no internet the attempt fails at once, and a tap that
+        // changes nothing on screen looks ignored.
+        self.reconnect_tapped
+            .is_some_and(|at| at.elapsed() < RECONNECT_SPIN_AT_LEAST)
+            || (self.connection_lost
+                && (self.request_pending(HOME_REFRESH_LABEL)
+                    || self.request_pending(TIMETABLE_SCHEDULE_LABEL)
+                    || self.sso.pending
+                    || self.auto_login.refreshing))
+    }
+
+    /// Why the school could not be reached, if an attempt has failed.
+    pub fn connection_reason(&self) -> Option<&str> {
+        self.connection_reason.as_deref()
     }
 
     /// While offline: when the timetable shown was read (seconds since the epoch).
@@ -3712,6 +3781,15 @@ impl AppState {
         {
             self.note_connection_lost();
         }
+        if self.connection_lost
+            && (matches!(
+                err.kind,
+                crate::live::LiveErrorKind::Network | crate::live::LiveErrorKind::Timeout
+            ) || label == HOME_REFRESH_LABEL
+                || label == TIMETABLE_SCHEDULE_LABEL)
+        {
+            self.connection_reason = Some(connection_reason(&err));
+        }
         if self.handle_attendance_error(label, &err) {
             return;
         }
@@ -5381,6 +5459,8 @@ impl AppState {
     fn reset_live_session(&mut self) {
         self.offline = false;
         self.connection_lost = false;
+        self.connection_reason = None;
+        self.reconnect_tapped = None;
         self.unproven_sign_in = false;
         self.mc = McState::default();
         self.session = Session::default();
@@ -7857,6 +7937,38 @@ mod tests {
         let mut state = AppState::new_with_worker(Some(dir), Worker::new_recording());
         state.enter_live("Another Student");
         assert!(state.view().student.name.is_empty());
+    }
+
+    #[test]
+    fn a_failed_reconnect_says_why() {
+        let (mut state, _dir) = timetable_state("reconnect-reason");
+        state.session.logged_in = true;
+        state.session.live_enabled = true;
+        let error = |message: &str| LiveError {
+            kind: crate::live::LiveErrorKind::Network,
+            message: message.to_owned(),
+        };
+        state.handle_error(
+            HOME_REFRESH_LABEL,
+            error("HTTP error: error sending request for url (https://a/reset): client error (Connect): dns error: failed to lookup address information"),
+        );
+        assert_eq!(
+            state.connection_reason(),
+            Some("Can't find the school server. Check your internet")
+        );
+
+        state.reconnect();
+        assert!(state.is_reconnecting(), "the spinner shows at once");
+        assert!(state.connection_reason().is_none());
+
+        state.handle_error(
+            HOME_REFRESH_LABEL,
+            error("unexpected HTTP status 503: unavailable"),
+        );
+        assert_eq!(state.connection_reason(), Some("School server error (503)"));
+
+        state.save_offline_schedule();
+        assert!(state.connection_reason().is_none());
     }
 
     fn fill_add_form(state: &mut AppState, subject: &str, weekday: Option<u8>) {

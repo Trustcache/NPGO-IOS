@@ -443,7 +443,7 @@ final class GlassPillView: UIView {
             overrideUserInterfaceStyle = style
         }
         // The month view's Today and arrow buttons are a size down from the 44pt ones.
-        let compact = spec.frame.height < 40 && (spec.label == "Today" || spec.symbol.hasPrefix("chevron."))
+        let compact = spec.frame.height < 40 && (spec.label == "Today" || spec.label == "Reconnect" || spec.symbol.hasPrefix("chevron."))
         if button.frame != bounds {
             button.frame = bounds
         }
