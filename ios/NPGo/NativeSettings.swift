@@ -261,6 +261,8 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         startTracking()
         if let top = GlassNavBar.shared.barTop(in: host) {
             clearBar(at: top, in: host)
+        } else if GlassNavBar.shared.leftInset > 0 {
+            clearBar(at: host.bounds.height - host.safeAreaInsets.bottom, in: host)
         }
 
         presentPage(on: nav, placeholder: placeholder, screen: values.string("screen"))
@@ -423,13 +425,15 @@ final class NativeSettings: NSObject, UINavigationControllerDelegate {
         clearBar(at: barTop, in: host)
     }
 
-    /// The bar floats over the bottom of the screen: the lists scroll up clear of it.
+    /// The bar floats over the bottom of the screen (on an iPad held sideways, the sidebar over
+    /// the left edge): the lists keep clear of it.
     private func clearBar(at barTop: CGFloat, in host: UIView) {
         guard let nav else { return }
         let inset = max(0, host.bounds.height - barTop - host.safeAreaInsets.bottom)
-        if abs(inset - bottomInset) > 0.5 {
+        let left = max(0, GlassNavBar.shared.leftInset - host.safeAreaInsets.left)
+        if abs(inset - bottomInset) > 0.5 || abs(left - nav.additionalSafeAreaInsets.left) > 0.5 {
             bottomInset = inset
-            nav.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: inset, right: 0)
+            nav.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: left, bottom: inset, right: 0)
         }
     }
 
@@ -1855,7 +1859,8 @@ final class ThemesViewController: UIViewController, UICollectionViewDataSource, 
         layout collectionViewLayout: UICollectionViewLayout,
         referenceSizeForHeaderInSection section: Int
     ) -> CGSize {
-        CGSize(width: collectionView.bounds.width, height: ThemeCustomHeader.height)
+        let insets = collectionView.adjustedContentInset
+        return CGSize(width: collectionView.bounds.width - insets.left - insets.right, height: ThemeCustomHeader.height)
     }
 
     func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
@@ -1880,10 +1885,12 @@ final class ThemesViewController: UIViewController, UICollectionViewDataSource, 
         layout collectionViewLayout: UICollectionViewLayout,
         sizeForItemAt indexPath: IndexPath
     ) -> CGSize {
-        let columns: CGFloat = collectionView.bounds.width > 600 ? 5 : 3
+        let safe = collectionView.adjustedContentInset
+        let available = collectionView.bounds.width - safe.left - safe.right
+        let columns: CGFloat = available > 600 ? 5 : 3
         let insets: CGFloat = 32
         let gaps = 10 * (columns - 1)
-        let width = floor((collectionView.bounds.width - insets - gaps) / columns)
+        let width = floor((available - insets - gaps) / columns)
         return CGSize(width: max(width, 60), height: 100)
     }
 }

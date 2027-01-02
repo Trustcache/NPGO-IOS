@@ -19,6 +19,30 @@ pub fn ui(
     super::banner(ui, state);
     widgets::error_banner(ui, state.last_error());
 
+    let mut next = None;
+    if ui.available_width() >= super::TWO_COLUMNS_FROM {
+        super::two_columns(ui, |ui, column| {
+            if column == 0 {
+                school_part(ui, state, barcode, &mut next);
+            } else {
+                account_part(ui, state, &mut next);
+            }
+        });
+    } else {
+        school_part(ui, state, barcode, &mut next);
+        account_part(ui, state, &mut next);
+    }
+    super::status(ui, state);
+    next
+}
+
+/// The profile and the school's pages.
+fn school_part(
+    ui: &mut Ui,
+    state: &mut AppState,
+    barcode: &mut widgets::BarcodeCache,
+    next: &mut Option<Screen>,
+) {
     profile_card(ui, state);
     if barcode.has_image() && (state.show_barcode_more() || barcode.spotlight) {
         ui.add_space(10.0);
@@ -26,7 +50,6 @@ pub fn ui(
     }
 
     section_label(ui, "SCHOOL");
-    let mut next = None;
     let mut features = vec![
         FeatureRow {
             symbol: "graduationcap.fill",
@@ -97,9 +120,13 @@ pub fn ui(
         });
     }
     if let Some(index) = grouped_list(ui, &features) {
-        next = Some(features[index].target.clone());
+        *next = Some(features[index].target.clone());
     }
 
+}
+
+/// The experimental pages and signing out.
+fn account_part(ui: &mut Ui, state: &mut AppState, next: &mut Option<Screen>) {
     section_label(ui, "EXPERIMENTAL");
     let experimental = [FeatureRow {
         symbol: "cross.case.fill",
@@ -110,7 +137,7 @@ pub fn ui(
         target: Screen::McList,
     }];
     if let Some(index) = grouped_list(ui, &experimental) {
-        next = Some(experimental[index].target.clone());
+        *next = Some(experimental[index].target.clone());
     }
 
     ui.add_space(14.0);
@@ -130,8 +157,6 @@ pub fn ui(
             .color(theme::muted()),
         );
     });
-    super::status(ui, state);
-    next
 }
 
 /// The saved profile picture as a texture, decoded once per saved file.

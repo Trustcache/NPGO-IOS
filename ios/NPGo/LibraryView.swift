@@ -131,7 +131,11 @@ final class NativeLibrary: NSObject {
         if view.frame != host.bounds {
             view.frame = host.bounds
         }
-        view.setInsets(top: host.safeAreaInsets.top, bottom: max(0, host.bounds.height - barTop))
+        view.setInsets(
+            top: host.safeAreaInsets.top,
+            bottom: max(0, host.bounds.height - barTop),
+            left: GlassNavBar.shared.leftInset
+        )
     }
 }
 
@@ -147,6 +151,7 @@ private final class LibraryPageView: UIView, WKNavigationDelegate, WKUIDelegate 
     private var progressObservation: NSKeyValueObservation?
     private var topInset: CGFloat = 0
     private var bottomInset: CGFloat = 0
+    private var leftInset: CGFloat = 0
     private var loadedOnce = false
 
     override init(frame: CGRect) {
@@ -225,10 +230,12 @@ private final class LibraryPageView: UIView, WKNavigationDelegate, WKUIDelegate 
         }
     }
 
-    func setInsets(top: CGFloat, bottom: CGFloat) {
-        guard abs(top - topInset) > 0.5 || abs(bottom - bottomInset) > 0.5 else { return }
+    func setInsets(top: CGFloat, bottom: CGFloat, left: CGFloat) {
+        guard abs(top - topInset) > 0.5 || abs(bottom - bottomInset) > 0.5 || abs(left - leftInset) > 0.5
+        else { return }
         topInset = top
         bottomInset = bottom
+        leftInset = left
         setNeedsLayout()
     }
 
@@ -236,12 +243,13 @@ private final class LibraryPageView: UIView, WKNavigationDelegate, WKUIDelegate 
         super.layoutSubviews()
         let width = bounds.width
         let titleTop = topInset + 8
-        titleLabel.frame = CGRect(x: 20, y: titleTop, width: max(0, width - 40), height: 41)
-        segmented.frame = CGRect(x: 20, y: titleLabel.frame.maxY + 8, width: max(0, width - 40), height: 36)
+        let pageWidth = max(0, width - leftInset)
+        titleLabel.frame = CGRect(x: leftInset + 20, y: titleTop, width: max(0, pageWidth - 40), height: 41)
+        segmented.frame = CGRect(x: leftInset + 20, y: titleLabel.frame.maxY + 8, width: max(0, pageWidth - 40), height: 36)
         let headerHeight = segmented.frame.maxY + 12
         header.frame = CGRect(x: 0, y: 0, width: width, height: headerHeight)
         progress.frame = CGRect(x: 0, y: headerHeight - 2, width: width, height: 2)
-        webView.frame = CGRect(x: 0, y: headerHeight, width: width, height: max(0, bounds.height - headerHeight))
+        webView.frame = CGRect(x: leftInset, y: headerHeight, width: pageWidth, height: max(0, bounds.height - headerHeight))
         let insets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
         if webView.scrollView.contentInset != insets {
             webView.scrollView.contentInset = insets

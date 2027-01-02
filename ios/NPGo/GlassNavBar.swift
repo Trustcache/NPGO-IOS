@@ -25,15 +25,20 @@ public func npgo_ios_set_native_nav(
     _ dark: Bool,
     _ clipY: Float
 ) {
-    // The system sizes and places the bar itself; only these values matter.
-    _ = (x, y, width, height, muted)
+    // The system sizes and places the bar itself. A rect taller than it is wide asks for the
+    // iPad sidebar instead, and that is placed where Rust says.
+    _ = muted
+    let rail = height > width
+        ? CGRect(x: CGFloat(x), y: CGFloat(y), width: CGFloat(width), height: CGFloat(height))
+        : nil
     let config = GlassNavBar.Config(
         visible: visible,
         selected: Int(selected),
         unread: Int(unread),
         accent: glassColor(rgba: accent),
         dark: dark,
-        clipY: CGFloat(clipY)
+        clipY: CGFloat(clipY),
+        rail: rail
     )
     if Thread.isMainThread {
         GlassNavBar.shared.apply(config)
@@ -51,7 +56,7 @@ func glassColor(rgba: UInt32) -> UIColor {
     )
 }
 
-private let tabDefinitions: [(title: String, symbol: String, selectedSymbol: String)] = [
+let tabDefinitions: [(title: String, symbol: String, selectedSymbol: String)] = [
     ("Home", "house", "house.fill"),
     ("Timetable", "calendar", "calendar"),
     ("Modules", "checklist", "checklist"),
@@ -71,7 +76,13 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
         /// Screen y of the top edge of a sheet lying over the bottom of the screen. The bar is
         /// cut off below it, so the sheet covers it as it rises and uncovers it as it falls.
         var clipY: CGFloat = 100_000
+        /// Where the iPad sidebar goes, instead of the bottom bar.
+        var rail: CGRect?
     }
+
+    private var rail: GlassRail?
+    /// How much of the left edge the iPad sidebar takes; 0 with the bottom bar.
+    private(set) var leftInset: CGFloat = 0
 
     private var bar: UITabBar?
     private var dragHaptics: DragHaptics?
@@ -84,11 +95,22 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
         guard config.visible, let host = LiquidGlass.hostView() else {
             // Hidden, or a full-screen sheet (sign-in, scanner) covers the app.
             fadeOut()
+            fadeRail()
             applied = nil
             return
         }
+        if let frame = config.rail {
+            applyRail(config, frame: frame, in: host)
+            return
+        }
+        if leftInset > 0 {
+            // Turned back upright: the bar again.
+            leftInset = 0
+            rail?.removeFromSuperview()
+            applied = nil
+        }
         let view = bar ?? makeBar()
-        if cover.superview !== host {
+        if cover.superview !== host || view.superview !== cover {
             install(view, in: host)
             applied = nil
         } else if host.subviews.last !== cover {
@@ -119,6 +141,60 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
         }
         wantedSelection = config.selected
         showWantedSelection(on: view)
+    }
+
+    private func applyRail(_ config: Config, frame: CGRect, in host: UIView) {
+        bar?.isHidden = true
+        fadingOut = false
+        tucked = false
+        let view = rail ?? GlassRail(frame: frame)
+        rail = view
+        if cover.superview !== host {
+            host.addSubview(cover)
+        } else if host.subviews.last !== cover {
+            host.bringSubviewToFront(cover)
+        }
+        cover.layer.removeAllAnimations()
+        cover.isHidden = false
+        cover.alpha = 1
+        cover.frame = host.bounds
+        if view.superview !== cover {
+            cover.addSubview(view)
+            view.alpha = 0
+        }
+        if view.frame != frame {
+            view.frame = frame
+        }
+        leftInset = frame.maxX + 8
+        // A sheet rising over the sidebar's lower edge covers it: it steps aside.
+        let covered = config.clipY < frame.maxY
+        view.isUserInteractionEnabled = !covered
+        let alpha: CGFloat = covered ? 0 : 1
+        if view.isHidden || view.alpha != alpha {
+            view.isHidden = false
+            UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+                view.alpha = alpha
+            }
+        }
+        // The native pages keep clear of the left edge, not of a bar along the bottom.
+        let floor = host.bounds.height - host.safeAreaInsets.bottom
+        NativeSettings.shared.keepBelow(cover, in: host, barTop: floor)
+        NativeLibrary.shared.keepBelow(cover, in: host, barTop: floor)
+        var stable = config
+        stable.clipY = 0
+        if applied == stable {
+            return
+        }
+        applied = stable
+        view.update(selected: config.selected, unread: config.unread, accent: config.accent, dark: config.dark)
+    }
+
+    private func fadeRail() {
+        guard let view = rail, view.superview != nil, !view.isHidden, view.alpha > 0 else { return }
+        view.isUserInteractionEnabled = false
+        UIView.animate(withDuration: 0.18, delay: 0, options: [.curveEaseIn]) {
+            view.alpha = 0
+        }
     }
 
     /// Where the bar's top edge is in `host`, or nil while it is not showing.
@@ -247,6 +323,7 @@ final class GlassNavBar: NSObject, UITabBarDelegate, UIGestureRecognizerDelegate
 
     private func install(_ view: UITabBar, in host: UIView) {
         view.removeFromSuperview()
+        view.isHidden = false
         cover.removeFromSuperview()
         cover.clipsToBounds = true
         cover.isHidden = false
@@ -337,7 +414,7 @@ private final class CoverView: UIView {
 
 /// A tab icon with a small QR-viewfinder mark at its top right corner, cut out of the icon so the
 /// two stay apart. Drawn as a template image, so the bar tints it like every other icon.
-private func scanMarkedIcon(_ symbol: String) -> UIImage? {
+func scanMarkedIcon(_ symbol: String) -> UIImage? {
     let size = CGSize(width: 32, height: 27)
     let base = UIImage(systemName: symbol)?.withTintColor(.black, renderingMode: .alwaysOriginal)
     let mark = UIImage(

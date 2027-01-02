@@ -22,6 +22,57 @@ const NATIVE_NAV_HEIGHT: f32 = 64.0;
 const NATIVE_NAV_MAX_WIDTH: f32 = 520.0;
 /// Gap above the bar before scrolled content may rest (so the last row clears it).
 const NATIVE_NAV_CONTENT_GAP: f32 = 16.0;
+/// An iPad held sideways: a sidebar takes the place of the bottom bar and the main pages use two
+/// columns. No iPhone is this tall in landscape.
+const PAD_LANDSCAPE_MIN: Vec2 = Vec2::new(900.0, 600.0);
+/// The iPad sidebar (its width is also `GlassRail.width`): size, and its gap from the edge.
+const RAIL_WIDTH: f32 = 84.0;
+const RAIL_HEIGHT: f32 = 362.0;
+const RAIL_EDGE: f32 = 12.0;
+/// The widest the two columns get.
+const PAD_COLUMN_WIDTH: f32 = 1120.0;
+
+fn is_pad_landscape(size: Vec2) -> bool {
+    size.x >= PAD_LANDSCAPE_MIN.x && size.y >= PAD_LANDSCAPE_MIN.y && size.x > size.y
+}
+
+/// The native navigation (bottom bar, or sidebar when `rect` is tall) for this frame.
+fn native_nav_at(
+    rect: egui::Rect,
+    selected: Option<usize>,
+    clip_y: f32,
+    unread: usize,
+) -> apprewrite_platform::NativeNav {
+    let accent = theme::accent();
+    let muted = theme::muted();
+    apprewrite_platform::NativeNav {
+        x: rect.left(),
+        y: rect.top(),
+        width: rect.width(),
+        height: rect.height(),
+        selected,
+        clip_y,
+        unread,
+        accent: [accent.r(), accent.g(), accent.b(), accent.a()],
+        muted: [muted.r(), muted.g(), muted.b(), muted.a()],
+        dark: theme::is_dark(),
+    }
+}
+
+/// How wide the column of `screen` may be. Only the pages laid out in two columns on a sideways
+/// iPad go past the usual reading width.
+fn column_width(screen: &apprewrite_api::Screen, pad: bool) -> f32 {
+    use apprewrite_api::Screen;
+    let two_columns = matches!(
+        screen,
+        Screen::Home | Screen::Timetable | Screen::Modules | Screen::More
+    );
+    if pad && two_columns {
+        PAD_COLUMN_WIDTH
+    } else {
+        theme::MAX_CONTENT_WIDTH
+    }
+}
 
 /// App-owned mapping from the persisted API choice onto the theme boundary.
 fn theme_preference(choice: ThemeChoice) -> ThemePreference {
@@ -72,6 +123,8 @@ pub struct NpgoApp {
     last_insets: Insets,
     last_ppp: f32,
     safe_area: egui::Margin,
+    /// This frame is an iPad held sideways (see `is_pad_landscape`).
+    pad_landscape: bool,
     /// Bar icon appearance last accepted by the platform; `None` retries.
     system_bars_dark: Option<bool>,
     barcode: widgets::BarcodeCache,
@@ -213,6 +266,7 @@ impl NpgoApp {
             last_insets: Insets::ZERO,
             last_ppp: 0.0,
             safe_area: egui::Margin::ZERO,
+            pad_landscape: false,
             system_bars_dark: None,
             barcode: widgets::BarcodeCache::default(),
             barcode_source: None,
@@ -786,10 +840,11 @@ impl NpgoApp {
         let rect = child.max_rect();
         child.set_clip_rect(rect);
         let nav_clearance = self.nav_clearance;
+        let widest = column_width(&screen, self.pad_landscape);
         widgets::glass_behind(Some((cover, darkness)));
         let Self { state, barcode, .. } = self;
         frame.show(child, |ui| {
-            ui.set_max_width(ui.available_width().min(theme::MAX_CONTENT_WIDTH));
+            ui.set_max_width(ui.available_width().min(widest));
             let mut pull = widgets::PullRefresh::default();
             let mut at_top = true;
             let salt = screen.clone();
@@ -1429,6 +1484,8 @@ impl eframe::App for NpgoApp {
         // The side-by-side tablet layout is for hosts without the native glass bar: on iOS the
         // phone layout (and its Liquid Glass tab bar) is used in landscape too.
         let wide = ui.available_width() >= 760.0 && !self.glass_on();
+        let pad = self.glass_on() && is_pad_landscape(ui.max_rect().size());
+        self.pad_landscape = pad;
         // iOS-style page motion: the whole page slides or fades as one layer. It runs before
         // anything below reads the current screen, because finishing a swipe or a sheet pull
         // changes the screen: reading it first drew the revealed page for one frame with the
@@ -1478,7 +1535,11 @@ impl eframe::App for NpgoApp {
             });
         panel_frame.inner_margin =
             panel_frame.inner_margin + self.safe_area_margin(ui.ctx().pixels_per_point());
-        if self.glass_on() {
+        if pad {
+            // Room for the sidebar.
+            let rail = (RAIL_EDGE + RAIL_WIDTH) as i8;
+            panel_frame.inner_margin.left = panel_frame.inner_margin.left.saturating_add(rail);
+        } else if self.glass_on() {
             // Landscape: keep the page a readable column in the middle instead of stretching it.
             let spare = ((ui.max_rect().width() - theme::MAX_CONTENT_WIDTH) / 2.0).clamp(0.0, 100.0) as i8;
             panel_frame.inner_margin.left = panel_frame.inner_margin.left.saturating_add(spare);
@@ -1594,10 +1655,36 @@ impl eframe::App for NpgoApp {
                 }
                 let full_width = ui.available_width();
                 let full_height = ui.available_height();
-                let content_width = full_width.min(theme::MAX_CONTENT_WIDTH);
+                let content_width =
+                    full_width.min(column_width(self.state.screen(), pad));
                 let side = ((full_width - content_width) / 2.0).max(0.0);
 
-                if native_nav {
+                if native_nav && pad {
+                    // The column sits in the middle of the room beside the sidebar.
+                    let area = ui.max_rect();
+                    let column = egui::Rect::from_min_size(
+                        egui::pos2(area.left() + side, area.top()),
+                        egui::vec2(content_width, area.height()),
+                    );
+                    let rail = egui::Rect::from_min_size(
+                        egui::pos2(
+                            f32::from(self.safe_area.left) + RAIL_EDGE,
+                            screen_rect.center().y - RAIL_HEIGHT / 2.0,
+                        ),
+                        egui::vec2(RAIL_WIDTH, RAIL_HEIGHT),
+                    );
+                    native_nav_state = Some(native_nav_at(rail, nav_selected, nav_clip, unread));
+                    self.nav_clearance = safe_bottom + NATIVE_NAV_CONTENT_GAP;
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(column)
+                            .layout(Layout::top_down(Align::Min)),
+                        |ui| {
+                            ui.set_max_width(content_width);
+                            pull_refresh = self.show_scroll_body(ui, &scroll_id, None);
+                        },
+                    );
+                } else if native_nav {
                     ui.set_max_width(content_width);
                     let area = ui.max_rect();
                     // Rest on the home-indicator line, or a little above the edge on
@@ -1612,20 +1699,7 @@ impl eframe::App for NpgoApp {
                         ),
                         egui::vec2(bar_width, NATIVE_NAV_HEIGHT),
                     );
-                    let accent = theme::accent();
-                    let muted = theme::muted();
-                    native_nav_state = Some(apprewrite_platform::NativeNav {
-                        x: bar.left(),
-                        y: bar.top(),
-                        width: bar.width(),
-                        height: bar.height(),
-                        selected: nav_selected,
-                        clip_y: nav_clip,
-                        unread,
-                        accent: [accent.r(), accent.g(), accent.b(), accent.a()],
-                        muted: [muted.r(), muted.g(), muted.b(), muted.a()],
-                        dark: theme::is_dark(),
-                    });
+                    native_nav_state = Some(native_nav_at(bar, nav_selected, nav_clip, unread));
                     self.nav_clearance = lift + NATIVE_NAV_HEIGHT + NATIVE_NAV_CONTENT_GAP;
                     pull_refresh = self.show_scroll_body(ui, &scroll_id, None);
                 } else if !wide && theme::material() {
@@ -1757,6 +1831,21 @@ fn next_settle(settle_at: Option<f64>, now: f64) -> (Option<f64>, bool) {
 mod tests {
     use super::*;
     use apprewrite_api::Screen;
+
+    #[test]
+    fn only_a_sideways_ipad_gets_the_sidebar_and_two_columns() {
+        assert!(is_pad_landscape(Vec2::new(1210.0, 834.0)));
+        assert!(is_pad_landscape(Vec2::new(1024.0, 768.0)));
+        // An iPad upright, and iPhones either way up, keep the phone layout.
+        assert!(!is_pad_landscape(Vec2::new(834.0, 1210.0)));
+        assert!(!is_pad_landscape(Vec2::new(1032.0, 1376.0)));
+        assert!(!is_pad_landscape(Vec2::new(956.0, 440.0)));
+        assert!(!is_pad_landscape(Vec2::new(440.0, 956.0)));
+
+        assert_eq!(column_width(&Screen::Home, true), PAD_COLUMN_WIDTH);
+        assert_eq!(column_width(&Screen::Gpa, true), theme::MAX_CONTENT_WIDTH);
+        assert_eq!(column_width(&Screen::Home, false), theme::MAX_CONTENT_WIDTH);
+    }
 
     #[test]
     fn a_real_frame_is_followed_by_one_settle_frame_and_then_quiet() {

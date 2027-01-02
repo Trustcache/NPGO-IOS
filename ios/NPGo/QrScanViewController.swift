@@ -400,16 +400,28 @@ final class QrScanViewController: UIViewController, AVCaptureVideoDataOutputSamp
 
     private func applyPreviewOrientation() {
         guard let conn = previewLayer.connection else { return }
-        let angle = CGFloat((90 + previewQuarterTurns * 90) % 360)
+        // An iPad may be held any way up: the preview starts level with how it is held, and the
+        // rotate button still turns it from there.
+        var turns = previewQuarterTurns
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            switch view.window?.windowScene?.interfaceOrientation {
+            case .landscapeRight: turns += 3
+            case .landscapeLeft: turns += 1
+            case .portraitUpsideDown: turns += 2
+            default: break
+            }
+        }
+        turns %= 4
+        let angle = CGFloat((90 + turns * 90) % 360)
         if #available(iOS 17.0, *) {
             if conn.isVideoRotationAngleSupported(angle) {
                 conn.videoRotationAngle = angle
             }
         } else if conn.isVideoOrientationSupported {
-            switch previewQuarterTurns {
-            case 1: conn.videoOrientation = .landscapeRight
+            switch turns {
+            case 1: conn.videoOrientation = .landscapeLeft
             case 2: conn.videoOrientation = .portraitUpsideDown
-            case 3: conn.videoOrientation = .landscapeLeft
+            case 3: conn.videoOrientation = .landscapeRight
             default: conn.videoOrientation = .portrait
             }
         }

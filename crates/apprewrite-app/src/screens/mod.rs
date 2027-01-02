@@ -110,6 +110,38 @@ pub(crate) fn default_ui(
     }
 }
 
+/// A page this wide (only an iPad held sideways gives one) is laid out in two columns.
+pub(crate) const TWO_COLUMNS_FROM: f32 = 800.0;
+
+/// Two columns side by side, each laid out like a page of its own. `draw` is called with 0 for
+/// the left one and 1 for the right one.
+pub(crate) fn two_columns(ui: &mut Ui, mut draw: impl FnMut(&mut Ui, usize)) {
+    const GAP: f32 = 18.0;
+    let width = ((ui.available_width() - GAP) / 2.0).floor();
+    let top = ui.cursor().min;
+    let mut bottom = top.y;
+    for index in 0..2 {
+        let left = top.x + index as f32 * (width + GAP);
+        let rect = egui::Rect::from_min_max(
+            egui::pos2(left, top.y),
+            egui::pos2(left + width, ui.max_rect().bottom().max(top.y + 1.0)),
+        );
+        let mut column = ui.new_child(
+            egui::UiBuilder::new()
+                .id_salt(("column", index))
+                .max_rect(rect)
+                .layout(egui::Layout::top_down(egui::Align::Min)),
+        );
+        column.set_width(width);
+        draw(&mut column, index);
+        bottom = bottom.max(column.min_rect().bottom());
+    }
+    ui.advance_cursor_after_rect(egui::Rect::from_min_max(
+        top,
+        egui::pos2(top.x + width * 2.0 + GAP, bottom),
+    ));
+}
+
 /// The colour of everything that marks a common test or exam: the student's own pick from
 /// Settings → Themes, else the theme's red.
 pub(crate) fn ct_color(state: &AppState) -> egui::Color32 {

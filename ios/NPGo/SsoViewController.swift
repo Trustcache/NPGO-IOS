@@ -309,6 +309,8 @@ final class SsoViewController: UIViewController, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        // The phone page on an iPad too: the sign-in scripts are written for it.
+        config.defaultWebpagePreferences.preferredContentMode = .mobile
 
         webView = WKWebView(frame: .zero, configuration: config)
         webView.customUserAgent = safariUserAgent()
@@ -752,6 +754,8 @@ private final class BackgroundSsoRefresh: NSObject, WKNavigationDelegate {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         config.defaultWebpagePreferences.allowsContentJavaScript = true
+        // The phone page on an iPad too: the sign-in scripts are written for it.
+        config.defaultWebpagePreferences.preferredContentMode = .mobile
 
         let view = WKWebView(frame: CGRect(x: -2000, y: 0, width: 1080, height: 1920), configuration: config)
         view.customUserAgent = safariUserAgent()

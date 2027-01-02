@@ -741,8 +741,8 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         stack.translatesAutoresizingMaskIntoConstraints = false
         header.addSubview(stack)
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: header.leadingAnchor, constant: 20),
-            stack.trailingAnchor.constraint(equalTo: header.trailingAnchor, constant: -20),
+            stack.leadingAnchor.constraint(equalTo: header.safeAreaLayoutGuide.leadingAnchor, constant: 20),
+            stack.trailingAnchor.constraint(equalTo: header.safeAreaLayoutGuide.trailingAnchor, constant: -20),
             stack.topAnchor.constraint(equalTo: header.topAnchor, constant: 8),
             stack.bottomAnchor.constraint(equalTo: header.bottomAnchor, constant: -8),
         ])
@@ -997,6 +997,7 @@ final class CcaPointsViewController: UIViewController, WKNavigationDelegate, UIT
         removeWebView()
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = WKWebsiteDataStore.default()
+        configuration.defaultWebpagePreferences.preferredContentMode = .mobile
         let web = WKWebView(frame: .zero, configuration: configuration)
         web.customUserAgent = npalUserAgent()
         web.navigationDelegate = self

@@ -83,6 +83,54 @@ pub fn ui(
         return None;
     }
     let mut open_class: Option<UiClass> = None;
+    // Sideways on an iPad: what is coming on the left, today on the right.
+    let mut go_deadlines = false;
+    if ui.available_width() >= super::TWO_COLUMNS_FROM {
+        super::two_columns(ui, |ui, column| {
+            if column == 0 {
+                go_deadlines = coming_up(ui, state, barcode, hero, &classes, today, now_minutes, &mut open_class);
+            } else {
+                todays_classes(ui, state, &classes, &today_classes, &mut open_class);
+            }
+        });
+    } else {
+        go_deadlines = coming_up(ui, state, barcode, hero, &classes, today, now_minutes, &mut open_class);
+        if !go_deadlines {
+            todays_classes(ui, state, &classes, &today_classes, &mut open_class);
+        }
+    }
+    if go_deadlines {
+        state.show_timetable_deadlines();
+        return Some(Screen::Timetable);
+    }
+
+    // A tap on a class opens the same sheet as in the Timetable.
+    if let Some(class) = open_class {
+        apprewrite_platform::haptic(apprewrite_platform::Haptic::Light);
+        state.open_timetable_detail(class);
+    }
+    super::timetable::detail_modal(ui, state);
+    widgets::barcode_popout(ui.ctx(), barcode);
+
+    ui.add_space(8.0);
+    super::status(ui, state);
+    None
+}
+
+/// The top of Home: the notices, the class card, the next test and what is due. True when the
+/// deadlines were tapped.
+#[allow(clippy::too_many_arguments)]
+fn coming_up(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    barcode: &mut widgets::BarcodeCache,
+    hero: Option<&UiClass>,
+    classes: &[UiClass],
+    today: NaiveDate,
+    now_minutes: u32,
+    open_class: &mut Option<UiClass>,
+) -> bool {
+    let now = Local::now();
     super::offline_banner(ui, state);
     // When it is nearly time to set off for the next class, the countdown to it comes first.
     if let Some(card) = crate::leave_by::card(&crate::leave_by::plans(), &classes, now.timestamp()) {
@@ -94,7 +142,7 @@ pub fn ui(
         if scan {
             super::scan_attendance(state);
         } else if open {
-            open_class = Some(class.clone());
+            *open_class = Some(class.clone());
         }
         ui.add_space(10.0);
     }
@@ -118,21 +166,31 @@ pub fn ui(
         // Alone it is as big as a class card (place on its own line); beside a class it stays
         // compact, the place beside the title.
         if next_test_card(ui, &test, today, super::ct_color(state), hero.is_none()) {
-            open_class = Some(test);
+            *open_class = Some(test);
         }
         ui.add_space(10.0);
     }
 
     // Brightspace deadlines in the coming week (only when a calendar link is set).
     if state.deadlines_on_home() && super::deadlines::home_card(ui, state, today) {
-        state.show_timetable_deadlines();
-        return Some(Screen::Timetable);
+        return true;
     }
     if barcode.has_image() && state.show_barcode_home() {
         widgets::barcode_card(ui, barcode, true, "");
         ui.add_space(8.0);
     }
 
+    false
+}
+
+/// The list of today's classes.
+fn todays_classes(
+    ui: &mut egui::Ui,
+    state: &mut AppState,
+    classes: &[UiClass],
+    today_classes: &[(&UiClass, bool)],
+    open_class: &mut Option<UiClass>,
+) {
     theme::section(ui, "Today");
     if classes.is_empty() {
         widgets::empty(ui, &super::empty_hint(&state.view().source, "classes"));
@@ -142,27 +200,16 @@ pub fn ui(
         });
     } else {
         let ct = super::ct_color(state);
-        for (class, test) in &today_classes {
+        for (class, test) in today_classes {
             let tag = test.then(|| {
                 (if class.kind == ClassKind::Exam { "Exam" } else { "CT" }, ct)
             });
             if timeline_row(ui, class, state.home_mark(class), tag) {
-                open_class = Some((*class).clone());
+                *open_class = Some((*class).clone());
             }
         }
     }
 
-    // A tap on a class opens the same sheet as in the Timetable.
-    if let Some(class) = open_class {
-        apprewrite_platform::haptic(apprewrite_platform::Haptic::Light);
-        state.open_timetable_detail(class);
-    }
-    super::timetable::detail_modal(ui, state);
-    widgets::barcode_popout(ui.ctx(), barcode);
-
-    ui.add_space(8.0);
-    super::status(ui, state);
-    None
 }
 
 /// Seconds until just after the next midnight (one past it, so the frame it wakes lands on the

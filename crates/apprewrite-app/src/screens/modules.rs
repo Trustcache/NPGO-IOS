@@ -14,6 +14,33 @@ use apprewrite_api::model::{
 use apprewrite_service::state::AppState;
 use apprewrite_theme as theme;
 
+/// One card of module rows.
+fn module_group(ui: &mut Ui, modules: &[UiModule], open: &mut Option<String>) {
+    kit::group(ui, |ui| {
+        let count = modules.len();
+        for (index, module) in modules.iter().enumerate() {
+            let percentage = module.attendance_rate;
+            let paint = move |ui: &Ui, rect: Rect| paint_ring(ui.painter(), rect, percentage);
+            let response = kit::row_with(
+                ui,
+                &Row {
+                    glyph: None,
+                    title: &module.name,
+                    subtitle: &module.code,
+                    trailing: Trailing::Chevron,
+                },
+                Some(Leading { width: RING, paint: &paint }),
+            );
+            if response.clicked() {
+                *open = Some(module.id.clone());
+            }
+            if index + 1 < count {
+                kit::separator(ui, RING + 14.0);
+            }
+        }
+    });
+}
+
 pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     widgets::header(
         ui,
@@ -45,29 +72,19 @@ pub fn ui(ui: &mut Ui, state: &mut AppState) -> Option<Screen> {
     let mut open = None;
     if !state.view().modules.is_empty() {
         kit::section_title(ui, "Enrolled modules");
-        kit::group(ui, |ui| {
-            let count = state.view().modules.len();
-            for (index, module) in state.view().modules.iter().enumerate() {
-                let percentage = module.attendance_rate;
-                let paint = move |ui: &Ui, rect: Rect| paint_ring(ui.painter(), rect, percentage);
-                let response = kit::row_with(
-                    ui,
-                    &Row {
-                        glyph: None,
-                        title: &module.name,
-                        subtitle: &module.code,
-                        trailing: Trailing::Chevron,
-                    },
-                    Some(Leading { width: RING, paint: &paint }),
-                );
-                if response.clicked() {
-                    open = Some(module.id.clone());
+        let modules = &state.view().modules;
+        if ui.available_width() >= super::TWO_COLUMNS_FROM {
+            let half = modules.len().div_ceil(2);
+            super::two_columns(ui, |ui, column| {
+                let (left, right) = modules.split_at(half);
+                let shown = if column == 0 { left } else { right };
+                if !shown.is_empty() {
+                    module_group(ui, shown, &mut open);
                 }
-                if index + 1 < count {
-                    kit::separator(ui, RING + 14.0);
-                }
-            }
-        });
+            });
+        } else {
+            module_group(ui, modules, &mut open);
+        }
         ui.add_space(12.0);
     }
     super::status(ui, state);
